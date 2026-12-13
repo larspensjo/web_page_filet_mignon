@@ -217,7 +217,7 @@ fn show_archive_dialog() -> UiCommand {
             portfolio: [(
                 "portfolio-archive".into(),
                 PortfolioRecord {
-                    confirmed_until_utc: Some(time(0)),
+                    window_start_utc: Some(time(0)),
                     ..Default::default()
                 },
             )]

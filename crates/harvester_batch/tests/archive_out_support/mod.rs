@@ -88,7 +88,7 @@ impl Fixture {
         fs::write(
             &self.checkpoint,
             format!(
-                r#"(since_utc: Some("{SINCE}"), portfolio: {{{key:?}: (confirmed_until_utc: Some("{SINCE}"), last_archive_until_utc: Some("{last_archive}"), pending_until_utc: None)}})"#,
+                r#"(since_utc: Some("{SINCE}"), portfolio: {{{key:?}: (confirmed_until_utc: Some("{SINCE}"), last_archive_until_utc: Some("{last_archive}"), pending_until_utc: None, confirmation_tracked: true)}})"#,
             ),
         ).unwrap();
     }

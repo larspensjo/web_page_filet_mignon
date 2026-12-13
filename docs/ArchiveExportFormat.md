@@ -243,13 +243,20 @@ retries up to four times at 50 ms intervals. A failed rename leaves the previous
 target in place. NTFS metadata durability across power loss is outside the
 contract.
 
-For morning publication, a target confirmed by the consumer can be replaced.
-An unconfirmed target, or one whose length or modification time has changed
-since it was observed, is kept aside first. The publisher reuses a readable
-identical kept copy when present. Otherwise it copies the old archive to a
-temporary file and syncs it before renaming without replacement. The first
-available kept name is `<stem>-unprocessed-<YYYYMMDDTHHMMSSZ>.md`, followed by
-`-2`, `-3`, and ascending suffixes before `.md` on a clash. The stamp comes from the previous
+For morning publication, replacing a windowed archive without a kept copy
+requires recorded consumer confirmation at or after the archive's
+`window_until_utc`. Replacing a legacy archive (schema 1, or schema 2 without a
+window) requires this run's processed mark to have a parseable, non-null
+`until_utc` at or before the current time. If `fetched_to` parses, the mark
+must be at or after it. The last published window end only caps recorded
+evidence.
+An unconfirmed target, a corrupt archive, or a target whose length or
+modification time has changed since it was observed is kept aside first.
+The publisher reuses a readable identical kept copy when present. Otherwise it
+copies the old archive to a temporary file and syncs it before renaming without
+replacement. The first available kept name is
+`<stem>-unprocessed-<YYYYMMDDTHHMMSSZ>.md`, followed by `-2`, `-3`, and
+ascending suffixes before `.md` on a clash. The stamp comes from the previous
 archive's `window_until_utc`, then `fetched_to`, then its file modification time.
 The kept temporary file is `.<kept name>.tmp-<random>` in the same directory.
 A failed kept copy leaves the old target in place. If replacing the target
@@ -260,11 +267,33 @@ and continues if a stale file cannot be deleted.
 
 The portfolio consumer owns `<target>.processed`, for example
 `archive.md.processed`. Its `until_utc`, `doc_count`, and `commit` describe an
-archive the consumer processed. A null `until_utc` provides no confirmation for
-replacement. The Harvester never writes this sidecar.
+archive the consumer processed. Harvester records a parseable, non-null
+`until_utc` at or before the current time, and at or before the last published
+window end if one is recorded. This evidence can be recorded even when the
+window start stays put. It only moves forward and survives restarts.
+A null, missing, unreadable, unparseable or future mark leaves saved evidence
+in place. Harvester never writes the sidecar.
 
 Harvester stores the desktop checkpoint and per-target portfolio records in
-`.briefing_checkpoint.ron`. Older per-target records with a `strikes` field
+`.briefing_checkpoint.ron`. The historical field name `confirmed_until_utc`
+holds the morning window start. The desktop checkpoint can seed that start,
+which by itself provides no authority to replace an archive. Consumer evidence
+is stored separately in `consumer_confirmed_until_utc`.
+
+For an existing target with a record from before confirmation tracking, the
+first publication under this rule deliberately produces one extra
+`<stem>-unprocessed-<stamp>.md` kept copy of the previous archive, windowed or
+legacy, even if its
+processed mark already confirms it. The intent records whether the run started
+publication under this rule (`pending_under_tracking`). The target finishes
+migration (`confirmation_tracked`) when that publication completes, or when
+startup reconciliation finds that publication at the target after a failed or
+missed completion save. Runs that publish nothing and publication intents
+from older builds leave migration pending. An older build can still read the
+window start. If it saves the record, the added fields are dropped and the
+next publication with the newer build keeps a copy again.
+
+Older per-target records with a `strikes` field
 load with that field ignored. When a read encounters malformed RON or an
 undecodable record, it recovers the desktop `since_utc` if that field still
 decodes. Reads leave the checkpoint in place. On the next edit, Harvester

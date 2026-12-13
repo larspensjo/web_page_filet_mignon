@@ -534,3 +534,55 @@ fn load_window_size(path: &Path) -> Option<(i32, i32)> {
     };
     dimension("window_width").zip(dimension("window_height"))
 }
+
+#[test]
+fn replay_archive_publication_replaces_only_the_confirmed_target() {
+    use harvester_core::morning_archive::{
+        resolve_window, target_key, BriefingCheckpoint, PreviousArchiveDisposition,
+    };
+    use harvester_io::archive_observation::observe_archive_target;
+    use harvester_io::archive_publication::publish_archive;
+
+    const OLD: &str = concat!(
+        "===== ARCHIVE INDEX =====\nexport_schema: 2\ndoc_count: 0\n",
+        "window_since_utc: 2026-09-19T00:00:00Z\nwindow_until_utc: 2026-09-20T00:00:00Z\n",
+        "doc | line | fetched_utc | priority | signal_key | title\n===== INDEX END =====\n"
+    );
+    let new = OLD.replace("2026-09-20T00:00:00Z", "2026-09-21T00:00:00Z");
+    let checkpoint = BriefingCheckpoint {
+        since_utc: Some("2026-09-20T00:00:00Z".into()),
+        ..Default::default()
+    };
+    for (sidecar, confirmed) in [
+        (r#"{"until_utc":"2026-09-20T00:00:00Z"}"#, true),
+        (r#"{"until_utc":null}"#, false),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("archive.md");
+        fs::write(&target, OLD).unwrap();
+        fs::write(temp.path().join("archive.md.processed"), sidecar).unwrap();
+        let resolved = resolve_window(
+            &checkpoint,
+            &target_key(&target),
+            &observe_archive_target(&target),
+            "2026-09-21T00:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        let publication = publish_archive(&target, new.as_bytes(), resolved.disposition).unwrap();
+        if confirmed {
+            assert!(matches!(
+                resolved.disposition,
+                PreviousArchiveDisposition::Replace { .. }
+            ));
+            assert!(publication.previous_kept.is_none());
+        } else {
+            assert_eq!(resolved.record.consumer_confirmed_until_utc, None);
+            assert_eq!(resolved.disposition, PreviousArchiveDisposition::KeepAside);
+            let kept = publication
+                .previous_kept
+                .expect("unconfirmed archive was not kept");
+            assert_eq!(fs::read(kept).unwrap(), OLD.as_bytes());
+        }
+        assert_eq!(fs::read_to_string(target).unwrap(), new);
+    }
+}

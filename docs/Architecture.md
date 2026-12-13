@@ -147,18 +147,18 @@ a run is in progress. Opening uses in-memory window data and one file-exists che
 The click gate, ready data and bridge hand-off log the same request ID. Desktop snapshots
 expose `archive_enabled`, `archive_export_notice` and `run_state`
 (`Idle`, `Active`, or `Stopping { in_flight }`) as IPC fields.
-The reducer selects the loaded portfolio record with the latest `confirmed_until_utc`
-and includes it in `OpenArchiveDialog`. Desktop IPC 19 delivers its confirmed timestamp
-as `portfolio_start_utc` in the channel-2 `ShowArchiveDialog` command. The value is null
-when no loaded record has a confirmed start, including checkpoint files whose portfolio
-records all lack `confirmed_until_utc`. The dialog takes this information from the loaded
-checkpoint alone. It displays one note above the checkpoint box.
+The reducer selects the loaded portfolio record with the latest window start
+and includes it in `OpenArchiveDialog`. The channel-2 `ShowArchiveDialog` command
+delivers that timestamp as `portfolio_start_utc`. The value is null when no loaded
+record has a window start. The dialog takes this information from the loaded
+checkpoint alone, including starts seeded from the desktop checkpoint. It displays
+one note above the checkpoint box.
 
-- With a confirmed start, "The morning brief is not affected: its next archive starts at
-  \<date and time, local> or later." The date is a lower bound: the record's start moves to the
-  last archive's end only at the next morning run after AI_portfolio's processed mark confirms it,
-  and the desktop cannot read that mark.
-- With no confirmed start, "No morning archive has been made yet. The first one starts where
+- With a window start, "The morning brief is not affected: its next archive starts at
+  \<date and time, local> or later." The date is a lower bound. The morning run reads
+  AI_portfolio's processed mark and advances the start when it confirms a later bound
+  within the published window.
+- Without a window start, "No morning archive has been made yet. The first one starts where
   the last processed archive ended, or at the checkpoint if there is none, so ticking the box
   below may move where it starts."
 
@@ -205,16 +205,33 @@ decodable desktop field from malformed checkpoint data. Edits keep the
 malformed bytes under a dated backup name before replacing the checkpoint.
 A checkpoint I/O read failure stops morning startup before intake.
 
-Each normalized target key owns a confirmed bound, a last-published bound, a
+Each normalized target key owns a window start, a last-published bound, a
 pending publication bound, and the URLs left out of that target's still-open
-window in `.briefing_checkpoint.ron`. Publication intent includes any new
-omissions. The reducer reconciles a pending bound against the validated
-trailing index of the target. A match recovers the last-published bound and
+window in `.briefing_checkpoint.ron`. The window start retains the historical
+on-disk name `confirmed_until_utc` for older readers. A sidecar can seed it,
+and a later sidecar within the last-published bound can advance it. The
+desktop checkpoint can supply the initial start when no usable seed exists.
+The record stores consumer evidence separately. A parseable non-null
+sidecar at or before the current time and within the last-published bound
+supplies evidence even for an equal or older window start. Null or invalid
+observations leave saved evidence intact.
+
+Publication intent includes new omissions and marks that this build started
+the publication. The reducer reconciles a pending bound against the target's
+validated trailing index. A match recovers the last-published bound and
 omissions and advances an earlier desktop checkpoint. A mismatch clears the
-pending bound and its omissions. A superseding archive can replay an
-unconfirmed span with its reported omissions removed, and the publish worker
-keeps the old bytes. A confirmation past a dated omission retires its URL
-from the record because the new window excludes it by date.
+intent and its omissions. Neither operation creates consumer evidence.
+A superseding archive can replay an unconfirmed span with its reported
+omissions removed, and the publish worker keeps the old bytes. A start past
+a dated omission retires its URL because the new window excludes it by date.
+
+Window resolution is the only source of the confirmation proof required for
+replacement. The IO publisher takes the same disposition as the reducer, and
+keeps a copy if the observed target stamp has changed. Existing records
+migrate on their first completed publication started with confirmation
+tracking, including a completion recovered at startup. Until then, a
+publication keeps the previous archive even with valid consumer evidence.
+Missing tracking fields from an older writer restore as unconfirmed.
 
 The morning gate checks interruption, result-store refusal, startup readiness,
 LLM quota, credit or rate-limit halt, then total failure of this run's source
@@ -230,7 +247,8 @@ The reducer saves publication intent before issuing the export effect. The host
 drains a graceful interrupt before export and applies the morning gate. After
 the export effect is issued, publication and its checkpoint acknowledgement
 determine the outcome. A successful publication saves its bound in `since_utc`
-and the last-published field and clears the pending bound in one write.
+and the last-published field, records completion of confirmation tracking,
+and clears the publication intent in one write.
 
 While the export worker runs, progress replies restart the 60-second watchdog.
 If the publication reply is lost, the host checks whether the target's

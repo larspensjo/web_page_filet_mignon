@@ -25,11 +25,14 @@ fn now() -> chrono::DateTime<chrono::Utc> {
         .with_timezone(&chrono::Utc)
 }
 fn article(name: &str) -> LoadedArticle {
+    article_at(name, DATE)
+}
+fn article_at(name: &str, fetched_utc: &str) -> LoadedArticle {
     LoadedArticle {
         url: format!("https://meter.example/{name}"),
         content_hash: format!("hash-{name}"),
         source_title: Some(name.into()),
-        fetched_utc: Some(DATE.into()),
+        fetched_utc: Some(fetched_utc.into()),
         prepared_text: "body ".repeat(220),
     }
 }
@@ -188,8 +191,12 @@ type FixtureRow<'a> = (&'a str, Option<u8>, bool, Option<(u8, &'a str)>);
 impl Fixture {
     // name, priority (None = missing triage), summary present, score/cluster
     fn new(rows: &[FixtureRow<'_>]) -> Self {
+        Self::new_at(rows, DATE)
+    }
+
+    fn new_at(rows: &[FixtureRow<'_>], fetched_utc: &str) -> Self {
         let mut f = Self {
-            articles: rows.iter().map(|row| article(row.0)).collect(),
+            articles: Vec::with_capacity(rows.len()),
             triages: TriageCache::new(),
             summaries: SummaryCache::new(),
             scores: SignalCandidateCache::default(),
@@ -197,7 +204,7 @@ impl Fixture {
         };
         let configured = replies(AppState::new());
         for (name, priority, has_summary, signal) in rows {
-            let a = article(name);
+            let a = article_at(name, fetched_utc);
             let tkey = configured
                 .current_triage_cache_key(&a.content_hash)
                 .unwrap();
@@ -239,16 +246,23 @@ impl Fixture {
                     },
                 );
             }
+            f.articles.push(a);
         }
         f
     }
     fn selected() -> Self {
-        let mut f = Self::new(&[
-            ("a", Some(5), true, Some((95, "duplicate"))),
-            ("b", Some(5), true, Some((90, "duplicate"))),
-            ("c", Some(5), true, Some((85, "excluded"))),
-            ("d", Some(5), true, Some((80, "other"))),
-        ]);
+        Self::selected_at(DATE)
+    }
+    fn selected_at(fetched_utc: &str) -> Self {
+        let mut f = Self::new_at(
+            &[
+                ("a", Some(5), true, Some((95, "duplicate"))),
+                ("b", Some(5), true, Some((90, "duplicate"))),
+                ("c", Some(5), true, Some((85, "excluded"))),
+                ("d", Some(5), true, Some((80, "other"))),
+            ],
+            fetched_utc,
+        );
         f.exclusions.insert(exclusion("excluded"));
         f
     }

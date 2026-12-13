@@ -1,8 +1,10 @@
 use crate::archive_observation::observe_archive_target;
 use crate::persistence::{load_checkpoint_record, save_portfolio_record};
 use crate::{load_briefing_checkpoint, save_briefing_checkpoint};
+use chrono::{DateTime, Utc};
 use harvester_core::morning_archive::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -21,8 +23,9 @@ const OLD_COLUMNS: &str = "doc | line | fetched_utc | priority | signal_key | ti
 
 fn record(start: &str) -> PortfolioRecord {
     PortfolioRecord {
-        confirmed_until_utc: Some(start.parse().unwrap()),
+        window_start_utc: Some(start.parse().unwrap()),
         last_archive_until_utc: Some(END.parse().unwrap()),
+        confirmation_tracked: true,
         ..Default::default()
     }
 }
@@ -66,9 +69,36 @@ fn resolve(target: &Path, start: &str) -> ResolvedWindow {
 
 #[test]
 fn actual_windowed_archive_replaces_when_durable_record_confirms_it() {
-    let (_dir, target) = prepare_archive(&windowed(START), None);
+    let (dir, target) = prepare_archive(&windowed(START), Some(END));
+    let checkpoint_path = dir.path().join(".briefing_checkpoint.ron");
+    let key = target_key(&target);
+    let confirmed = resolve(&target, END);
+    assert_eq!(
+        confirmed.record.consumer_confirmed_until_utc,
+        Some(END.parse().unwrap())
+    );
+    save_portfolio_record(
+        &checkpoint_path,
+        &key,
+        &confirmed.record,
+        CheckpointWrite::Unchanged,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("archive.md.processed"),
+        r#"{"until_utc":null}"#,
+    )
+    .unwrap();
+    let checkpoint = load_checkpoint_record(&checkpoint_path).unwrap();
+    let resolved = resolve_window(
+        &checkpoint,
+        &key,
+        &observe_archive_target(&target),
+        LATER.parse().unwrap(),
+    )
+    .unwrap();
     assert!(matches!(
-        resolve(&target, END).disposition,
+        resolved.disposition,
         PreviousArchiveDisposition::Replace { .. }
     ));
 }
@@ -256,7 +286,7 @@ fn legacy_strikes_load_without_losing_checkpoint_fields_and_are_not_written() {
     assert_eq!(checkpoint.since_utc.as_deref(), Some(START));
     assert_eq!(checkpoint.portfolio.len(), 2);
     assert_eq!(
-        checkpoint.portfolio["a"].confirmed_until_utc,
+        checkpoint.portfolio["a"].window_start_utc,
         Some(START.parse().unwrap())
     );
     assert_eq!(
@@ -268,7 +298,7 @@ fn legacy_strikes_load_without_losing_checkpoint_fields_and_are_not_written() {
         Some(LATER.parse().unwrap())
     );
     assert_eq!(
-        checkpoint.portfolio["b"].confirmed_until_utc,
+        checkpoint.portfolio["b"].window_start_utc,
         Some(END.parse().unwrap())
     );
 
@@ -287,7 +317,7 @@ fn confirmed_windows_prune_persisted_omissions_across_many_mornings() {
     let key = "target";
     let mut since: DateTime<Utc> = START.parse().unwrap();
     let mut record = PortfolioRecord {
-        confirmed_until_utc: Some(since),
+        window_start_utc: Some(since),
         ..Default::default()
     };
     record.left_out.insert("undated".into(), None);
@@ -467,4 +497,174 @@ fn checkpoint_recovery_preserves_existing_aside_names_on_collision() {
         .to_string_lossy()
         .ends_with("-2.ron"));
     assert_eq!(fs::read(&saved[0]).unwrap(), b"invalid RON");
+}
+
+/// Emulates an older save by serializing the old struct with `ron::to_string`.
+/// The loader accepts both compact RON and the pretty RON written by `edit_checkpoint`.
+#[test]
+fn full_checkpoint_round_trips_through_pre_change_shape() {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    struct OldPortfolioRecord {
+        confirmed_until_utc: Option<DateTime<Utc>>,
+        last_archive_until_utc: Option<DateTime<Utc>>,
+        pending_until_utc: Option<DateTime<Utc>>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        left_out: BTreeMap<String, Option<DateTime<Utc>>>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        pending_left_out: BTreeMap<String, Option<DateTime<Utc>>>,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    struct OldBriefingCheckpoint {
+        since_utc: Option<String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        portfolio: BTreeMap<String, OldPortfolioRecord>,
+    }
+
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join(".briefing_checkpoint.ron");
+    let (start, end, pending) = (
+        START.parse().unwrap(),
+        END.parse().unwrap(),
+        LATER.parse().unwrap(),
+    );
+    let first = PortfolioRecord {
+        window_start_utc: Some(end),
+        last_archive_until_utc: Some(end),
+        pending_until_utc: Some(pending),
+        consumer_confirmed_until_utc: Some(end),
+        confirmation_tracked: true,
+        pending_under_tracking: true,
+        left_out: [("dated".into(), Some(end)), ("undated".into(), None)].into(),
+        pending_left_out: [("pending".into(), Some(pending))].into(),
+    };
+    let second = PortfolioRecord {
+        window_start_utc: Some(start),
+        consumer_confirmed_until_utc: Some(start),
+        confirmation_tracked: true,
+        ..Default::default()
+    };
+    save_portfolio_record(&path, "a", &first, CheckpointWrite::Set(start)).unwrap();
+    save_portfolio_record(&path, "b", &second, CheckpointWrite::Unchanged).unwrap();
+    let original = load_checkpoint_record(&path).unwrap();
+    assert_eq!(original.portfolio["a"], first);
+    assert_eq!(original.portfolio["b"], second);
+    let old: OldBriefingCheckpoint = ron::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(old.since_utc, original.since_utc);
+    for (key, record) in &original.portfolio {
+        let read = &old.portfolio[key];
+        assert_eq!(read.confirmed_until_utc, record.window_start_utc);
+        assert_eq!(read.last_archive_until_utc, record.last_archive_until_utc);
+        assert_eq!(read.pending_until_utc, record.pending_until_utc);
+        assert_eq!(read.left_out, record.left_out);
+        assert_eq!(read.pending_left_out, record.pending_left_out);
+    }
+    assert_eq!(old.portfolio.len(), original.portfolio.len());
+
+    let mut desktop_edit = old.clone();
+    desktop_edit.since_utc = Some(LATER.into());
+    let mut portfolio_edit = old;
+    portfolio_edit
+        .portfolio
+        .get_mut("b")
+        .unwrap()
+        .last_archive_until_utc = Some(end);
+    let (_archive_dir, target) = prepare_archive(&windowed(START), Some(END));
+    let observation = observe_archive_target(&target);
+    for edit in [desktop_edit, portfolio_edit] {
+        fs::write(&path, ron::to_string(&edit).unwrap()).unwrap();
+        let reloaded = load_checkpoint_record(&path).unwrap();
+        assert_eq!(reloaded.since_utc, edit.since_utc);
+        assert_eq!(reloaded.portfolio.len(), edit.portfolio.len());
+        for (key, expected) in &edit.portfolio {
+            let record = &reloaded.portfolio[key];
+            assert!(
+                !record.confirmation_tracked,
+                "an older build's save produced a confirmed record"
+            );
+            assert!(!record.pending_under_tracking);
+            assert_eq!(record.consumer_confirmed_until_utc, None);
+            assert_eq!(record.window_start_utc, expected.confirmed_until_utc);
+            assert_eq!(
+                record.last_archive_until_utc,
+                expected.last_archive_until_utc
+            );
+            assert_eq!(record.pending_until_utc, expected.pending_until_utc);
+            assert_eq!(record.left_out, expected.left_out);
+            assert_eq!(record.pending_left_out, expected.pending_left_out);
+        }
+        let resolved = resolve_window(&reloaded, "a", &observation, pending).unwrap();
+        assert_eq!(resolved.record.consumer_confirmed_until_utc, Some(end));
+        assert_eq!(resolved.disposition, PreviousArchiveDisposition::KeepAside);
+    }
+}
+
+#[test]
+fn seeded_start_publication_keeps_old_bytes() {
+    use crate::{EffectRunner, NoOpPlatformHandler, NoOpRuntimePersistenceSink, RuntimePaths};
+    use harvester_core::{Effect, Msg};
+    use harvester_engine::ArchiveWindow;
+    use std::{sync::mpsc, time::Duration};
+
+    const URL: &str = "https://example.com/new";
+    let dir = TempDir::new().unwrap();
+    let output = dir.path().join("output");
+    fs::create_dir(&output).unwrap();
+    let target = dir.path().join("archive.md");
+    let old = windowed(START);
+    fs::write(&target, &old).unwrap();
+    fs::write(
+        output.join("new.md"),
+        format!("---\nurl: \"{URL}\"\ntitle: \"New\"\ntoken_count: 1\nfetched_utc: \"{LATER}\"\nencoding: \"UTF-8\"\n---\n\nNew body\n"),
+    ).unwrap();
+    let paths = RuntimePaths::with_defaults(output);
+    save_briefing_checkpoint(&paths.briefing_checkpoint_path, Some(END)).unwrap();
+    let checkpoint = load_checkpoint_record(&paths.briefing_checkpoint_path).unwrap();
+    let submitted_at = "2026-10-03T12:00:00Z".parse().unwrap();
+    let seen = observe_archive_target(&target);
+    assert!(matches!(
+        seen.archive,
+        ObservedArchive::Present { index, stamp: Some(_) }
+            if index.window_until() == Some(END.parse().unwrap())
+    ));
+    let resolved = resolve_window(&checkpoint, &target_key(&target), &seen, submitted_at).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let runner = EffectRunner::new(
+        paths,
+        tx,
+        Box::new(NoOpPlatformHandler),
+        Box::new(NoOpRuntimePersistenceSink),
+    );
+    runner.enqueue(vec![Effect::ArchiveRequested {
+        request_id: 7,
+        basename: "archive.md".into(),
+        external: Some(ExternalArchiveTarget {
+            path: target.clone(),
+            disposition: resolved.disposition,
+        }),
+        ordered_urls: vec![URL.into()],
+        window: ArchiveWindow::from_submission(Some(resolved.since_utc), submitted_at),
+        requested_checkpoint: None,
+        use_summaries: false,
+        summaries: Default::default(),
+        annotations: Default::default(),
+        priority_snapshot: Default::default(),
+        folds: Default::default(),
+    }]);
+    let kept = loop {
+        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            Msg::ArchiveExportProgress { request_id: 7, .. } => {}
+            Msg::BatchArchivePublished {
+                request_id: 7,
+                previous_kept,
+                doc_count: 1,
+                ..
+            } => {
+                break previous_kept.expect("seeded start publication left no kept copy");
+            }
+            other => panic!("unexpected archive publication reply: {other:?}"),
+        }
+    };
+    assert_eq!(fs::read(kept).unwrap(), old.as_bytes());
+    assert!(fs::read_to_string(target).unwrap().contains(URL));
 }

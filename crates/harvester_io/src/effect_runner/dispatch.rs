@@ -6,7 +6,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use engine_logging::{engine_error, engine_info, engine_warn};
-use harvester_core::morning_archive::{ExternalArchiveTarget, PreviousArchiveDisposition};
 use harvester_core::{Effect, LlmResultKind, Msg, StopPolicy};
 #[cfg(test)]
 use harvester_engine::llm::prompt::PromptId;
@@ -22,24 +21,6 @@ use harvester_engine::{
 use super::archive_progress::PublicationJob;
 use super::worker::run_triage_refresh_load;
 use super::{truncate_url_for_log, EffectRunner};
-
-fn publication_disposition(
-    target: &ExternalArchiveTarget,
-) -> crate::archive_publication::PreviousArchiveDisposition {
-    use crate::archive_publication::{
-        ArchiveTargetObservation, PreviousArchiveDisposition as IoDisposition,
-    };
-    match target.disposition {
-        PreviousArchiveDisposition::None => IoDisposition::None,
-        PreviousArchiveDisposition::KeepAside => IoDisposition::KeepAside,
-        PreviousArchiveDisposition::Replace { observed } => IoDisposition::Replace {
-            observed: ArchiveTargetObservation {
-                len: observed.len,
-                modified: observed.modified,
-            },
-        },
-    }
-}
 
 pub(crate) fn ordered_context_pairs(ctx_file: &PromptContextFile) -> Vec<(String, String)> {
     let mut pairs: Vec<(String, String)> = ctx_file
@@ -124,7 +105,7 @@ impl EffectRunner {
                         default_file_exists,
                         portfolio_record
                             .as_ref()
-                            .and_then(|record| record.confirmed_until_utc)
+                            .and_then(|record| record.window_start_utc)
                             .map_or_else(|| "none".to_string(), |start| start.to_rfc3339())
                     );
                     let _ = msg_tx.send(Msg::ArchiveDialogReady {
@@ -238,7 +219,7 @@ impl EffectRunner {
                                     crate::archive_publication::publish_archive_observed(
                                         target,
                                         markdown.as_bytes(),
-                                        publication_disposition(&external),
+                                        external.disposition,
                                         |step, publication| {
                                             publication_job.observe(step, publication)
                                         },

@@ -74,6 +74,7 @@ fn a_processed_target_is_replaced() {
     let fixture = Fixture::with_article();
     let old_until = "2026-09-19T00:00:00Z";
     let old = fixture.seed_target(SINCE, old_until);
+    fixture.seed_record(old_until);
     fixture.confirm(old_until);
     let sidecar = fs::read(fixture.sidecar()).unwrap();
     let result = fixture.run("normal").result(0, "exported", None);
@@ -83,6 +84,23 @@ fn a_processed_target_is_replaced() {
     assert_ne!(fixture.archive(), old);
     assert!(fixture.kept().is_empty());
     assert_eq!(fs::read(fixture.sidecar()).unwrap(), sidecar);
+}
+
+#[test]
+fn seeded_desktop_checkpoint_keeps_previous_archive() {
+    let fixture = Fixture::with_article();
+    let old = fixture.seed_target(SINCE, "2026-09-19T00:00:00Z");
+    let noon = "2026-09-19T12:00:00Z";
+    harvester_io::save_briefing_checkpoint(&fixture.checkpoint, Some(noon)).unwrap();
+    let result = fixture.run("normal").result(0, "exported", None);
+    assert_eq!(result["since_utc"], noon);
+    assert_eq!(result["articles"], 1);
+    let path = result["previous_kept"]
+        .as_str()
+        .expect("seeded start publication left no kept copy");
+    assert_eq!(fs::read(path).unwrap(), old.as_bytes());
+    assert_eq!(fixture.kept(), [std::path::PathBuf::from(path)]);
+    assert_ne!(fixture.archive(), old);
 }
 
 #[test]
@@ -118,9 +136,11 @@ fn nothing_new_leaves_files_and_checkpoint_unchanged_but_records_confirmation() 
     assert_eq!(fs::read(&fixture.target).unwrap(), old);
     assert_eq!(fs::read(fixture.sidecar()).unwrap(), sidecar);
     assert_eq!(fixture.checkpoint_since().as_deref(), Some(SINCE));
-    assert!(fixture
-        .record()
-        .contains(&format!("confirmed_until_utc: Some(\"{confirmed}\")")));
+    let record = fixture.record();
+    let start = format!("confirmed_until_utc: Some(\"{confirmed}\"),");
+    let evidence = format!("consumer_confirmed_until_utc: Some(\"{confirmed}\"),");
+    assert!(record.lines().any(|line| line.trim() == start));
+    assert!(record.lines().any(|line| line.trim() == evidence));
 }
 
 #[test]

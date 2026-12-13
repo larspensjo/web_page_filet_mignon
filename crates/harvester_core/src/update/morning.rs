@@ -218,9 +218,11 @@ fn try_resolve(state: &mut AppState) -> Vec<Effect> {
     let record = &resolved.record;
     let must_save = previous != Some(record) || resolved.checkpoint_advance.is_some();
     engine_info!(
-        "[morning-archive] target={} R={:?} L={:?} P={:?} prior_P={:?} sidecar={:?} disposition={:?}",
-        morning.target.display(), record.confirmed_until_utc, record.last_archive_until_utc,
-        record.pending_until_utc, previous.and_then(|r| r.pending_until_utc), resolved.sidecar_status,
+        "[morning-archive] target={} R={:?} L={:?} P={:?} E={:?} tracked={} prior_P={:?} pending_tracked={} sidecar={:?} disposition={:?}",
+        morning.target.display(), record.window_start_utc, record.last_archive_until_utc,
+        record.pending_until_utc, record.consumer_confirmed_until_utc, record.confirmation_tracked,
+        previous.and_then(|r| r.pending_until_utc), previous.is_some_and(|r| r.pending_under_tracking),
+        resolved.sidecar_status,
         resolved.disposition
     );
     let advance = resolved.checkpoint_advance;
@@ -495,6 +497,7 @@ pub(super) fn request(
     let mut result = outcome(Status::Exported, None, failed_sources, Some(window));
     result.left_out = left_out;
     record.pending_until_utc = Some(window.until_utc());
+    record.pending_under_tracking = true;
     record.pending_left_out = omissions;
     state
         .morning_archive
@@ -545,7 +548,7 @@ pub(super) fn published(
         .expect("ready window")
         .record
         .clone();
-    record.complete_publication(window.until_utc());
+    record.complete_publication(window.until_utc(), record.pending_under_tracking);
     archive::handle_export_completed(state, request_id, &path, doc_count, None);
     vec![save_record(
         state,

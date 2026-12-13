@@ -28,7 +28,7 @@ fn persisted(target: &str, record: PortfolioRecord) -> BriefingCheckpoint {
 
 fn record(start: &str, last: Option<&str>, pending: Option<&str>) -> PortfolioRecord {
     PortfolioRecord {
-        confirmed_until_utc: Some(date(start)),
+        window_start_utc: Some(date(start)),
         last_archive_until_utc: last.map(date),
         pending_until_utc: pending.map(date),
         ..Default::default()
@@ -62,6 +62,308 @@ fn windowed(since: &str, until: &str) -> ArchiveIndex {
 }
 
 #[test]
+fn seeded_start_keeps_unconfirmed_archive_aside() {
+    for desktop in [LAST, PENDING] {
+        let checkpoint = BriefingCheckpoint {
+            since_utc: Some(desktop.into()),
+            ..Default::default()
+        };
+        for mark in [
+            SidecarObservation::Missing,
+            SidecarObservation::Parsed(None),
+        ] {
+            let seen = observation(mark, Some(windowed(START, LAST)));
+            let resolved = resolve_window(&checkpoint, &key(A), &seen, now()).unwrap();
+            assert_eq!(
+                resolved.disposition,
+                PreviousArchiveDisposition::KeepAside,
+                "seeded window start authorized replacement"
+            );
+            assert_eq!(resolved.since_utc, date(desktop));
+            assert_eq!(resolved.record.consumer_confirmed_until_utc, None);
+        }
+    }
+}
+
+#[test]
+fn valid_confirmation_permits_replacement() {
+    let checkpoint = persisted(
+        A,
+        PortfolioRecord {
+            confirmation_tracked: true,
+            ..record(START, Some(LAST), None)
+        },
+    );
+    let seen = observation(sidecar(LAST), Some(windowed(START, LAST)));
+    let resolved = resolve_window(&checkpoint, &key(A), &seen, now()).unwrap();
+    assert!(matches!(
+        resolved.disposition,
+        PreviousArchiveDisposition::Replace { .. }
+    ));
+    assert_eq!(
+        resolved.record.consumer_confirmed_until_utc,
+        Some(date(LAST))
+    );
+}
+
+#[test]
+fn confirmation_survives_restart_after_seeding() {
+    let mut checkpoint = BriefingCheckpoint {
+        since_utc: Some(LAST.into()),
+        ..Default::default()
+    };
+    let archive = Some(windowed(START, LAST));
+    let fixture = Fixture::selected_at(LAST);
+    let (state, startup) = set_up(
+        metadata_replies(fixture.hydrate()),
+        checkpoint.clone(),
+        observation(SidecarObservation::Missing, archive),
+        true,
+    );
+    assert!(!state.batch_archive_window_ready());
+    let state = ready_after_setup(state, &startup, &fixture.articles, LAST, |effects| {
+        apply_portfolio_writes(&mut checkpoint, effects)
+    });
+    let seeded = &checkpoint.portfolio[&key(A)];
+    assert!(seeded.confirmation_tracked);
+    assert_eq!(seeded.consumer_confirmed_until_utc, None);
+    let (_, publication) = export(state, date(PENDING));
+    assert!(matches!(
+        publication,
+        Effect::ArchiveRequested {
+            external: Some(ExternalArchiveTarget {
+                disposition: PreviousArchiveDisposition::KeepAside,
+                ..
+            }),
+            ..
+        }
+    ));
+
+    let (_, startup) = set_up(
+        metadata_replies(Fixture::selected().hydrate()),
+        checkpoint.clone(),
+        observation(sidecar(LAST), archive),
+        false,
+    );
+    apply_portfolio_writes(&mut checkpoint, &startup);
+    assert_eq!(
+        checkpoint.portfolio[&key(A)].consumer_confirmed_until_utc,
+        Some(date(LAST))
+    );
+
+    let persisted = serde_json::to_string(&checkpoint).unwrap();
+    let restarted: BriefingCheckpoint = serde_json::from_str(&persisted).unwrap();
+    let seen = observation(SidecarObservation::Parsed(None), archive);
+    let resolved = resolve_window(&restarted, &key(A), &seen, now()).unwrap();
+    assert!(matches!(
+        resolved.disposition,
+        PreviousArchiveDisposition::Replace { .. }
+    ));
+}
+
+#[test]
+fn null_sidecar_keeps_recorded_confirmation() {
+    let durable = PortfolioRecord {
+        consumer_confirmed_until_utc: Some(date(LAST)),
+        confirmation_tracked: true,
+        ..record(LAST, Some(LAST), None)
+    };
+    let seen = observation(
+        SidecarObservation::Parsed(None),
+        Some(windowed(START, LAST)),
+    );
+    let resolved = resolve_window(&persisted(A, durable), &key(A), &seen, now()).unwrap();
+    assert_eq!(
+        resolved.record.consumer_confirmed_until_utc,
+        Some(date(LAST)),
+        "null sidecar removed recorded confirmation"
+    );
+}
+
+#[test]
+fn equal_or_older_sidecar_supplies_missing_evidence() {
+    for mark in [DESKTOP, START] {
+        let checkpoint = persisted(A, record(DESKTOP, Some(LAST), None));
+        let seen = observation(sidecar(mark), None);
+        let resolved = resolve_window(&checkpoint, &key(A), &seen, now()).unwrap();
+        assert_eq!(resolved.record.window_start_utc, Some(date(DESKTOP)));
+        assert_eq!(
+            resolved.record.consumer_confirmed_until_utc,
+            Some(date(mark))
+        );
+    }
+}
+
+#[test]
+fn sidecar_beyond_last_archive_records_no_confirmation() {
+    // Even an equal or older sidecar cannot bypass the evidence cap.
+    for start in [START, PENDING, "2026-10-03T11:30:00Z"] {
+        let checkpoint = persisted(A, record(start, Some(LAST), None));
+        let seen = observation(sidecar(PENDING), Some(windowed(START, LAST)));
+        let resolved = resolve_window(&checkpoint, &key(A), &seen, now()).unwrap();
+        assert_eq!(resolved.record.consumer_confirmed_until_utc, None);
+    }
+}
+
+#[test]
+fn future_or_unparseable_sidecar_records_no_confirmation() {
+    let checkpoint = BriefingCheckpoint {
+        since_utc: Some(LAST.into()),
+        ..Default::default()
+    };
+    for mark in [
+        sidecar("2026-10-03T13:00:00Z"),
+        SidecarObservation::Unparseable,
+    ] {
+        let seen = observation(mark, Some(windowed(START, LAST)));
+        let resolved = resolve_window(&checkpoint, &key(A), &seen, now()).unwrap();
+        assert_eq!(resolved.record.consumer_confirmed_until_utc, None);
+        assert_eq!(resolved.disposition, PreviousArchiveDisposition::KeepAside);
+    }
+}
+
+#[test]
+fn reconciled_publication_is_not_confirmation() {
+    let checkpoint = persisted(
+        A,
+        PortfolioRecord {
+            pending_until_utc: Some(date(PENDING)),
+            pending_under_tracking: true,
+            ..Default::default()
+        },
+    );
+    let seen = observation(SidecarObservation::Missing, Some(windowed(START, PENDING)));
+    let resolved = resolve_window(&checkpoint, &key(A), &seen, now()).unwrap();
+    assert_eq!(resolved.record.last_archive_until_utc, Some(date(PENDING)));
+    assert_eq!(resolved.checkpoint_advance, Some(date(PENDING)));
+    assert_eq!(resolved.since_utc, date(PENDING));
+    assert_eq!(resolved.record.consumer_confirmed_until_utc, None);
+    assert_eq!(resolved.disposition, PreviousArchiveDisposition::KeepAside);
+}
+
+#[test]
+fn older_build_intent_reconciled_does_not_complete_migration() {
+    let checkpoint = persisted(A, pre_tracking_record(Some(PENDING)));
+    let seen = observation(sidecar(PENDING), Some(windowed(START, PENDING)));
+    let resolved = resolve_window(&checkpoint, &key(A), &seen, now()).unwrap();
+    assert!(
+        !resolved.record.confirmation_tracked,
+        "publication started by an older build completed the migration"
+    );
+    assert_eq!(resolved.record.pending_until_utc, None);
+    assert!(!resolved.record.pending_under_tracking);
+    assert_eq!(resolved.record.last_archive_until_utc, Some(date(PENDING)));
+    assert_eq!(
+        resolved.record.consumer_confirmed_until_utc,
+        Some(date(PENDING))
+    );
+    assert_eq!(resolved.disposition, PreviousArchiveDisposition::KeepAside);
+}
+
+fn pre_tracking_record(pending: Option<&str>) -> PortfolioRecord {
+    serde_json::from_value(serde_json::json!({
+        "confirmed_until_utc": START,
+        "last_archive_until_utc": LAST,
+        "pending_until_utc": pending,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn older_build_strips_tracking_and_the_next_publication_keeps_aside_again() {
+    let mut checkpoint = persisted(
+        A,
+        PortfolioRecord {
+            confirmation_tracked: true,
+            ..record(START, Some(LAST), None)
+        },
+    );
+    let seen = observation(sidecar(LAST), Some(windowed(START, LAST)));
+    let confirmed = resolve_window(&checkpoint, &key(A), &seen, now()).unwrap();
+    assert!(matches!(
+        confirmed.disposition,
+        PreviousArchiveDisposition::Replace { .. }
+    ));
+    // Emulate the older serialization shape after it edits the record.
+    let mut old = serde_json::to_value(confirmed.record).unwrap();
+    let fields = old.as_object_mut().unwrap();
+    fields.remove("confirmation_tracked");
+    fields.remove("pending_under_tracking");
+    fields.remove("consumer_confirmed_until_utc");
+    checkpoint
+        .portfolio
+        .insert(key(A), serde_json::from_value(old).unwrap());
+    // The sidecar supplies fresh evidence, but the record has to migrate again.
+    let resolved = resolve_window(&checkpoint, &key(A), &seen, now()).unwrap();
+    assert_eq!(
+        resolved.record.consumer_confirmed_until_utc,
+        Some(date(LAST))
+    );
+    assert_eq!(resolved.disposition, PreviousArchiveDisposition::KeepAside);
+}
+
+#[test]
+fn legacy_archive_replaces_only_on_sidecar_not_earlier_than_fetched_to() {
+    let checkpoint = persisted(
+        A,
+        PortfolioRecord {
+            confirmation_tracked: true,
+            consumer_confirmed_until_utc: Some(date(PENDING)),
+            ..record(PENDING, Some(PENDING), None)
+        },
+    );
+    for index in [
+        ArchiveIndex::Schema1 {
+            fetched_from: Some(date(START)),
+            fetched_to: Some(date(LAST)),
+        },
+        ArchiveIndex::Schema2 {
+            window_since_utc: None,
+            window_until_utc: None,
+            fetched_from: Some(date(START)),
+            fetched_to: Some(date(LAST)),
+        },
+    ] {
+        for (mark, replace) in [
+            (SidecarObservation::Missing, false),
+            (SidecarObservation::Parsed(None), false),
+            (SidecarObservation::Unparseable, false),
+            (sidecar(START), false),
+            (sidecar(LAST), true),
+            (sidecar(PENDING), true),
+            (sidecar("2026-10-03T11:30:00Z"), true),
+            (sidecar("2026-10-03T13:00:00Z"), false),
+        ] {
+            let seen = observation(mark, Some(index));
+            let resolved = resolve_window(&checkpoint, &key(A), &seen, now()).unwrap();
+            assert_eq!(
+                matches!(
+                    resolved.disposition,
+                    PreviousArchiveDisposition::Replace { .. }
+                ),
+                replace,
+                "{mark:?} for {index:?}"
+            );
+            assert_eq!(
+                resolved.record.consumer_confirmed_until_utc,
+                Some(date(PENDING))
+            );
+        }
+    }
+    let unknown_end = ArchiveIndex::Schema1 {
+        fetched_from: None,
+        fetched_to: None,
+    };
+    let seen = observation(sidecar(PENDING), Some(unknown_end));
+    assert!(matches!(
+        resolve_window(&checkpoint, &key(A), &seen, now())
+            .unwrap()
+            .disposition,
+        PreviousArchiveDisposition::Replace { .. }
+    ));
+}
+
+#[test]
 fn sidecar_seeds_new_target_without_last_publication() {
     let resolved = resolve_window(
         &BriefingCheckpoint::default(),
@@ -70,7 +372,14 @@ fn sidecar_seeds_new_target_without_last_publication() {
         now(),
     )
     .unwrap();
-    assert_eq!(resolved.record, record(START, None, None));
+    assert_eq!(
+        resolved.record,
+        PortfolioRecord {
+            consumer_confirmed_until_utc: Some(date(START)),
+            confirmation_tracked: true,
+            ..record(START, None, None)
+        }
+    );
     assert_eq!(resolved.since_utc, date(START));
 }
 
@@ -87,7 +396,14 @@ fn checkpoint_seeds_new_target_without_sidecar() {
         now(),
     )
     .unwrap();
-    assert_eq!(resolved.record, record(START, None, None));
+    assert_eq!(
+        resolved.record,
+        PortfolioRecord {
+            consumer_confirmed_until_utc: None,
+            confirmation_tracked: true,
+            ..record(START, None, None)
+        }
+    );
 }
 
 #[test]
@@ -112,100 +428,135 @@ fn later_sidecar_advances_confirmed_start() {
         now(),
     )
     .unwrap();
-    assert_eq!(resolved.record, record(DESKTOP, Some(LAST), None));
+    assert_eq!(
+        resolved.record,
+        PortfolioRecord {
+            consumer_confirmed_until_utc: Some(date(DESKTOP)),
+
+            ..record(DESKTOP, Some(LAST), None)
+        }
+    );
     assert_eq!(resolved.since_utc, date(DESKTOP));
     assert_eq!(resolved.checkpoint_advance, None);
 }
 
-fn assert_sidecar_ignored(sidecar: SidecarObservation, last: Option<&str>, reason: SidecarStatus) {
-    let durable = record(START, last, None);
-    let resolved = resolve_window(
-        &persisted(A, durable.clone()),
-        &key(A),
-        &observation(sidecar, None),
-        now(),
-    )
-    .unwrap();
-    assert_eq!(resolved.record, durable);
-    assert_eq!(resolved.since_utc, date(START));
-    assert_eq!(resolved.sidecar_status, reason);
+fn assert_sidecar_preserves_start(
+    mark: SidecarObservation,
+    last: Option<&str>,
+    status: SidecarStatus,
+    accepted: Option<DateTime<Utc>>,
+) {
+    for existing in [None, Some(date(START))] {
+        let durable = PortfolioRecord {
+            consumer_confirmed_until_utc: existing,
+            ..record(START, last, None)
+        };
+        let resolved = resolve_window(
+            &persisted(A, durable),
+            &key(A),
+            &observation(mark, None),
+            now(),
+        )
+        .unwrap();
+        assert_eq!(resolved.record.window_start_utc, Some(date(START)));
+        assert_eq!(
+            resolved.record.consumer_confirmed_until_utc,
+            existing.max(accepted)
+        );
+        assert_eq!(resolved.since_utc, date(START));
+        assert_eq!(resolved.sidecar_status, status);
+    }
 }
 
 #[test]
 fn null_sidecar_preserves_record() {
-    assert_sidecar_ignored(
+    assert_sidecar_preserves_start(
         SidecarObservation::Parsed(None),
         Some(LAST),
         SidecarStatus::Null,
+        None,
     );
 }
 
 #[test]
 fn older_sidecar_preserves_record() {
-    assert_sidecar_ignored(
-        sidecar("2026-10-03T06:00:00Z"),
+    let older = "2026-10-03T06:00:00Z";
+    assert_sidecar_preserves_start(
+        sidecar(older),
         Some(LAST),
         SidecarStatus::Older,
+        Some(date(older)),
     );
 }
 
 #[test]
 fn equal_sidecar_preserves_record() {
-    assert_sidecar_ignored(
+    assert_sidecar_preserves_start(
         sidecar("2026-10-03T07:00:00.123456+01:00"),
         Some(LAST),
         SidecarStatus::Equal,
+        Some(date(START)),
     );
 }
 
 #[test]
 fn missing_sidecar_preserves_record() {
-    assert_sidecar_ignored(
+    assert_sidecar_preserves_start(
         SidecarObservation::Missing,
         Some(LAST),
         SidecarStatus::Missing,
+        None,
     );
 }
 
 #[test]
 fn unreadable_sidecar_preserves_record() {
-    assert_sidecar_ignored(
+    assert_sidecar_preserves_start(
         SidecarObservation::Unreadable,
         Some(LAST),
         SidecarStatus::Unreadable,
+        None,
     );
 }
 
 #[test]
 fn unparseable_sidecar_preserves_record() {
-    assert_sidecar_ignored(
+    assert_sidecar_preserves_start(
         SidecarObservation::Unparseable,
         Some(LAST),
         SidecarStatus::Unparseable,
+        None,
     );
 }
 
 #[test]
 fn future_sidecar_preserves_record() {
-    assert_sidecar_ignored(
+    assert_sidecar_preserves_start(
         sidecar("2026-10-03T13:00:00Z"),
         Some("2026-10-04T06:00:00Z"),
         SidecarStatus::Future,
+        None,
     );
 }
 
 #[test]
 fn sidecar_beyond_last_archive_preserves_record() {
-    assert_sidecar_ignored(
+    assert_sidecar_preserves_start(
         sidecar(PENDING),
         Some(LAST),
         SidecarStatus::BeyondLastArchive,
+        None,
     );
 }
 
 #[test]
 fn seeded_target_without_last_publication_cannot_advance() {
-    assert_sidecar_ignored(sidecar(LAST), None, SidecarStatus::NoLastArchive);
+    assert_sidecar_preserves_start(
+        sidecar(LAST),
+        None,
+        SidecarStatus::NoLastArchive,
+        Some(date(LAST)),
+    );
 }
 
 #[test]
@@ -213,7 +564,14 @@ fn reconcile_failed_checkpoint_save_before_advancing_from_sidecar() {
     let checkpoint = persisted(A, record(START, Some(LAST), Some(PENDING)));
     let seen = observation(sidecar(PENDING), Some(windowed(START, PENDING)));
     let resolved = resolve_window(&checkpoint, &key(A), &seen, now()).unwrap();
-    assert_eq!(resolved.record, record(PENDING, Some(PENDING), None));
+    assert_eq!(
+        resolved.record,
+        PortfolioRecord {
+            consumer_confirmed_until_utc: Some(date(PENDING)),
+
+            ..record(PENDING, Some(PENDING), None)
+        }
+    );
     assert_eq!(resolved.checkpoint_advance, Some(date(PENDING)));
 }
 
@@ -1227,6 +1585,129 @@ fn completed(state: AppState) -> (AppState, Vec<Effect>) {
 }
 
 #[test]
+fn existing_record_keeps_aside_once_then_replaces_on_confirmation() {
+    let mut checkpoint = persisted(A, pre_tracking_record(None));
+    let seen = observation(sidecar(LAST), Some(windowed(START, LAST)));
+
+    // An empty selection still has a new omission to save.
+    let mut quiet = Fixture::selected();
+    let mut omitted = article("omitted");
+    omitted.fetched_utc = Some(LAST.into());
+    quiet.articles = vec![omitted];
+    let (state, startup) = set_up(
+        metadata_replies(quiet.hydrate()),
+        checkpoint.clone(),
+        seen.clone(),
+        true,
+    );
+    let state = ready_after_setup(state, &startup, &quiet.articles, LAST, |effects| {
+        apply_portfolio_writes(&mut checkpoint, effects)
+    });
+    let (state, save) = request(state, now());
+    apply_portfolio_writes(&mut checkpoint, &save);
+    let (state, _) = acknowledge(state, &save);
+    assert_outcome(&state, BatchArchiveStatus::NothingNew, None);
+    let durable = &checkpoint.portfolio[&key(A)];
+    assert!(durable.pending_until_utc.is_none());
+    assert!(!durable.pending_under_tracking);
+
+    let fixture = Fixture::selected_at(LAST);
+    let state = ready(&fixture, checkpoint.clone(), seen, false, LAST);
+    let (state, intent) = request(state, date(PENDING));
+    apply_portfolio_writes(&mut checkpoint, &intent);
+    let (state, effects) = acknowledge(state, &intent);
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::ArchiveRequested {
+                external: Some(ExternalArchiveTarget {
+                    disposition: PreviousArchiveDisposition::KeepAside,
+                    ..
+                }),
+                ..
+            }
+        )),
+        "record from before confirmation tracking was trusted"
+    );
+    let durable = &checkpoint.portfolio[&key(A)];
+    assert!(!durable.confirmation_tracked);
+    assert!(durable.pending_under_tracking);
+
+    let (state, save) = completed(state);
+    apply_portfolio_writes(&mut checkpoint, &save);
+    let (state, _) = acknowledge(state, &save);
+    assert_outcome(&state, BatchArchiveStatus::Exported, None);
+    let durable = &checkpoint.portfolio[&key(A)];
+    assert!(durable.confirmation_tracked);
+    assert!(!durable.pending_under_tracking);
+    assert_eq!(durable.pending_until_utc, None);
+
+    let next = Fixture::selected_at(PENDING);
+    let seen = observation(sidecar(PENDING), Some(windowed(LAST, PENDING)));
+    let state = ready(&next, checkpoint, seen, true, PENDING);
+    let (_, publication) = export(state, now());
+    assert!(matches!(
+        publication,
+        Effect::ArchiveRequested {
+            external: Some(ExternalArchiveTarget {
+                disposition: PreviousArchiveDisposition::Replace { .. },
+                ..
+            }),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn migration_completes_when_completion_save_failed_and_startup_reconciles() {
+    let fixture = Fixture::selected_at(LAST);
+    let mut checkpoint = persisted(A, pre_tracking_record(None));
+    let seen = observation(sidecar(LAST), Some(windowed(START, LAST)));
+    let state = ready(&fixture, checkpoint.clone(), seen, true, LAST);
+    let (state, intent) = request(state, date(PENDING));
+    apply_portfolio_writes(&mut checkpoint, &intent);
+    let (state, publish) = acknowledge(state, &intent);
+    assert!(publish
+        .iter()
+        .any(|effect| matches!(effect, Effect::ArchiveRequested { .. })));
+    assert!(checkpoint.portfolio[&key(A)].pending_under_tracking);
+    let (state, save) = completed(state);
+    let (state, _) = update(
+        state,
+        Msg::PortfolioRecordSaved {
+            save_id: save_id(&save),
+            result: Err("completion save failed".into()),
+        },
+    );
+    assert_outcome(
+        &state,
+        BatchArchiveStatus::Exported,
+        Some(BatchArchiveReason::CheckpointNotSaved),
+    );
+    assert!(!checkpoint.portfolio[&key(A)].confirmation_tracked);
+
+    let seen = observation(sidecar(PENDING), Some(windowed(LAST, PENDING)));
+    let (_, startup) = set_up(
+        metadata_replies(fixture.hydrate()),
+        checkpoint.clone(),
+        seen.clone(),
+        false,
+    );
+    apply_portfolio_writes(&mut checkpoint, &startup);
+    let durable = &checkpoint.portfolio[&key(A)];
+    assert!(durable.confirmation_tracked);
+    assert!(!durable.pending_under_tracking);
+    assert_eq!(durable.pending_until_utc, None);
+    assert_eq!(durable.last_archive_until_utc, Some(date(PENDING)));
+    assert!(matches!(
+        resolve_window(&checkpoint, &key(A), &seen, now())
+            .unwrap()
+            .disposition,
+        PreviousArchiveDisposition::Replace { .. }
+    ));
+}
+
+#[test]
 fn stop_after_archive_requested_preserves_publication_outcome() {
     let (state, _) = export(normal(&Fixture::selected()), now());
     let state = update(state, Msg::StopFinishClicked).0;
@@ -1565,21 +2046,21 @@ fn window_sequence_accounts_for_membership_export_uniqueness_and_selection() {
         },
     );
     let mut cp = BriefingCheckpoint {
-        since_utc: Some(DESKTOP.into()),
+        since_utc: Some(bootstrap.into()),
         ..Default::default()
     };
     let mut confirmed = Vec::new();
-    let mut previous = None;
+    let mut previous = Some(windowed("2026-09-26T00:00:00Z", bootstrap));
     let mut reported = HashSet::new();
-    for (until, sidecar, publish, confirm) in [
-        (skipped, sidecar(bootstrap), true, false),
-        (quota_day, SidecarObservation::Parsed(None), false, false),
+    for (until, mark, publish, confirm) in [
+        (skipped, SidecarObservation::Missing, true, false),
+        (quota_day, sidecar(bootstrap), false, false),
         (boundary, SidecarObservation::Parsed(None), true, true),
-        (second, self::sidecar(boundary), true, true),
-        (quiet_day, self::sidecar(second), false, false),
-        (final_until, self::sidecar(second), true, true),
+        (second, sidecar(boundary), true, true),
+        (quiet_day, sidecar(second), false, false),
+        (final_until, SidecarObservation::Parsed(None), true, true),
     ] {
-        let seen = observation(sidecar, previous);
+        let seen = observation(mark, previous);
         let resolved = resolve_window(&cp, &key(A), &seen, now()).unwrap();
         let active = if until == boundary {
             &recovered
@@ -1595,6 +2076,17 @@ fn window_sequence_accounts_for_membership_export_uniqueness_and_selection() {
             &resolved.since_utc.to_rfc3339(),
             |effects| apply_portfolio_writes(&mut cp, effects),
         );
+        let durable = &cp.portfolio[&key(A)];
+        if until == skipped {
+            assert_eq!(durable.window_start_utc, Some(date(bootstrap)));
+            assert_eq!(durable.consumer_confirmed_until_utc, None);
+        } else if until == second {
+            assert!(durable.confirmation_tracked);
+            assert!(!durable.pending_under_tracking);
+            assert_eq!(durable.pending_until_utc, None);
+            assert_eq!(durable.last_archive_until_utc, Some(date(boundary)));
+            assert_eq!(durable.consumer_confirmed_until_utc, Some(date(boundary)));
+        }
         let threshold = state.signal_candidate_threshold();
         let excluded = state.signal_exclusions().excluded();
         let deliberate_omissions: HashSet<_> = state
@@ -1634,18 +2126,27 @@ fn window_sequence_accounts_for_membership_export_uniqueness_and_selection() {
         }
         assert_eq!(cp.portfolio[&key(A)].pending_until_utc, Some(date(until)));
         let (state, effects) = acknowledge(state, &effects);
-        let (window, ordered_urls, folds) = effects
+        let (window, ordered_urls, folds, disposition) = effects
             .into_iter()
             .find_map(|effect| match effect {
                 Effect::ArchiveRequested {
                     window,
                     ordered_urls,
                     folds,
+                    external: Some(external),
                     ..
-                } => Some((window, ordered_urls, folds)),
+                } => Some((window, ordered_urls, folds, external.disposition)),
                 _ => None,
             })
             .expect("durable intent releases publication");
+        let replaced = matches!(disposition, PreviousArchiveDisposition::Replace { .. });
+        assert_eq!(replaced, until == second || until == final_until);
+        if replaced {
+            let replaced_end = previous.and_then(ArchiveIndex::window_until).unwrap();
+            assert!(cp.portfolio[&key(A)]
+                .consumer_confirmed_until_utc
+                .is_some_and(|evidence| evidence >= replaced_end));
+        }
         previous = Some(windowed(&resolved.since_utc.to_rfc3339(), until));
         let (state, save) = completed(state);
         let state = if until == boundary {
@@ -1663,6 +2164,7 @@ fn window_sequence_accounts_for_membership_export_uniqueness_and_selection() {
             );
             let stored = &cp.portfolio[&key(A)];
             assert_eq!(stored.pending_until_utc, Some(date(boundary)));
+            assert!(stored.pending_under_tracking);
             assert_eq!(stored.last_archive_until_utc, Some(date(skipped)));
             assert!(stored.pending_left_out.contains_key(&omissions[1].url));
             assert!(!ordered_urls.contains(&formerly_incomplete.url));
@@ -1710,10 +2212,7 @@ fn window_sequence_accounts_for_membership_export_uniqueness_and_selection() {
             let (other, save) = completed(other);
             apply_portfolio_writes(&mut cp, &save);
             let _ = acknowledge(other, &save);
-            assert_eq!(
-                cp.portfolio[&key(B)].confirmed_until_utc,
-                Some(date(boundary))
-            );
+            assert_eq!(cp.portfolio[&key(B)].window_start_utc, Some(date(boundary)));
             cp.set_since_utc(None);
         }
     }

@@ -2,18 +2,19 @@ use super::*;
 use crate::morning_archive::PortfolioRecord;
 
 #[test]
-fn archive_dialog_carries_the_portfolio_record_with_the_latest_confirmation() {
+fn archive_dialog_carries_the_portfolio_record_with_the_latest_window_start() {
     let latest = PortfolioRecord {
-        confirmed_until_utc: Some("2026-11-25T07:00:00.123456Z".parse().unwrap()),
+        window_start_utc: Some("2026-11-25T07:00:00.123456Z".parse().unwrap()),
         last_archive_until_utc: Some("2026-11-26T07:00:00Z".parse().unwrap()),
         ..Default::default()
     };
     let older = PortfolioRecord {
-        confirmed_until_utc: Some("2026-11-24T07:00:00Z".parse().unwrap()),
+        window_start_utc: Some("2026-11-24T07:00:00Z".parse().unwrap()),
+        consumer_confirmed_until_utc: Some("2026-11-24T07:00:00Z".parse().unwrap()),
         last_archive_until_utc: Some("2026-11-27T07:00:00Z".parse().unwrap()),
         ..Default::default()
     };
-    let unconfirmed = PortfolioRecord {
+    let without_start = PortfolioRecord {
         pending_until_utc: Some("2026-11-28T07:00:00Z".parse().unwrap()),
         ..Default::default()
     };
@@ -24,7 +25,7 @@ fn archive_dialog_carries_the_portfolio_record_with_the_latest_confirmation() {
             portfolio: [
                 ("a".into(), latest.clone()),
                 ("b".into(), older),
-                ("c".into(), unconfirmed),
+                ("c".into(), without_start),
             ]
             .into(),
         },
@@ -37,7 +38,7 @@ fn archive_dialog_carries_the_portfolio_record_with_the_latest_confirmation() {
 }
 
 #[test]
-fn archive_dialog_treats_a_record_without_a_confirmed_start_as_absent() {
+fn archive_dialog_treats_a_record_without_a_window_start_as_absent() {
     let (state, _) = update(
         AppState::new(),
         Msg::BriefingCheckpointLoaded {
@@ -82,6 +83,69 @@ fn archive_dialog_carries_no_record_when_the_checkpoint_has_none() {
 }
 
 #[test]
+fn dialog_reports_window_start_for_seeded_record_without_evidence() {
+    let start = "2026-11-25T07:00:00.123456Z".parse().unwrap();
+    let (state, _) = update(
+        AppState::new(),
+        Msg::BriefingCheckpointLoaded {
+            since_utc: Some("2026-11-27T08:00:00Z".into()),
+            portfolio: [(
+                "seeded".into(),
+                PortfolioRecord {
+                    window_start_utc: Some(start),
+                    confirmation_tracked: true,
+                    ..Default::default()
+                },
+            )]
+            .into(),
+        },
+    );
+    let (state, effects) = update(state, Msg::ArchiveClicked);
+    let [Effect::OpenArchiveDialog {
+        request_id,
+        article_count,
+        since_utc,
+        portfolio_record,
+        default_basename,
+        pending_pre_triage_count,
+        token_estimates,
+        signal_candidate_default,
+        signal_candidate_count,
+        signal_candidate_scoring_done,
+        signal_candidate_scoring_total,
+        signal_candidate_token_estimates,
+    }] = effects.as_slice()
+    else {
+        panic!("expected archive dialog");
+    };
+    let request_id = *request_id;
+    let (state, effects) = update(
+        state,
+        Msg::ArchiveDialogReady {
+            request_id,
+            article_count: *article_count,
+            since_utc: *since_utc,
+            portfolio_record: portfolio_record.clone().map(Box::new),
+            default_basename: default_basename.clone(),
+            default_file_exists: false,
+            export_dir: std::path::PathBuf::from("/tmp"),
+            pending_pre_triage_count: *pending_pre_triage_count,
+            token_estimates: *token_estimates,
+            signal_candidate_default: *signal_candidate_default,
+            signal_candidate_count: *signal_candidate_count,
+            signal_candidate_scoring_done: *signal_candidate_scoring_done,
+            signal_candidate_scoring_total: *signal_candidate_scoring_total,
+            signal_candidate_token_estimates: *signal_candidate_token_estimates,
+        },
+    );
+    assert_eq!(state.archive_request_id(), request_id);
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::ShowArchiveDialog { portfolio_start_utc: Some(shown), .. } if *shown == start
+    )));
+}
+
+#[test]
 fn archive_dialog_ready_ignores_stale_request() {
     init_logging();
     let state = AppState::new();
@@ -123,7 +187,7 @@ fn archive_dialog_ready_emits_show_dialog_for_current_request() {
             article_count: 1,
             since_utc: None,
             portfolio_record: Some(Box::new(PortfolioRecord {
-                confirmed_until_utc: Some(portfolio_start),
+                window_start_utc: Some(portfolio_start),
                 ..Default::default()
             })),
             default_basename: "archive.md".to_string(),

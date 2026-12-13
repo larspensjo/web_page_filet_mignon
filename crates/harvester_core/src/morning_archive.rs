@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
+    fmt,
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -26,7 +27,15 @@ impl BriefingCheckpoint {
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PortfolioRecord {
-    pub confirmed_until_utc: Option<DateTime<Utc>>,
+    // Older builds use this historical name for the window start.
+    #[serde(rename = "confirmed_until_utc")]
+    pub window_start_utc: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consumer_confirmed_until_utc: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub confirmation_tracked: bool,
+    #[serde(default)]
+    pub pending_under_tracking: bool,
     pub last_archive_until_utc: Option<DateTime<Utc>>,
     pub pending_until_utc: Option<DateTime<Utc>>,
     // Confirmed windows retire dated entries. Until then, an unconfirmed span
@@ -38,9 +47,15 @@ pub struct PortfolioRecord {
 }
 
 impl PortfolioRecord {
-    pub(crate) fn complete_publication(&mut self, until_utc: DateTime<Utc>) {
+    pub(crate) fn complete_publication(
+        &mut self,
+        until_utc: DateTime<Utc>,
+        started_under_tracking: bool,
+    ) {
         self.last_archive_until_utc = Some(until_utc);
+        self.confirmation_tracked |= started_under_tracking;
         self.pending_until_utc = None;
+        self.pending_under_tracking = false;
         self.left_out.append(&mut self.pending_left_out);
     }
 }
@@ -200,10 +215,37 @@ pub struct TargetObservation {
     pub archive: ObservedArchive,
 }
 
+/// Proof that window resolution found consumer confirmation for the observed archive.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ConsumerConfirmation {
+    _confirmed: (),
+}
+
+impl fmt::Debug for ConsumerConfirmation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("confirmed")
+    }
+}
+
+impl ConsumerConfirmation {
+    fn from_evidence(
+        evidence: Option<DateTime<Utc>>,
+        required: Option<DateTime<Utc>>,
+    ) -> Option<Self> {
+        evidence
+            .filter(|&until| required.is_none_or(|required| until >= required))
+            .map(|_| Self { _confirmed: () })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviousArchiveDisposition {
     None,
-    Replace { observed: ArchiveFileStamp },
+    #[non_exhaustive]
+    Replace {
+        observed: ArchiveFileStamp,
+        confirmation: ConsumerConfirmation,
+    },
     KeepAside,
 }
 
@@ -249,13 +291,21 @@ pub fn resolve_window(
     now: DateTime<Utc>,
 ) -> Result<ResolvedWindow, BatchArchiveReason> {
     use SidecarStatus as S;
-    let mut record = checkpoint.portfolio.get(key).cloned().unwrap_or_default();
+    let mut record = checkpoint
+        .portfolio
+        .get(key)
+        .cloned()
+        .unwrap_or_else(|| PortfolioRecord {
+            confirmation_tracked: true,
+            ..PortfolioRecord::default()
+        });
     let desktop = checkpoint.since_utc.as_deref().and_then(parse_instant);
     let mut checkpoint_advance = None;
+    let started_under_tracking = std::mem::take(&mut record.pending_under_tracking);
     if let Some(pending) = record.pending_until_utc.take() {
         if matches!(seen.archive, ObservedArchive::Present { index, .. } if index.window_until() == Some(pending))
         {
-            record.complete_publication(pending);
+            record.complete_publication(pending, started_under_tracking);
             checkpoint_advance = desktop
                 .is_none_or(|since| since < pending)
                 .then_some(pending);
@@ -263,10 +313,18 @@ pub fn resolve_window(
     }
     record.pending_left_out.clear();
     let sidecar = seen.sidecar.valid_until(now);
-    let sidecar_status = match (record.confirmed_until_utc, sidecar) {
+    let last_archive = record.last_archive_until_utc;
+    let within_last_archive = |until| last_archive.is_none_or(|last| until <= last);
+    let accepted_sidecar = sidecar.ok().filter(|&until| within_last_archive(until));
+    record.consumer_confirmed_until_utc = record.consumer_confirmed_until_utc.max(accepted_sidecar);
+    let evidence = record
+        .consumer_confirmed_until_utc
+        .filter(|&until| within_last_archive(until));
+
+    let sidecar_status = match (record.window_start_utc, sidecar) {
         (_, Err(status)) => status,
         (None, Ok(until)) => {
-            record.confirmed_until_utc = Some(until);
+            record.window_start_utc = Some(until);
             S::Seeded
         }
         (Some(since), Ok(until)) if until < since => S::Older,
@@ -280,29 +338,36 @@ pub fn resolve_window(
             S::BeyondLastArchive
         }
         (_, Ok(until)) => {
-            record.confirmed_until_utc = Some(until);
+            record.window_start_utc = Some(until);
             S::Advanced
         }
     };
     let since_utc = record
-        .confirmed_until_utc
+        .window_start_utc
         .or(checkpoint_advance)
         .or(desktop)
         .ok_or(BatchArchiveReason::NoWindowStart)?;
-    record.confirmed_until_utc = Some(since_utc);
+    record.window_start_utc = Some(since_utc);
     record
         .left_out
         .retain(|_, fetched| fetched.is_none_or(|fetched| fetched >= since_utc));
     let (disposition, previous_superseded) = match seen.archive {
         ObservedArchive::Absent => (PreviousArchiveDisposition::None, false),
         ObservedArchive::Present { stamp, index } => {
-            let confirmed = match (index, index.window_until()) {
-                (ArchiveIndex::Corrupt, _) => false,
-                (_, Some(until)) => since_utc >= until,
-                _ => sidecar.is_ok_and(|date| index.fetched_to().is_none_or(|end| date >= end)),
+            let confirmation = match (index, index.window_until()) {
+                _ if !record.confirmation_tracked => None,
+                (ArchiveIndex::Corrupt, _) => None,
+                (_, Some(until)) => ConsumerConfirmation::from_evidence(evidence, Some(until)),
+                _ => ConsumerConfirmation::from_evidence(sidecar.ok(), index.fetched_to()),
             };
-            match stamp.filter(|_| confirmed) {
-                Some(observed) => (PreviousArchiveDisposition::Replace { observed }, false),
+            match stamp.zip(confirmation) {
+                Some((observed, confirmation)) => (
+                    PreviousArchiveDisposition::Replace {
+                        observed,
+                        confirmation,
+                    },
+                    false,
+                ),
                 None => (
                     PreviousArchiveDisposition::KeepAside,
                     index

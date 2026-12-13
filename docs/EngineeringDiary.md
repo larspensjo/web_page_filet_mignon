@@ -3045,3 +3045,11 @@ Change: Persist the final URL on completed jobs when it differs from the request
 Lessons Learned: A join on a derived identifier must be tested with redirects. Publisher query parameters can distinguish articles served from the same path.
 Prevention: Scanner tests cover the DigiTimes redirect, query variants, timestamp priority and uniqueness, file claims across matching steps, window boundaries and warning counts. The reducer test verifies triage and morning export with an older legacy match outside the window. Runtime state tests cover legacy records, redirects and downloads whose URL stayed the same.
 Refs: crates/harvester_engine/tests/corpus_scan_index.rs, crates/harvester_core/src/update/tests/morning_archive_tests.rs, crates/harvester_io/src/persistence.rs
+
+## 2026-12-13 - Require consumer confirmation before replacing a morning archive
+Type: Bug Fix
+Context: A desktop checkpoint at or after a morning archive's end could seed the next window and cause an unprocessed archive to be replaced without a kept copy.
+Change: The per-target record keeps the window start and consumer evidence separately. The publisher accepts the reducer's disposition, whose replacement case carries a confirmation proof. Migration keeps the previous archive on the first publication for an existing record, and recovery credits only a publication started under confirmation tracking.
+Lessons Learned: One timestamp served as both the start of a window and proof that the consumer processed it. A second public disposition at the write boundary could bypass a safeguard in window resolution. The earlier plan's replacement mechanism also contradicted its consumer-confirmation promise.
+Prevention: Trace safety promises through the public write boundary and the persisted record. Give each proposed planted fault a direct assertion, such as the kept bytes after real effect dispatch or the tracking flag after recovery of an older intent.
+Refs: crates/harvester_core/src/morning_archive.rs, crates/harvester_io/src/archive_publication.rs, crates/harvester_io/src/morning_archive_tests.rs, crates/harvester_core/src/update/tests/morning_archive_tests.rs

@@ -1,4 +1,6 @@
+use crate::archive_observation::observe_archive_target;
 use crate::archive_publication::*;
+use harvester_core::morning_archive::{resolve_window, target_key, BriefingCheckpoint};
 use std::fs::{self, File};
 use std::io;
 use std::path::Path;
@@ -6,6 +8,7 @@ use std::time::{Duration, SystemTime};
 
 const NEW: &[u8] = b"complete new archive";
 const OLD: &[u8] = b"window_until_utc: 2030-01-01T00:00:00Z\n===== ARCHIVE INDEX =====\nexport_schema: 2\nfetched_to: 2026-11-25T01:02:03Z\nwindow_until_utc: 2026-11-26T02:03:04.123456+01:00\ndoc | line | fetched_utc | priority | signal_key | title\n===== INDEX END =====\n";
+const CONFIRMABLE: &[u8] = b"===== ARCHIVE INDEX =====\nexport_schema: 2\ndoc_count: 0\nfetched_to: 2026-11-25T01:02:03Z\nwindow_until_utc: 2026-11-26T02:03:04.123456+01:00\ndoc | line | fetched_utc | priority | signal_key | title\n===== INDEX END =====\n";
 const KEPT: &str = "archive-unprocessed-20261126T010304Z.md";
 const STALE_AGE: Duration = Duration::from_secs(3600);
 
@@ -18,6 +21,26 @@ fn file_names(directory: &Path) -> Vec<String> {
     names
 }
 
+fn confirmed_disposition(target: &Path) -> PreviousArchiveDisposition {
+    fs::write(
+        target.with_file_name("archive.md.processed"),
+        r#"{"until_utc":"2026-11-26T01:03:04.123456Z"}"#,
+    )
+    .unwrap();
+    let resolved = resolve_window(
+        &BriefingCheckpoint::default(),
+        &target_key(target),
+        &observe_archive_target(target),
+        "2026-11-27T00:00:00Z".parse().unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        resolved.disposition,
+        PreviousArchiveDisposition::Replace { .. }
+    ));
+    resolved.disposition
+}
+
 #[test]
 fn archive_publication_replaces_observed_target_and_can_publish_to_an_absent_target() {
     use harvester_engine::{prepare_triage_archive_with, ArchiveTarget, ArchiveWindow};
@@ -25,12 +48,12 @@ fn archive_publication_replaces_observed_target_and_can_publish_to_an_absent_tar
     let directory = tempfile::tempdir().unwrap();
     let target = directory.path().join("archive.md");
     assert_eq!(
-        publish_archive(&target, OLD, PreviousArchiveDisposition::None)
+        publish_archive(&target, CONFIRMABLE, PreviousArchiveDisposition::None)
             .unwrap()
             .previous_kept,
         None
     );
-    let observed = ArchiveTargetObservation::read(&target).unwrap();
+    let disposition = confirmed_disposition(&target);
     let output = directory.path().join("output");
     let prepared = prepare_triage_archive_with(
         &output,
@@ -46,22 +69,19 @@ fn archive_publication_replaces_observed_target_and_can_publish_to_an_absent_tar
         &mut |_| {},
     )
     .unwrap();
-    assert_eq!(fs::read(&target).unwrap(), OLD);
+    assert_eq!(fs::read(&target).unwrap(), CONFIRMABLE);
     let (summary, published) = prepared
-        .publish(|path, contents| {
-            publish_archive(
-                path,
-                contents.as_bytes(),
-                PreviousArchiveDisposition::Replace { observed },
-            )
-        })
+        .publish(|path, contents| publish_archive(path, contents.as_bytes(), disposition))
         .unwrap();
     assert_eq!(published.previous_kept, None);
     assert_eq!(summary.output_path, target);
     assert!(fs::read_to_string(&target)
         .unwrap()
         .contains("\nwindow_until_utc: 2026-11-27T07:00:00Z\n"));
-    assert_eq!(file_names(directory.path()), ["archive.md", "output"]);
+    assert_eq!(
+        file_names(directory.path()),
+        ["archive.md", "archive.md.processed", "output"]
+    );
     assert!(output.join("harvester-corpus.json").is_file());
 }
 
@@ -75,14 +95,12 @@ fn archive_publication_replaces_target_open_for_read_and_clears_temporary_attrib
     for keep_aside in [false, true] {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("archive.md");
-        fs::write(&target, OLD).unwrap();
+        fs::write(&target, CONFIRMABLE).unwrap();
         let mut reader = File::open(&target).unwrap();
         let disposition = if keep_aside {
             PreviousArchiveDisposition::KeepAside
         } else {
-            PreviousArchiveDisposition::Replace {
-                observed: ArchiveTargetObservation::read(&target).unwrap(),
-            }
+            confirmed_disposition(&target)
         };
 
         let result = publish_archive(&target, NEW, disposition).unwrap();
@@ -96,11 +114,11 @@ fn archive_publication_replaces_target_open_for_read_and_clears_temporary_attrib
             keep_aside.then(|| directory.path().join(KEPT))
         );
         if let Some(path) = result.previous_kept {
-            assert_eq!(fs::read(path).unwrap(), OLD);
+            assert_eq!(fs::read(path).unwrap(), CONFIRMABLE);
         }
         let mut old = Vec::new();
         reader.read_to_end(&mut old).unwrap();
-        assert_eq!(old, OLD);
+        assert_eq!(old, CONFIRMABLE);
     }
 }
 
@@ -227,16 +245,19 @@ fn archive_publication_continues_after_a_stale_temp_cannot_be_deleted() {
 }
 
 #[test]
-fn archive_publication_keeps_a_target_changed_since_observation() {
+fn changed_stamp_upgrades_confirmed_replace_to_keep_aside() {
     for mtime_only in [false, true] {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("archive.md");
-        fs::write(&target, OLD).unwrap();
-        let observed = ArchiveTargetObservation::read(&target).unwrap();
+        fs::write(&target, CONFIRMABLE).unwrap();
+        let disposition = confirmed_disposition(&target);
+        let PreviousArchiveDisposition::Replace { observed, .. } = disposition else {
+            unreachable!();
+        };
         let changed = if mtime_only {
-            OLD.to_vec()
+            CONFIRMABLE.to_vec()
         } else {
-            [b"changed\n", OLD].concat()
+            [b"changed\n", CONFIRMABLE].concat()
         };
         fs::write(&target, &changed).unwrap();
         let modified = if mtime_only {
@@ -250,12 +271,7 @@ fn archive_publication_keeps_a_target_changed_since_observation() {
             .unwrap()
             .set_modified(modified)
             .unwrap();
-        let published = publish_archive(
-            &target,
-            NEW,
-            PreviousArchiveDisposition::Replace { observed },
-        )
-        .unwrap();
+        let published = publish_archive(&target, NEW, disposition).unwrap();
         assert_eq!(
             published.previous_kept.as_ref(),
             Some(&directory.path().join(KEPT))

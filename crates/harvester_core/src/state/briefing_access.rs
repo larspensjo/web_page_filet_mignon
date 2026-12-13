@@ -51,10 +51,10 @@ impl AppState {
         self.briefing_portfolio = portfolio;
     }
 
-    pub(crate) fn latest_confirmed_portfolio_record(&self) -> Option<&PortfolioRecord> {
+    pub(crate) fn latest_window_start_record(&self) -> Option<&PortfolioRecord> {
         self.briefing_portfolio
             .values()
-            .filter_map(|record| record.confirmed_until_utc.map(|until| (until, record)))
+            .filter_map(|record| record.window_start_utc.map(|until| (until, record)))
             .max_by_key(|(until, _)| *until)
             .map(|(_, record)| record)
     }

@@ -1418,3 +1418,18 @@ Exact Brave rule text to send:
    **Settled by the agent 2026-11-27 (cheap to change): seed from the checkpoint.**
 
 No open questions remain. The cross-repo confirmations from ai-portfolio-59 gate Phase 0.
+
+## 2026-12-13 - Correction to archive replacement
+
+"Resolution" steps 3 and 5 conflated seeding the morning window from the
+desktop checkpoint with permission to replace a prior archive. That
+contradicted the 2026-11-27 DecisionLog entry "The morning feed has its own
+starting mark" and the consumer confirmation rule in
+[ArchiveExportFormat.md](../ArchiveExportFormat.md).
+
+A desktop checkpoint can seed the window start. Replacing a windowed archive
+without a kept copy requires separate consumer evidence from a valid
+processed mark covering its window end. Legacy archives require a valid
+mark from the current run covering a parseable `fetched_to`. An unconfirmed
+archive is kept aside. The first publication under confirmation tracking for
+an existing record also keeps the previous archive while migrating the record.

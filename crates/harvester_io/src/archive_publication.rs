@@ -2,41 +2,16 @@
 
 use chrono::{DateTime, Utc};
 use engine_logging::{engine_info, engine_warn};
+use harvester_core::morning_archive::{ArchiveFileStamp, PreviousArchiveDisposition};
 use harvester_engine::{atomic_temp_prefix, replace_atomic_file, stage_atomic_file};
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File, Metadata};
+use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 const STALE_TEMP_AGE: Duration = Duration::from_secs(3600);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ArchiveTargetObservation {
-    pub len: u64,
-    pub modified: SystemTime,
-}
-
-impl ArchiveTargetObservation {
-    pub fn read(target: &Path) -> io::Result<Self> {
-        Self::from_metadata(&fs::metadata(target)?)
-    }
-
-    fn from_metadata(metadata: &Metadata) -> io::Result<Self> {
-        Ok(Self {
-            len: metadata.len(),
-            modified: metadata.modified()?,
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PreviousArchiveDisposition {
-    None,
-    Replace { observed: ArchiveTargetObservation },
-    KeepAside,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArchivePublication {
@@ -134,8 +109,15 @@ fn publish_archive_impl(
 
         let previous = match File::open(target) {
             Ok(file) => {
-                let current = ArchiveTargetObservation::from_metadata(&file.metadata()?)?;
-                if disposition == (PreviousArchiveDisposition::Replace { observed: current }) {
+                let metadata = file.metadata()?;
+                let current = ArchiveFileStamp {
+                    len: metadata.len(),
+                    modified: metadata.modified()?,
+                };
+                if matches!(
+                    disposition,
+                    PreviousArchiveDisposition::Replace { observed, .. } if observed == current
+                ) {
                     None
                 } else {
                     if disposition != PreviousArchiveDisposition::KeepAside {
@@ -277,7 +259,7 @@ impl<'a> PublicationPaths<'a> {
     fn keep_previous(
         &self,
         file: File,
-        current: ArchiveTargetObservation,
+        current: ArchiveFileStamp,
         after_sync: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<PathBuf> {
         let mut previous = BufReader::new(file);

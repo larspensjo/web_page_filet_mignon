@@ -1000,6 +1000,41 @@ Independent of Lars's word. Live risk first (S1).
 
 Estimate: 45-65 min. Quiet window: yes.
 
+**2026-12-13 — Phase 1 review corrections.**
+
+- For planted fault 2, the compile error is the first line of defence. In a scratch change,
+  first remove `#[non_exhaustive]` from the `Replace` variant and make
+  `ConsumerConfirmation::from_evidence` `pub`. Then, in `effect_runner/dispatch.rs`, map a
+  `KeepAside` disposition to `Replace` with a freshly read file stamp and a proof from the
+  newly public constructor. The regression
+  `seeded_start_publication_keeps_old_bytes` then fails with "seeded start publication left no
+  kept copy". Only this mapping is a valid plant for fault 2.
+- The Phase 1 premise about `crates/harvester_batch/tests/replay_bench.rs` was incorrect. At the
+  pre-implementation HEAD (`c84ac2d`), it constructed no disposition and did not call
+  `publish_archive`. The two-disposition entry in **Verified facts** describes the old publication
+  path. Phase 1 removed the IO type and dispatch converter, and `replay_bench.rs` had no existing
+  caller to migrate. Its new test resolves the disposition and publishes in both cases. A
+  confirming sidecar permits replacement without a kept copy, and a null sidecar with no evidence
+  keeps a copy containing the old bytes.
+- First build run: three new Phase 1 tests failed. They were
+  `confirmation_survives_restart_after_seeding`,
+  `existing_record_keeps_aside_once_then_replaces_on_confirmation` and
+  `migration_completes_when_completion_save_failed_and_startup_reconciles`.
+  - **Cause, as established.** The cause was the fixture, not the code. The shared test helper
+    built cached signal scores for articles fetched at 09:00 UTC. The tests then moved the
+    articles' `fetched_utc` to the old archive's end (10:00 UTC). The score cache key includes
+    that timestamp, so the saved-results lookup found no score. Selection was then empty, and the
+    request saved "nothing new" instead of publishing.
+  - **Boundary rule.** The code follows the written half-open window rule. It includes articles
+    fetched at `since`.
+  - **Fix.** The helper now takes the fetch time before building the cache. The default path is
+    unchanged. No expected value moved, and each test still exercises the behaviour it is named
+    for.
+  - **Robustness.** Reading the code shows that the first real morning run after the release can
+    select zero articles. In that case the old archive stays untouched, nothing is published or
+    kept, and the migration stays pending. The one-time kept copy then happens on the first run
+    that publishes.
+
 ### Phase 2: a malformed checkpoint stops the morning and is never discarded by a morning save (CK1-CK5)
 
 Independent of Lars's word and of Phase 1. It comes after Phase 1 because both touch
