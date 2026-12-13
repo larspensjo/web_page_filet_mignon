@@ -1430,6 +1430,19 @@ published").
 
 Estimate: 25-35 min.
 
+**2026-12-13 — Lars's word on D10.** Lars answered "Task 11: A": the dedicated
+`runtime_state_unreadable` reason, as proposed above. The DecisionLog entry (2026-12-13 "A morning
+run whose saved history cannot be read publishes nothing") was appended in its own docs commit
+ahead of the code, so this phase's commit no longer adds DecisionLog entry 3. Lars was shown three options:
+allow the new reason; publish anyway without saving; reuse an existing reason. He was told that the
+portfolio workflow accepts any reason value and would show "Harvest failed: cycle_failed,
+runtime_state_unreadable." without a hint, and that until this phase ships a morning run with an
+unreadable history still publishes but never saves. The entry does not cover changes in the
+portfolio workflow, other exit-code changes, or the last-good copies. Phase 6 still needs
+its own go from the Orchestrator, and needs Phase 3 (the typed startup read) and Phase 4 first.
+Until it ships, the morning run behaves as described in "The morning run with unreadable runtime
+state before Phase 6".
+
 ### Phase 7: NEEDS LARS, optional. Last-good runtime-state copies (LG1-LG3; D6)
 
 **Do not implement before Lars's own word.** Every other phase is unchanged if he says no.

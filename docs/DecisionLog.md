@@ -521,3 +521,8 @@ Refs: docs/ArchiveExportFormat.md (Batch result line); docs/Architecture.md
 Decision: The morning feed has its own starting mark. It only moves forward, and only when the portfolio step has confirmed an archive as processed. Desktop exports never move it once it exists. This refines 2026-10-15 "A completed archive checkpoint selects the since-archive view" and 2026-11-27 "Archive windows are half-open".
 Context: Why: a failed or skipped morning rolls into the next one. Approved by Lars 2026-11-27.
 Refs: docs/Architecture.md (morning window); docs/ArchiveExportFormat.md
+
+## 2026-12-13 - A morning run whose saved history cannot be read publishes nothing
+Decision: A morning run whose saved history cannot be read publishes nothing. When the Harvester cannot read its saved job history at startup (a file read error, not damaged contents), the morning run ends as a failed cycle with the reason `runtime_state_unreadable`. The previous archive and the morning checkpoint stay as they are. The archive format version stays 2 and the result line gains only this reason value. This refines 2026-11-27 "Failed articles never hold back the morning archive": an unreadable history is a failure of the run as a whole.
+Context: Why: a run that cannot read its history would fetch again articles it already has and could not keep what it fetched. Approved by the user 2026-12-13.
+Refs: docs/ArchiveExportFormat.md (Batch result line); docs/plans/Plan.DataLossGuards.md
