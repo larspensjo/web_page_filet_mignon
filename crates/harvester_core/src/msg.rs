@@ -12,6 +12,29 @@ use crate::morning_archive::{PortfolioRecord, PortfolioRecords, TargetObservatio
 use crate::state::{AiAvailability, ArchiveTokenEstimates, StoredKeyState};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RuntimeStateFailure {
+    Unreadable {
+        reason: String,
+    },
+    RecoveryFailed {
+        parse_error: String,
+        backup_error: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct RuntimeStateSnapshot {
+    pub jobs: Vec<crate::CompletedJobSnapshot>,
+    pub pending_intake: Vec<String>,
+    pub fetch_time_recovery_done: bool,
+    pub job_list_mode: Option<crate::JobListMode>,
+    pub selected_article_url: Option<String>,
+    pub window_size: Option<(i32, i32)>,
+    pub desktop_window_size: Option<(i32, i32)>,
+    pub links_in_store: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[rustfmt::skip]
 pub enum Msg {
     ValidatedResultReceived { record: Box<crate::SavedResult> },
@@ -36,6 +59,11 @@ pub enum Msg {
     FetchTimeRecoveryCompleted,
     /// I/O preserved an additional owner backup; render through the status notice.
     RuntimeStateNotice { message: String },
+    RuntimeStateUnavailable { file: String, cause: RuntimeStateFailure },
+    /// An earlier session already persisted recovery. Do not schedule another save.
+    RuntimeRecoveryMarkerRestored,
+    ImportHistoryRestored { snapshot: Box<RuntimeStateSnapshot> },
+    ImportSettled,
     /// App-loop boundary action: evaluate pre-triage refresh demand with a
     /// single snapshot of currently completed URLs.
     EvaluatePreTriageRefresh {
@@ -307,6 +335,10 @@ impl Msg {
             Self::JobSelected { .. } => "JobSelected",
             Self::ArticleLinksLoaded { .. } => "ArticleLinksLoaded",
             Self::FetchTimeRecoveryCompleted => "FetchTimeRecoveryCompleted",
+            Self::RuntimeStateUnavailable { .. } => "RuntimeStateUnavailable",
+            Self::RuntimeRecoveryMarkerRestored => "RuntimeRecoveryMarkerRestored",
+            Self::ImportHistoryRestored { .. } => "ImportHistoryRestored",
+            Self::ImportSettled => "ImportSettled",
             Self::RuntimeStateNotice { .. } => "RuntimeStateNotice",
             Self::DesktopWindowResizeCompleted { .. } => "DesktopWindowResizeCompleted",
             Self::LlmCompleted { .. } => "LlmCompleted",

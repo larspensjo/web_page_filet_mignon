@@ -251,6 +251,7 @@ fn restart(paths: &RuntimePaths) -> AppState {
     let (mut state, effects) = prepare_desktop_startup_state(
         AppState::new(),
         paths,
+        paths.read_runtime(),
         3,
         Some(harvester_core::AiAvailability::Unavailable {
             reason: harvester_core::AiUnavailableReason::MissingApiKey,
@@ -306,7 +307,12 @@ fn restart(paths: &RuntimePaths) -> AppState {
 fn post_run_and_real_keyless_restart_export_identical_effects_and_archive_bytes() {
     let (_dir, paths) = corpus();
     let (state, records) = canned_run(&paths);
-    let mut worker = PersistenceWorker::new(paths.state_path.clone(), paths.blacklist_path.clone());
+    let writer = paths.read_runtime().unwrap().writer;
+    let mut worker = PersistenceWorker::new(
+        Some(writer.clone()),
+        paths.state_path.clone(),
+        paths.blacklist_path.clone(),
+    );
     worker.enqueue(harvester_core::PersistenceSnapshot::capture(&state));
     worker.shutdown();
     save_briefing_checkpoint(
@@ -352,7 +358,12 @@ fn post_run_and_real_keyless_restart_export_identical_effects_and_archive_bytes(
 fn startup_keyless_metadata_loads_saved_overlays_and_hashes_before_checkpoint() {
     let (_dir, paths) = corpus();
     let (state, records) = canned_run(&paths);
-    let mut worker = PersistenceWorker::new(paths.state_path.clone(), paths.blacklist_path.clone());
+    let writer = paths.read_runtime().unwrap().writer;
+    let mut worker = PersistenceWorker::new(
+        Some(writer.clone()),
+        paths.state_path.clone(),
+        paths.blacklist_path.clone(),
+    );
     worker.enqueue(harvester_core::PersistenceSnapshot::capture(&state));
     worker.shutdown();
     save_briefing_checkpoint(
@@ -454,20 +465,15 @@ fn optional_view_fields_load_old_state_and_new_state_is_readable_by_old_reader()
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(".harvester_state.ron");
     std::fs::write(&path, "(completed: [], links_in_store: true)").unwrap();
-    let old = load_runtime_hydration(&path, dir.path());
-    assert!(old.job_list_mode.is_none());
-    assert!(old.selected_article_url.is_none());
-    crate::persistence::persist_snapshot_with_notices(
-        &path,
-        &[],
-        &[],
-        true,
-        Some(JobListMode::Results),
-        Some("https://restart.example/0"),
-        |_| {},
-    )
-    .unwrap();
-    let new = load_runtime_hydration(&path, dir.path());
+    let old = crate::persistence::loaded(&path);
+    assert!(old.snapshot.job_list_mode.is_none());
+    assert!(old.snapshot.selected_article_url.is_none());
+    let mut snapshot = harvester_core::PersistenceSnapshot::capture(&AppState::new());
+    snapshot.fetch_time_recovery_done = true;
+    snapshot.job_list_mode = Some(JobListMode::Results);
+    snapshot.selected_article_url = Some("https://restart.example/0".into());
+    old.writer.publish(&snapshot, |_| {}).unwrap();
+    let new = crate::persistence::loaded(&path).snapshot;
     assert_eq!(new.job_list_mode, Some(JobListMode::Results));
     assert_eq!(
         new.selected_article_url.as_deref(),
@@ -488,7 +494,12 @@ fn optional_view_fields_load_old_state_and_new_state_is_readable_by_old_reader()
 fn worker_shutdown_flushes_latest_tab_and_selection_and_geometry_save_preserves_them() {
     let dir = tempfile::tempdir().unwrap();
     let paths = RuntimePaths::with_defaults(dir.path().to_path_buf());
-    let mut worker = PersistenceWorker::new(paths.state_path.clone(), paths.blacklist_path.clone());
+    let writer = paths.read_runtime().unwrap().writer;
+    let mut worker = PersistenceWorker::new(
+        Some(writer.clone()),
+        paths.state_path.clone(),
+        paths.blacklist_path.clone(),
+    );
     let mut state = update(
         AppState::new(),
         Msg::RestoreCompletedJobs(vec![harvester_core::CompletedJobSnapshot {
@@ -512,8 +523,8 @@ fn worker_shutdown_flushes_latest_tab_and_selection_and_geometry_save_preserves_
     state = update(state, Msg::JobSelected { job_id: 1 }).0;
     worker.enqueue(harvester_core::PersistenceSnapshot::capture(&state));
     worker.shutdown();
-    persist_desktop_window_size(&paths.state_path, 1200, 800);
-    let restored = load_runtime_hydration(&paths.state_path, dir.path());
+    writer.set_desktop_geometry(1200, 800, |_| {}).unwrap();
+    let restored = crate::persistence::loaded(&paths.state_path).snapshot;
     assert_eq!(restored.job_list_mode, Some(JobListMode::Last24Hours));
     assert_eq!(
         restored.selected_article_url.as_deref(),

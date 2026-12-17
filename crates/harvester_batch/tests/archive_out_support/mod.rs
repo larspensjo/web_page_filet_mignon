@@ -344,6 +344,17 @@ impl Run {
         assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{line}");
     }
 
+    pub fn assert_runtime_notices(&self, prefix: &str) {
+        let notices: Vec<_> = self
+            .stdout
+            .lines()
+            .filter(|line| line.contains(prefix))
+            .collect();
+        assert_eq!(notices.len(), 2, "{}", self.stdout);
+        assert!(notices[0].starts_with(prefix));
+        assert_eq!(notices[1], format!("Final summary: {}", notices[0]));
+    }
+
     pub fn assert_printed_failed_source(&self, id: &str) {
         assert!(
             self.stdout.lines().any(|line| line
@@ -431,7 +442,7 @@ impl ContractFixture for HostServices {
         let router_reply = Arc::clone(&failing_record_reply);
         let services = HostServices::with_adapters(
             move || canned_keys(&key_mode),
-            move |paths, args, tx, _keys, defaults| {
+            move |paths, args, tx, _keys, defaults, writer| {
                 if mode == "runtime-failure" {
                     return Err("fixture effect runner setup failure".to_string());
                 }
@@ -475,6 +486,7 @@ impl ContractFixture for HostServices {
                     provider,
                     Box::new(NoOpPlatformHandler),
                     Box::new(PersistenceWorker::new(
+                        writer,
                         paths.state_path.clone(),
                         paths.blacklist_path.clone(),
                     )),

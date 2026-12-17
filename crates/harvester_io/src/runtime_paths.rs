@@ -29,6 +29,10 @@ pub struct RuntimePaths {
 }
 
 impl RuntimePaths {
+    pub fn read_runtime(&self) -> crate::RuntimeStartup {
+        crate::load_runtime_state(&self.state_path, &self.output_dir)
+    }
+
     /// Build RuntimePaths from explicit base directories.
     pub fn new(
         output_dir: PathBuf,

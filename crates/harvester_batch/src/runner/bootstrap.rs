@@ -48,10 +48,13 @@ pub(crate) fn prepare_runtime(
     msg_tx: mpsc::Sender<Msg>,
     keys: HostKeys,
     build_runner: Box<RunnerBuilder>,
+    runtime: harvester_io::RuntimeStartup,
 ) -> Result<(AppState, EffectRunner, Vec<Effect>), String> {
     // Hydrate state
     engine_info!("[batch] Hydrating state from disk");
-    let (mut state, mut startup_effects) = hydrate_batch_state(paths, args);
+    let writer = runtime.as_ref().ok().map(|s| s.writer.clone());
+    let (mut state, mut startup_effects) = hydrate_batch_state(paths, args, runtime);
+    super::print_runtime_notice(&state, false);
     if let Some(target) = &args.archive_out {
         let (configured, effects) = update(
             state,
@@ -68,17 +71,27 @@ pub(crate) fn prepare_runtime(
     }
 
     engine_info!("[batch] Building EffectRunner");
-    let (effect_runner, _, availability) =
-        build_runner(paths, args, msg_tx, keys, &batch_host_llm_defaults())?;
+    let (effect_runner, _, availability) = build_runner(
+        paths,
+        args,
+        msg_tx,
+        keys,
+        &batch_host_llm_defaults(),
+        writer,
+    )?;
     state = apply_llm_availability(state, availability);
     Ok((state, effect_runner, startup_effects))
 }
 
-pub(crate) fn hydrate_batch_state(paths: &RuntimePaths, args: &Args) -> (AppState, Vec<Effect>) {
+pub(crate) fn hydrate_batch_state(
+    paths: &RuntimePaths,
+    args: &Args,
+    runtime: harvester_io::RuntimeStartup,
+) -> (AppState, Vec<Effect>) {
     let mut state = AppState::new();
     apply_model_budget(&mut state, args);
     apply_signal_candidate_selection_settings(&mut state, args);
-    hydrate_state_from_disk(state, paths)
+    hydrate_state_from_disk(state, paths, runtime)
 }
 
 #[cfg(test)]

@@ -63,6 +63,9 @@ impl PlatformEffectHandler for NoOpPlatformHandler {
 
 /// Sink for reducer-emitted runtime persistence snapshots.
 pub trait RuntimePersistenceSink: Send + Sync {
+    fn runtime_writer(&self) -> Option<Arc<crate::RuntimeStateWriter>> {
+        None
+    }
     fn enqueue(&self, snapshot: PersistenceSnapshot);
     fn set_message_sender(&self, _sender: mpsc::Sender<Msg>) {}
     /// Sinks suppressing runtime snapshots still service independent link effects.
@@ -79,6 +82,9 @@ pub trait RuntimePersistenceSink: Send + Sync {
 pub type FileWriteObserver = Arc<dyn Fn(&Path, u64, Duration) + Send + Sync>;
 
 impl RuntimePersistenceSink for crate::PersistenceWorker {
+    fn runtime_writer(&self) -> Option<Arc<crate::RuntimeStateWriter>> {
+        self.writer.clone()
+    }
     fn store_article_links(
         &self,
         output: &Path,

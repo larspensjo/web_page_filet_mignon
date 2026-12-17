@@ -70,6 +70,7 @@ pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
     let persist_runtime_state = matches!(
         &msg,
         Msg::FetchTimeRecoveryCompleted
+            | Msg::ImportSettled
             | Msg::JobDone {
                 result: crate::JobResultKind::Success,
                 ..
@@ -242,11 +243,22 @@ pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
             }
             Vec::new()
         }
+        Msg::RuntimeStateUnavailable { file, cause } => {
+            state.withhold_runtime_saving(file, cause);
+            Vec::new()
+        }
+        Msg::ImportHistoryRestored { snapshot } => {
+            state.fetch_time_recovery_done = snapshot.fetch_time_recovery_done;
+            state.import_history = Some(snapshot);
+            state.startup_inputs.initial_article_window = StartupWindow::Empty;
+            Vec::new()
+        }
+        Msg::ImportSettled => Vec::new(),
         Msg::RuntimeStateNotice { message } => {
             state.set_runtime_state_notice(message);
             Vec::new()
         }
-        Msg::FetchTimeRecoveryCompleted => {
+        Msg::RuntimeRecoveryMarkerRestored | Msg::FetchTimeRecoveryCompleted => {
             state.fetch_time_recovery_done = true;
             Vec::new()
         }

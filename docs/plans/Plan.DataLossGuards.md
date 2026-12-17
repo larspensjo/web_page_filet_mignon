@@ -1238,6 +1238,19 @@ Independent of Lars's word and of Phases 1-2.
 
 Estimate: 60-90 min plus the probe. Quiet window: yes.
 
+**2026-12-17 — Phase 3 verification as committed; not yet fully green.**
+
+- `cargo test --workspace -j 1` passed with 1,687 tests, 0 failed and 1 pre-existing ignore
+  (`real_corpus_dry_run`), but seven load-sensitive tests were skipped because the machine was not
+  quiet. Lars approved the split. The seven skipped tests have **not been run on this change**:
+  - the six tests in `crates/harvester_ui_bridge/tests/host_drain_cost.rs`;
+  - `driver_flushes_the_trailing_snapshot_without_another_message` in `harvester_ui_bridge`.
+- Phase 3 counts as fully green only after those seven pass in a quiet window. The only Phase 3
+  edit on their path is the view builder's choice of notice, which now checks whether saving is
+  withheld before falling back to the existing order.
+- IPC probe: not run. It never reaches the desktop startup code that Phase 3 changed. Three
+  windowless `harvester_ui` host tests cover the startup order instead.
+
 ### Phase 4: a no-save session does not fetch, queue or export: desktop, plain batch, import (NS1-NS3)
 
 Independent of Lars's word, and needs Phase 3. The morning path is deliberately excluded (Q5): it

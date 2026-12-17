@@ -3,9 +3,8 @@ mod replay_support;
 
 use harvester_engine::{build_markdown_document, WhitespaceTokenCounter};
 use harvester_io::{
-    load_brave_seen_set, load_completed_jobs, load_desktop_window_size, load_seen_set,
-    load_signal_candidate_cache, load_summary_cache, load_triage_cache, persist_brave_seen_set,
-    persist_seen_set,
+    load_brave_seen_set, load_seen_set, load_signal_candidate_cache, load_summary_cache,
+    load_triage_cache, persist_brave_seen_set, persist_seen_set,
 };
 use replay_support::{run_benchmark, BenchmarkHost, HarnessOptions};
 use std::collections::BTreeMap;
@@ -324,13 +323,15 @@ fn carry_over_replay_preserves_restored_state_seen_sets_and_paid_results() {
     let active = fs::read_to_string(work.join(".harvester_state.ron")).unwrap();
     assert!(!active.contains("links:"));
     assert!(!active.contains("downloaded_path"));
-    assert!(!harvester_io::migrate_runtime_state(&work.join(".harvester_state.ron")).unwrap());
+    let runtime =
+        harvester_io::load_runtime_state(&work.join(".harvester_state.ron"), &work).unwrap();
+    assert!(runtime.snapshot.links_in_store);
 
     // 6. Every restored job still has its URL and recovered fetch time.
     assert!(report
         .private_file_writes
         .contains_key(".harvester_state.ron"));
-    let jobs = load_completed_jobs(&work.join(".harvester_state.ron"));
+    let jobs = &runtime.snapshot.jobs;
     assert_eq!(jobs.len(), 2);
     for index in 0..2 {
         let url = format!("https://carry-over.synthetic/article-{index}");
@@ -354,14 +355,8 @@ fn carry_over_replay_preserves_restored_state_seen_sets_and_paid_results() {
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].url, "https://carry-over.synthetic/linked-resource");
     }
-    assert_eq!(
-        load_window_size(&work.join(".harvester_state.ron")),
-        Some((1280, 800))
-    );
-    assert_eq!(
-        load_desktop_window_size(&work.join(".harvester_state.ron")),
-        Some((1512, 982))
-    );
+    assert_eq!(runtime.snapshot.window_size, Some((1280, 800)));
+    assert_eq!(runtime.snapshot.desktop_window_size, Some((1512, 982)));
     // Phase 8: hydrate the carry-over copy and show its paid results without a run.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let paths = harvester_io::RuntimePaths::new(
@@ -380,6 +375,7 @@ fn carry_over_replay_preserves_restored_state_seen_sets_and_paid_results() {
     let (mut state, effects) = harvester_io::host_bootstrap::prepare_desktop_startup_state(
         harvester_core::AppState::new(),
         &paths,
+        Ok(runtime),
         3,
         None,
         None,
@@ -465,7 +461,9 @@ fn carry_over_replay_preserves_restored_state_seen_sets_and_paid_results() {
         fs::read(work.join(".harvester_state.pre-slim.ron")).unwrap(),
         original_state
     );
-    assert!(!harvester_io::migrate_runtime_state(&work.join(".harvester_state.ron")).unwrap());
+    let runtime =
+        harvester_io::load_runtime_state(&work.join(".harvester_state.ron"), &work).unwrap();
+    assert!(runtime.snapshot.links_in_store);
 }
 
 #[test]
@@ -517,22 +515,6 @@ fn holding_newest_article_does_not_reopen_unpaid_historical_work() {
         );
         assert_eq!(snapshot_tree(&source), before);
     }
-}
-
-// Inspect the compatibility pair; completed-job loading already validates this RON file.
-fn load_window_size(path: &Path) -> Option<(i32, i32)> {
-    let text = fs::read_to_string(path).ok()?;
-    let dimension = |name: &str| {
-        text.lines().find_map(|line| {
-            line.trim()
-                .strip_prefix(name)?
-                .strip_prefix(": Some(")?
-                .strip_suffix("),")?
-                .parse::<i32>()
-                .ok()
-        })
-    };
-    dimension("window_width").zip(dimension("window_height"))
 }
 
 #[test]

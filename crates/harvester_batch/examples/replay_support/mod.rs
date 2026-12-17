@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use chrono::{DateTime, Utc};
 use clap::Parser;
 use harvester_batch::{runner, Args};
-use harvester_core::{update, AppState, CompletedJobSnapshot, Effect, JobResultKind, Msg};
+use harvester_core::{update, AppState, Effect, JobResultKind, Msg};
 use harvester_engine::llm::prompts::register_defaults;
 use harvester_engine::llm::{LlmProvider, PromptRegistry};
 use harvester_engine::{
@@ -18,10 +18,9 @@ use harvester_engine::{
 };
 use harvester_io::{
     host_bootstrap::{build_effect_runner_with_provider, prepare_desktop_startup_state},
-    load_brave_seen_set, load_completed_jobs, load_seen_set, load_signal_candidate_cache,
-    load_sources, load_summary_cache, load_triage_cache, persist_brave_seen_set,
-    persist_completed_jobs, persist_seen_set, EffectRunner, FileWriteObserver, NoOpPlatformHandler,
-    PersistenceWorker, RuntimePaths,
+    load_brave_seen_set, load_seen_set, load_signal_candidate_cache, load_sources,
+    load_summary_cache, load_triage_cache, persist_brave_seen_set, persist_seen_set, EffectRunner,
+    FileWriteObserver, NoOpPlatformHandler, PersistenceWorker, RuntimePaths,
 };
 use harvester_ui_bridge::driver::{
     run_driver_with_observers, DriverIterationTiming, SnapshotSignal,
@@ -127,7 +126,7 @@ struct HeldArticle {
     fetched_utc: Option<String>,
     path: PathBuf,
     markdown: String,
-    links: Vec<String>,
+    links: Vec<ExtractedLink>,
 }
 
 #[derive(Default)]
@@ -266,11 +265,17 @@ pub fn run_benchmark_with_concurrency(
     } else {
         None
     };
-    let held_articles = hold_back_newest(&paths, options.hold_back)?;
+    let mut runtime = paths
+        .read_runtime()
+        .map_err(|error| format!("benchmark history: {error:?}"))?;
+    let writer = runtime.writer.clone();
+    let held_articles = hold_back_newest(&paths, options.hold_back, &mut runtime)?;
     let poll_urls = if held_articles.is_empty() {
-        load_completed_jobs(&paths.state_path)
-            .into_iter()
-            .map(|job| job.url)
+        runtime
+            .snapshot
+            .jobs
+            .iter()
+            .map(|job| job.url.clone())
             .collect::<Vec<_>>()
     } else {
         held_articles
@@ -331,6 +336,7 @@ pub fn run_benchmark_with_concurrency(
         provider_trait,
         Box::new(NoOpPlatformHandler),
         Box::new(PersistenceWorker::new_with_file_write_observer(
+            Some(writer.clone()),
             paths.state_path.clone(),
             paths.blacklist_path.clone(),
             file_observer,
@@ -363,6 +369,7 @@ pub fn run_benchmark_with_concurrency(
     };
     let mut state = match options.host {
         BenchmarkHost::Batch => runner::prepare_cycle_state_with_effect_sink(
+            Ok(runtime),
             &paths,
             &args,
             &msg_rx,
@@ -373,6 +380,7 @@ pub fn run_benchmark_with_concurrency(
             let (state, startup_effects) = prepare_desktop_startup_state(
                 AppState::new(),
                 &paths,
+                Ok(runtime),
                 args.llm_concurrency,
                 None,
                 None,
@@ -387,6 +395,7 @@ pub fn run_benchmark_with_concurrency(
     let (completed, wall_time) = match options.host {
         BenchmarkHost::Batch => {
             runner::run_single_cycle_with_effect_sink(
+                Some(&writer),
                 &mut state,
                 &paths,
                 &msg_tx,
@@ -398,6 +407,7 @@ pub fn run_benchmark_with_concurrency(
             effect_runner.flush_results().map_err(|e| e.to_string())?;
             drop(effect_runner);
             runner::persist_final_cycle_state(
+                Some(&writer),
                 &paths,
                 &state,
                 Some(&make_file_observer(Arc::clone(&measurements))),
@@ -826,15 +836,6 @@ fn deliver_held_article(
     }
     let bytes = article.markdown.len() as u64;
     let tokens = article.markdown.split_whitespace().count() as u32;
-    let links = article
-        .links
-        .iter()
-        .map(|url| ExtractedLink {
-            url: url.clone(),
-            text: None,
-            kind: LinkKind::Hyperlink,
-        })
-        .collect();
     let _ = msg_tx.send(Msg::JobProgress {
         job_id,
         stage: harvester_core::Stage::Downloading,
@@ -844,7 +845,7 @@ fn deliver_held_article(
     let _ = msg_tx.send(Msg::JobDone {
         job_id,
         result: JobResultKind::Success,
-        extracted_links: links,
+        extracted_links: article.links.clone(),
         final_url: None,
         fetched_utc: article.fetched_utc.clone(),
     });
@@ -1028,7 +1029,11 @@ fn effect_kind(effect: &Effect) -> &'static str {
     }
 }
 
-fn hold_back_newest(paths: &RuntimePaths, count: usize) -> Result<Vec<HeldArticle>, String> {
+fn hold_back_newest(
+    paths: &RuntimePaths,
+    count: usize,
+    runtime: &mut harvester_io::RuntimeSession,
+) -> Result<Vec<HeldArticle>, String> {
     if count == 0 {
         return Ok(Vec::new());
     }
@@ -1073,7 +1078,7 @@ fn hold_back_newest(paths: &RuntimePaths, count: usize) -> Result<Vec<HeldArticl
         .map_err(|error| format!("reset held RSS entries in benchmark copy: {error}"))?;
     persist_brave_seen_set(&brave_seen, &paths.brave_seen_set_path)
         .map_err(|error| format!("reset held Brave entries in benchmark copy: {error}"))?;
-    let snapshots = load_completed_jobs(&paths.state_path);
+    let snapshots = &mut runtime.snapshot.jobs;
     let mut held_articles = article_files
         .iter()
         .map(|article| {
@@ -1082,7 +1087,20 @@ fn hold_back_newest(paths: &RuntimePaths, count: usize) -> Result<Vec<HeldArticl
                 .find(|job| {
                     normalize_url_for_dedupe(&job.url) == normalize_url_for_dedupe(&article.url)
                 })
-                .map(|job| job.links.iter().map(|link| link.url.clone()).collect())
+                .map(|job| {
+                    if job.links.is_empty() {
+                        return harvester_io::load_article_links(&paths.output_dir, &job.url);
+                    }
+                    // Pending migration still exposes the legacy job links.
+                    job.links
+                        .iter()
+                        .map(|link| ExtractedLink {
+                            url: link.url.clone(),
+                            text: None,
+                            kind: LinkKind::Hyperlink,
+                        })
+                        .collect()
+                })
                 .unwrap_or_default();
             HeldArticle {
                 url: article.url.clone(),
@@ -1093,26 +1111,14 @@ fn hold_back_newest(paths: &RuntimePaths, count: usize) -> Result<Vec<HeldArticl
             }
         })
         .collect::<Vec<_>>();
-    let mut remaining_jobs: Vec<CompletedJobSnapshot> = snapshots
-        .into_iter()
-        .filter(|job| !selected_urls.contains(&normalize_url_for_dedupe(&job.url)))
-        .collect();
-    if remaining_jobs.len() != load_completed_jobs(&paths.state_path).len() {
-        persist_completed_jobs(
-            &paths.state_path,
-            &remaining_jobs
-                .iter()
-                .map(|job| harvester_core::SlimJobRecord {
-                    url: job.url.clone(),
-                    tokens: job.tokens,
-                    bytes: job.bytes,
-                    final_url: job.final_url.clone(),
-                    fetched_utc: job.fetched_utc.clone(),
-                })
-                .collect::<Vec<_>>(),
-        );
+    let count_before = snapshots.len();
+    snapshots.retain(|job| !selected_urls.contains(&normalize_url_for_dedupe(&job.url)));
+    if snapshots.len() != count_before {
+        runtime.writer.publish(
+            &harvester_core::PersistenceSnapshot::from_history(&runtime.snapshot),
+            |message| engine_logging::engine_info!("{message}"),
+        )?;
     }
-    remaining_jobs.clear();
 
     remove_held_back_cache_entries(paths, &article_files)?;
     for article in &held_articles {

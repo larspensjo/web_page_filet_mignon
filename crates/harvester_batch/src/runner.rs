@@ -275,12 +275,15 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
     if interactive {
         println!("{}", format_startup_notice("one cycle"));
     }
+    let runtime = paths.read_runtime();
+    let writer = runtime.as_ref().ok().map(|s| s.writer.clone());
     let (mut state, effect_runner, startup_effects) = match bootstrap::prepare_runtime(
         &paths,
         &args,
         msg_tx.clone(),
         keys,
         services.build_runner,
+        runtime,
     ) {
         Ok(runtime) => runtime,
         Err(error) if morning => {
@@ -322,7 +325,8 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
             None
         };
         if let Some(result) = startup_outcome {
-            let _ = drain_and_persist(&paths, &state, effect_runner);
+            print_runtime_notice(&state, true);
+            let _ = drain_and_persist(&paths, &state, effect_runner, writer.as_deref());
             return Ok(result.into());
         }
     }
@@ -403,6 +407,7 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
         Some(result)
     } else {
         execute_cycle_with_sink(
+            writer.as_deref(),
             &mut state,
             &paths,
             plain_tx.as_ref().expect("plain cycle sender"),
@@ -416,7 +421,7 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
         )?;
         None
     };
-    let result_save_error = drain_and_persist(&paths, &state, effect_runner);
+    let result_save_error = drain_and_persist(&paths, &state, effect_runner, writer.as_deref());
     progress.set_stopping(shutdown_flag.load(Ordering::Relaxed));
     progress.paint(&state, state.llm_quota().usage.cost_microdollars, true);
     progress.suspend_for_output();
@@ -429,6 +434,7 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
         run_started_at.elapsed(),
     );
     progress.finish();
+    print_runtime_notice(&state, true);
     engine_info!("[batch] Shutdown complete");
     if let Some(mut result) = archive_result {
         if result.status == Status::Exported
@@ -454,10 +460,18 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
     )))
 }
 
+pub(crate) fn print_runtime_notice(state: &AppState, summary: bool) {
+    if let Some(notice) = state.runtime_state_notice() {
+        let prefix = if summary { "Final summary: " } else { "" };
+        println!("{prefix}{notice}");
+    }
+}
+
 fn drain_and_persist(
     paths: &RuntimePaths,
     state: &AppState,
     runner: EffectRunner,
+    writer: Option<&harvester_io::RuntimeStateWriter>,
 ) -> Option<std::io::Error> {
     engine_info!("[batch] Graceful shutdown: draining effects and persisting final state");
     let error = runner.flush_results().err();
@@ -466,7 +480,7 @@ fn drain_and_persist(
     }
     // Stop the ordered persistence sinks before the final synchronous save.
     drop(runner);
-    persist_final_cycle_state(paths, state, None);
+    persist_final_cycle_state(writer, paths, state, None);
     error
 }
 
@@ -474,13 +488,14 @@ fn drain_and_persist(
 /// supplies its own effect sink. The sink runs on the host/effect boundary;
 /// reducer policy remains in `harvester_core`.
 pub fn prepare_cycle_state_with_effect_sink(
+    runtime: harvester_io::RuntimeStartup,
     paths: &RuntimePaths,
     args: &Args,
     msg_rx: &mpsc::Receiver<Msg>,
     effect_sink: &mut dyn FnMut(Vec<harvester_core::Effect>),
     reducer_observer: &mut dyn FnMut(&str, Duration, &AppState),
 ) -> Result<AppState, String> {
-    let (hydrated_state, startup_effects) = bootstrap::hydrate_batch_state(paths, args);
+    let (hydrated_state, startup_effects) = bootstrap::hydrate_batch_state(paths, args, runtime);
     let mut state = bootstrap::apply_llm_availability(
         hydrated_state,
         harvester_core::AiAvailability::Available,
@@ -501,6 +516,7 @@ pub fn prepare_cycle_state_with_effect_sink(
 /// dispatch loop, using the host-provided effect sink.
 #[allow(clippy::too_many_arguments)]
 pub fn run_single_cycle_with_effect_sink(
+    writer: Option<&harvester_io::RuntimeStateWriter>,
     state: &mut AppState,
     paths: &RuntimePaths,
     msg_tx: &mpsc::Sender<Msg>,
@@ -515,6 +531,7 @@ pub fn run_single_cycle_with_effect_sink(
     println!("[batch] started mode=one-cycle");
     progress.paint(state, state.llm_quota().usage.cost_microdollars, true);
     execute_cycle_with_sink(
+        writer,
         state,
         paths,
         msg_tx,
@@ -543,15 +560,17 @@ pub fn run_single_cycle_with_effect_sink(
 }
 
 pub fn persist_final_cycle_state(
+    writer: Option<&harvester_io::RuntimeStateWriter>,
     paths: &RuntimePaths,
     state: &AppState,
     observer: Option<&harvester_io::FileWriteObserver>,
 ) {
-    persist_cycle_state(paths, state, observer);
+    persist_cycle_state(writer, paths, state, observer);
 }
 
 #[allow(clippy::too_many_arguments)]
 fn execute_cycle_with_sink<F>(
+    writer: Option<&harvester_io::RuntimeStateWriter>,
     state: &mut AppState,
     paths: &RuntimePaths,
     msg_tx: &mpsc::Sender<Msg>,
@@ -580,7 +599,7 @@ where
     // debounced writer; final shutdown writes again after the runner stops.
     engine_info!("[batch] Persisting state");
     progress.paint(state, state.llm_quota().usage.cost_microdollars, true);
-    persist_cycle_state(paths, state, file_write_observer);
+    persist_cycle_state(writer, paths, state, file_write_observer);
     Ok(())
 }
 
@@ -639,26 +658,30 @@ fn dispatch_cycle_with_sink(
 }
 
 fn persist_cycle_state(
+    writer: Option<&harvester_io::RuntimeStateWriter>,
     paths: &RuntimePaths,
     state: &AppState,
     observer: Option<&harvester_io::FileWriteObserver>,
 ) {
     let started = Instant::now();
-    let snapshot = harvester_core::PersistenceSnapshot::capture(state);
-    if let Err(error) = harvester_io::try_persist_runtime_state_with_pending(
-        &paths.state_path,
-        &snapshot.completed,
-        &snapshot.pending_intake,
-    ) {
-        engine_warn!(
-            "[batch] failed to save runtime state {}: {}",
-            paths.state_path.display(),
-            error
-        );
-    } else if let Some(observer) = observer {
-        if let Ok(metadata) = std::fs::metadata(&paths.state_path) {
+    if let Some(writer) = writer {
+        let snapshot = harvester_core::PersistenceSnapshot::capture(state);
+        if let Err(error) = writer.publish(&snapshot, |message| println!("{message}")) {
+            engine_warn!(
+                "[batch] failed to save runtime state {}: {}",
+                paths.state_path.display(),
+                error
+            );
+        } else if let (Some(observer), Ok(metadata)) =
+            (observer, std::fs::metadata(&paths.state_path))
+        {
             observer(&paths.state_path, metadata.len(), started.elapsed());
         }
+    } else {
+        engine_logging::engine_debug!(
+            "[batch] skipping runtime save path={}",
+            paths.state_path.display()
+        );
     }
     let started = Instant::now();
     if let Err(error) = save_blacklist(&paths.blacklist_path, state.blacklist()) {

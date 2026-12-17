@@ -122,6 +122,7 @@ and does not bump `CORPUS_SCHEMA_VERSION` (still 1).
 
 Restored or unparseable active runtime state is preserved in an additional verified
 `.harvester_state.pre-slim-<UTC timestamp>-<collision counter>.ron` backup when needed.
+An unreadable runtime state or one that cannot be recovered with a verified backup is left unchanged for the session.
 These owner backups match `.*.ron` and are never overwritten or treated as partials.
 The optional `fetch_time_recovery_done` runtime-state field defaults to false for old
 files and records completion even if some jobs remain without recoverable dates;

@@ -371,8 +371,10 @@ Key rules:
 - Runtime-state persistence is a reducer-emitted `PersistRuntimeState` effect:
   its snapshot is captured from the post-update state and the `EffectRunner`
   hands it to a host-selected sink. Normal hosts inject the debounced worker;
-  tests and fixtures may inject a no-op sink. Hosts never schedule or capture persistence
-  snapshots themselves.
+  tests and fixtures may inject a no-op sink. Import uses this same path for both
+  recovery and settlement. The regular batch host also captures a synchronous
+  cycle snapshot and repeats its final save after draining the worker. Both
+  writes require the same startup writer as the worker.
 - State is the single source of truth and is not mutated outside the update step.
 - Rendering never mutates state and never triggers I/O directly.
 
@@ -691,12 +693,40 @@ unfinished count. A host prints the reducer-recorded notice after initial admiss
   Runtime persistence contains URL, tokens, bytes and fetch time per completed job,
   pending intake and both geometry pairs. Only desktop logical inner dimensions
   restore geometry; legacy window dimensions remain readable and carried forward.
-  PersistenceSnapshot captures slim records without cloning any job's links. Normal
-  saves retain pending intake, geometry, the remembered tab and article URL, and the optional links_in_store and
-  fetch_time_recovery_done markers from the old file. They consume completed jobs
-  through typed deserialization and discard each immediately: RON's generic
-  unknown-field skipping is prohibitively slow at corpus scale. Already-slim saves
-  neither verify backups nor enumerate article-link files.
+  Desktop, batch and import each read `.harvester_state.ron` once under
+  `RUNTIME_IO`. The desktop uses that read even for its initial window size.
+  Jobs, pending intake, both geometry pairs, view settings and recovery markers
+  come from one parse. A missing file starts a new history. Other read errors
+  are logged per attempt and retried after 250 ms and then 1 s.
+  `Missing`, `Loaded` and `RecoveredAfterVerifiedBackup` grant a shared
+  `RuntimeStateWriter`. Only the startup read constructs it. A parse error
+  requires a verified dated backup before starting from defaults. If that
+  fails, recovery reports both errors separately from an unreadable file.
+
+  **Sessions without a runtime writer.** An exhausted read or failed recovery
+  leaves the original bytes unchanged for the entire session, even after a lock
+  clears. `RuntimeStateUnavailable` sets `RuntimeSaving::Withheld` and settles
+  the initial article window as `Withheld`. Other startup inputs still settle
+  independently. The morning readiness gate and result reasons are unchanged.
+  The desktop header gives the no-save notice priority over transient checkpoint
+  status, then lasting checkpoint notices, then ordinary backup notices.
+  Batch and import print the runtime notice at startup and in the final summary.
+  It names the file, the error, what is lost and how to restart. A read failure
+  suggests checking for an open file. A backup failure suggests checking space
+  and permissions. Only a verified backup notice says runtime saving continues.
+
+  The saved list starts empty in memory. New article files remain on disk but
+  their jobs, queued URLs, view changes, geometry and recovery progress do not
+  survive restart. A later normal start restores the original jobs and pending
+  URLs. There is no mid-session merge. Fetching can repeat old work, and a
+  morning archive can omit earlier articles. Paid results, links, seen sets,
+  checkpoint, overrides and blacklist still operate independently. The reducer
+  continues to emit persistence effects so the worker can save the blacklist.
+
+  `PersistenceSnapshot` captures slim records without cloning job links.
+  The writer serializes publications and keeps the last hydrated or successfully
+  published state. Geometry changes use that state. No save reads the active
+  file. Slim saves neither verify backups nor enumerate article-link files.
   job_list_mode and selected_article_url are optional serde-default fields: old files
   load and older readers ignore the additions. Startup restores selection after no
   startup input remains pending and the initial article window is loaded with
@@ -716,7 +746,14 @@ unfinished count. A host prints the reducer-recorded notice after initial admiss
   Successful downloads with links emit StoreArticleLinks before PersistRuntimeState.
   The persistence worker publishes queued link effects in order before the associated
   slim runtime snapshot, off the reducer loop. Empty lists create no link files.
-  Startup I/O copies the original state to a pinned temporary, flushes and verifies
+  Only the writer can migrate legacy links. It retains the original bytes and
+  SHA-256 from startup. While migration is pending, every publication, including
+  a geometry change, first retries migration from that original. A failed
+  link write, temporary file operation or replacement blocks publication.
+  The first refused save sends a RuntimeStateNotice to the header explaining
+  the failure and automatic retry. Later refusals log the error without
+  repeating the notice. A successful retry proceeds with the requested save.
+  Migration copies the original state to a pinned temporary, flushes and verifies
   length and SHA-256, then publishes .harvester_state.pre-slim.ron without overwriting
   an existing backup. It atomically writes each article's links before verifying and
   atomically replacing the slim active state. links_in_store defaults to false in old
@@ -729,17 +766,26 @@ unfinished count. A host prints the reducer-recorded notice after initial admiss
   .harvester_state.pre-slim-<UTC timestamp>-<collision counter>.ron and continues.
   An unparseable original is likewise backed up under a unique dated name before
   migration continues from default runtime state. Publication never overwrites a backup.
-  Each fallback returns a one-line backup notice through RuntimeStateNotice and the
+  Retries in the same session reuse the verified backup. Each fallback returns
+  one backup notice through RuntimeStateNotice and the
   existing rendered status field (checkpoint_status_message), with no new IPC field.
   Re-migration skips empty link lists and merges valid stored records with restored
-  links; unreadable existing link files are retained and logged.
-  Individual malformed link records/files are logged and skipped. No owner backup
+  links. If an existing link file cannot be read for the merge, migration logs
+  the failure, leaves that file untouched and continues with the other articles.
+  The verified backup preserves the skipped links. After successful migration,
+  startup restores jobs without embedded links. Display skips malformed link files,
+  and individual malformed records are logged and skipped. No owner backup
   is deleted. Startup recovers missing fetch times by reading only leading frontmatter
   blocks in root and legacy linked articles, without reading or preparing their bodies.
   FetchTimeRecoveryCompleted immediately emits PersistRuntimeState with recovered
   dates and fetch_time_recovery_done (serde default false). Normal saves preserve
   that marker, so later startups skip recovery even when unrecoverable jobs remain.
-  Import services recovery through the same reducer/effect path before processing arrivals.
+  `ImportHistoryRestored` retains a separate history base in reducer state,
+  including pending intake, view settings and the recovery marker. Restoring it
+  requests no refresh. Only arrivals enter active jobs and Resume processing.
+  Any recovery save is emitted before arrivals. `ImportSettled` emits the merged
+  save through the same worker. Every import snapshot appends arrivals to the
+  saved jobs in order and preserves the base settings.
   Geometry saves on slim state skip migration. Jobs still without a date remain hidden in time-scoped desktop lists,
   counted in the existing note, retained on disk and protected from duplicate intake.
   There is no indirect-link intake pool or linked-page download/delete workflow.

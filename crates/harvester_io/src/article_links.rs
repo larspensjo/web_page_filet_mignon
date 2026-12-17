@@ -231,8 +231,7 @@ mod tests {
         let state = dir.path().join(".harvester_state.ron");
         let old = r#"(completed: [(url: "https://example.com/legacy", tokens: None, bytes: None, links: [(url: 42), (url: "https://example.com/good", downloaded_path: None)])])"#;
         fs::write(&state, old).unwrap();
-        crate::migrate_runtime_state(&state).unwrap();
-        assert_eq!(crate::load_completed_jobs(&state).len(), 1);
+        assert_eq!(crate::persistence::loaded(&state).snapshot.jobs.len(), 1);
         assert_eq!(
             load_article_links(dir.path(), "https://example.com/legacy")[0].url,
             "https://example.com/good"

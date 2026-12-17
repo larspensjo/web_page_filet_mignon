@@ -3069,3 +3069,12 @@ Change: Keep a desktop session notice beneath transient statuses. Report the kep
 Lessons Learned: Moving the damaged file is a durable result of its own. Save tracking can discard an older acknowledgement for state updates and still report the file move.
 Prevention: Regressions cover export status clearing, overlapping saves, a real replacement failure after the move, and stdout and stderr from the batch binary.
 Refs: crates/harvester_core/src/update/briefing.rs, crates/harvester_io/src/persistence.rs, crates/harvester_batch/tests/archive_out_contract.rs
+
+## 2026-12-17 - Protect saved history after a startup read failure
+Type: Bug Fix
+Context: A temporary Windows lock made several startup reads return empty defaults. After the lock cleared, a full snapshot could erase completed jobs and pending URLs.
+Change: One startup read grants the writer only for missing, loaded or safely backed-up state. Migration retries use the retained original. Worker, geometry and batch saves share that authority. Import keeps its history base outside the processing window and emits recovery and merged saves through the reducer.
+Lessons Learned: A loader that falls back to empty can turn a temporary read failure into permanent loss when coupled to a full-snapshot writer. Migration was a second writer, and an ordinary slim save could discard links before migration finished.
+Prevention: Require a writer capability at publication. Test the real lock, release it before flushing, compare bytes and restart. Inject read, backup and migration failures and verify that the independent blacklist still works.
+Change or remove the file between the startup read and hydration to catch direct filesystem reads that bypass an injected reader's call counter.
+Refs: crates/harvester_io/src/persistence.rs, crates/harvester_io/src/host_bootstrap.rs, crates/harvester_batch/src/import_mode.rs, unreadable_start_never_overwrites_runtime_state, failed_migration_refuses_every_publication_until_retry_succeeds

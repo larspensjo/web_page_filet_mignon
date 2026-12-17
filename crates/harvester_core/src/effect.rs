@@ -20,7 +20,39 @@ pub struct PersistenceSnapshot {
 }
 
 impl PersistenceSnapshot {
+    pub fn from_history(base: &crate::RuntimeStateSnapshot) -> Self {
+        Self {
+            completed: base
+                .jobs
+                .iter()
+                .map(|job| crate::SlimJobRecord {
+                    url: job.url.clone(),
+                    final_url: job.final_url.clone(),
+                    tokens: job.tokens,
+                    bytes: job.bytes,
+                    fetched_utc: job.fetched_utc.clone(),
+                })
+                .collect(),
+            pending_intake: base.pending_intake.clone(),
+            blacklist: Default::default(),
+            fetch_time_recovery_done: base.fetch_time_recovery_done,
+            job_list_mode: base.job_list_mode,
+            selected_article_url: base.selected_article_url.clone(),
+        }
+    }
+
     pub fn capture(state: &crate::AppState) -> Self {
+        // Merge on every reducer capture, including recovery before any arrivals.
+        // Resume can clear the live selection, so retain the entire import base.
+        if let Some(base) = &state.import_history {
+            let mut snapshot = Self::from_history(base);
+            snapshot
+                .completed
+                .extend(state.slim_completed_jobs_snapshot());
+            snapshot.fetch_time_recovery_done = state.fetch_time_recovery_done;
+            snapshot.blacklist = state.blacklist().clone();
+            return snapshot;
+        }
         Self {
             completed: state.slim_completed_jobs_snapshot(),
             pending_intake: state.pending_intake_urls().to_vec(),

@@ -6,12 +6,12 @@ use crate::runner::{
     DispatchLoopOptions, BATCH_AI_DISABLED_WARNING, MAX_DISPATCH_INBOX_BATCH,
 };
 use chrono::Utc;
-use engine_logging::{engine_debug, engine_info, engine_warn};
-use harvester_core::{update, AppState, BatchObservation, CompletedJobSnapshot, ImportPhase, Msg};
+use engine_logging::{engine_debug, engine_info};
+use harvester_core::{update, AppState, BatchObservation, ImportPhase, Msg};
 use harvester_io::{
+    host_bootstrap::hydrate_import_state,
     host_bootstrap::{build_effect_runner, pump_pre_triage_refresh, HostKeys},
-    load_runtime_hydration, load_signal_candidate_overrides, persist_completed_jobs, EffectRunner,
-    NoOpPlatformHandler, PersistenceWorker, RuntimePaths,
+    EffectRunner, NoOpPlatformHandler, PersistenceWorker, RuntimePaths,
 };
 use std::io::IsTerminal;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,8 +54,8 @@ pub(crate) fn run_import_mode(
     keys: HostKeys,
 ) -> Result<i32, String> {
     engine_info!("[import] Starting import mode");
-    let hydration = load_runtime_hydration(&paths.state_path, &paths.output_dir);
-    let existing_completed_jobs = hydration.jobs;
+    let runtime = paths.read_runtime();
+    let writer = runtime.as_ref().ok().map(|s| s.writer.clone());
 
     let (msg_tx, msg_rx) = mpsc::channel::<Msg>();
     let mut state = AppState::new();
@@ -71,6 +71,7 @@ pub(crate) fn run_import_mode(
         &defaults,
         platform_handler,
         Box::new(PersistenceWorker::new(
+            writer,
             paths.state_path.clone(),
             paths.blacklist_path.clone(),
         )),
@@ -79,63 +80,11 @@ pub(crate) fn run_import_mode(
     )?;
     state = crate::runner::apply_llm_availability(state, availability);
 
-    for message in hydration.notices {
-        (state, _) = update(state, Msg::RuntimeStateNotice { message });
-    }
-    if hydration.recovery_needs_persist {
-        // Import intentionally processes only arrivals. Persist startup recovery via
-        // the same reducer/effect path without admitting the old corpus to this run.
-        let (recovered, _) = update(
-            AppState::new(),
-            Msg::RestoreCompletedJobs(existing_completed_jobs.clone()),
-        );
-        let (recovered, _) = update(
-            recovered,
-            Msg::RestorePendingIntake(harvester_io::load_pending_intake(&paths.state_path)),
-        );
-        let (recovered, _) = update(
-            recovered,
-            Msg::BlacklistHydrated {
-                state: harvester_io::load_blacklist(&paths.blacklist_path),
-            },
-        );
-        let (_, effects) = update(recovered, Msg::FetchTimeRecoveryCompleted);
-        effect_runner.enqueue(effects);
-    }
-
-    // Hydrate prompt/template metadata needed for downstream work.
-    effect_runner.enqueue(vec![harvester_core::Effect::LoadPromptTemplateFiles]);
-    let (new_state, startup_effects) = update(state, Msg::StartupHydrationRequested);
-    state = new_state;
-    if !startup_effects.is_empty() {
-        effect_runner.enqueue(startup_effects);
-    }
-
-    let (next, effects) = harvester_io::host_bootstrap::hydrate_result_stores(state, paths);
-    state = next;
-    effect_runner.enqueue(effects);
+    let (mut state, startup) = hydrate_import_state(state, paths, runtime);
+    crate::runner::print_runtime_notice(&state, false);
+    effect_runner.enqueue(startup);
     if let Some(reason) = state.result_store_failure() {
         eprintln!("AI features unavailable: {reason}");
-    }
-    match load_signal_candidate_overrides(&paths.signal_candidate_overrides_path) {
-        Ok(signal_candidate_overrides) if !signal_candidate_overrides.is_empty() => {
-            let (new_state, effects) = update(
-                state,
-                Msg::SignalCandidateOverridesLoaded {
-                    overrides: signal_candidate_overrides,
-                },
-            );
-            state = new_state;
-            if !effects.is_empty() {
-                effect_runner.enqueue(effects);
-            }
-        }
-        Ok(_) => {}
-        Err(err) => engine_warn!(
-            "[signal-overrides] failed to hydrate {}: {}",
-            paths.signal_candidate_overrides_path.display(),
-            err
-        ),
     }
 
     // Dispatch the import request.
@@ -174,32 +123,10 @@ pub(crate) fn run_import_mode(
     let cost_display = "unavailable".to_string();
     progress.finish(&cost_display, &mut std::io::stdout());
 
-    // Ordering contract: flush and stop the runner's persistence sink before
-    // this import-only path writes its authoritative merged job snapshot.
+    crate::runner::print_runtime_notice(&state, true);
     let result_save_error = effect_runner.flush_results().err();
+    let state = settle_import(state, &effect_runner);
     drop(effect_runner);
-    let imported_completed_jobs = state.completed_jobs_snapshot();
-    let merged_completed_jobs =
-        merge_completed_jobs_for_import(existing_completed_jobs, imported_completed_jobs);
-    engine_info!(
-        "[import] Persisting completed jobs existing={} imported={} merged={}",
-        merged_completed_jobs
-            .len()
-            .saturating_sub(obs.imports_completed),
-        obs.imports_completed,
-        merged_completed_jobs.len()
-    );
-    let slim_jobs = merged_completed_jobs
-        .into_iter()
-        .map(|job| harvester_core::SlimJobRecord {
-            url: job.url,
-            tokens: job.tokens,
-            bytes: job.bytes,
-            final_url: job.final_url,
-            fetched_utc: job.fetched_utc,
-        })
-        .collect::<Vec<_>>();
-    persist_completed_jobs(&paths.state_path, &slim_jobs);
 
     Ok(exit_code_with_shutdown(
         if let Some(reason) = state
@@ -220,13 +147,10 @@ pub(crate) fn run_import_mode(
     ))
 }
 
-fn merge_completed_jobs_for_import(
-    existing_completed_jobs: Vec<CompletedJobSnapshot>,
-    imported_completed_jobs: Vec<CompletedJobSnapshot>,
-) -> Vec<CompletedJobSnapshot> {
-    let mut merged = existing_completed_jobs;
-    merged.extend(imported_completed_jobs);
-    merged
+fn settle_import(state: AppState, runner: &EffectRunner) -> AppState {
+    let (state, effects) = update(state, Msg::ImportSettled);
+    runner.enqueue(effects);
+    state
 }
 
 /// Inner dispatch loop for import mode. It starts a reducer-owned Resume run
@@ -471,6 +395,178 @@ mod tests {
         }
     }
 
+    fn import_fixture() -> (tempfile::TempDir, RuntimePaths) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = RuntimePaths::with_defaults(dir.path().to_owned());
+        std::fs::write(
+            &paths.state_path,
+            r#"(completed:[
+            (url:"https://example.com/a",tokens:None,bytes:None),
+            (url:"https://example.com/b",tokens:None,bytes:None)],
+            pending_intake:["https://example.com/queued"],links_in_store:true,
+            job_list_mode:Some(Results),selected_article_url:Some("https://example.com/b"))"#,
+        )
+        .unwrap();
+        (dir, paths)
+    }
+
+    #[test]
+    fn import_recovery_save_is_reducer_emitted_before_arrivals() {
+        let (_dir, paths) = import_fixture();
+        let (state, effects) = hydrate_import_state(AppState::new(), &paths, paths.read_runtime());
+        assert_eq!(state.batch_observation().imports_completed, 0);
+        assert!(!effects
+            .iter()
+            .any(|e| matches!(e, Effect::ImportSavedWebpages { .. })));
+        let snapshot = effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::PersistRuntimeState { snapshot } => Some(snapshot),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(snapshot.completed.len(), 2);
+        assert_eq!(
+            snapshot.job_list_mode,
+            Some(harvester_core::JobListMode::Results),
+            "recovery save lost the saved view"
+        );
+        assert_eq!(snapshot.pending_intake, ["https://example.com/queued"]);
+        assert!(snapshot.fetch_time_recovery_done);
+    }
+
+    #[test]
+    fn import_merged_save_keeps_pending_intake_view_settings_and_recovery_marker() {
+        let (_dir, paths) = import_fixture();
+        let runtime = paths.read_runtime();
+        let worker = PersistenceWorker::new(
+            Some(runtime.as_ref().unwrap().writer.clone()),
+            paths.state_path.clone(),
+            paths.blacklist_path.clone(),
+        );
+        let runner = EffectRunner::new(
+            paths.clone(),
+            mpsc::channel().0,
+            Box::new(NoOpPlatformHandler),
+            Box::new(worker),
+        );
+        let (state, startup) = hydrate_import_state(AppState::new(), &paths, runtime);
+        runner.enqueue(
+            startup
+                .into_iter()
+                .filter(|e| matches!(e, Effect::PersistRuntimeState { .. }))
+                .collect(),
+        );
+        let state = complete_arrival(state);
+        settle_import(state, &runner);
+        drop(runner);
+        let runtime = paths.read_runtime().unwrap();
+        let saved = runtime.snapshot;
+        assert_eq!(
+            saved.pending_intake,
+            ["https://example.com/queued"],
+            "merged import lost pending intake"
+        );
+        assert_eq!(
+            saved.job_list_mode,
+            Some(harvester_core::JobListMode::Results),
+            "merged import lost the saved view"
+        );
+        assert_eq!(
+            saved.selected_article_url.as_deref(),
+            Some("https://example.com/b")
+        );
+        assert_eq!(
+            saved
+                .jobs
+                .iter()
+                .map(|job| job.url.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "https://example.com/a",
+                "https://example.com/b",
+                "https://example.com/imported"
+            ]
+        );
+        assert!(saved.fetch_time_recovery_done);
+        assert!(!runtime.recovery_needs_persist);
+    }
+
+    fn complete_arrival(state: AppState) -> AppState {
+        let (state, effects) = update(
+            state,
+            Msg::ImportSavedWebpagesRequested {
+                dir: "saved".into(),
+            },
+        );
+        let request_id = effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::ImportSavedWebpages { request_id, .. } => Some(*request_id),
+                _ => None,
+            })
+            .unwrap();
+        update(
+            state,
+            Msg::ImportSavedWebpagesCompleted {
+                request_id,
+                report: ImportReport {
+                    scanned_count: 1,
+                    imported_entries: vec![ImportedArchiveRef {
+                        persisted_path: "imported.md".into(),
+                        canonical_url: "https://example.com/imported".into(),
+                        content_hash: "hash".into(),
+                        fetched_utc: "2026-03-08T06:01:56Z".into(),
+                    }],
+                    warnings: vec![],
+                    failures: vec![],
+                    duplicate_url_count: 0,
+                    duplicate_content_count: 0,
+                },
+            },
+        )
+        .0
+    }
+
+    #[test]
+    fn import_does_not_admit_restored_history_to_processing() {
+        let (_dir, paths) = import_fixture();
+        let (state, _) = hydrate_import_state(AppState::new(), &paths, paths.read_runtime());
+        assert!(
+            state.ordered_completed_job_urls_snapshot().is_empty(),
+            "restored corpus admitted to import processing"
+        );
+        let (state, _, pumped) = pump_pre_triage_refresh(state);
+        assert!(!pumped);
+        let state = complete_arrival(state);
+        assert_eq!(
+            state.ordered_completed_job_urls_snapshot(),
+            ["https://example.com/imported"]
+        );
+        let (mut state, _, pumped) = pump_pre_triage_refresh(state);
+        assert!(pumped);
+        for tick in 0..200 {
+            let (next, effects) = update(
+                state,
+                Msg::tick_at(chrono::DateTime::from_timestamp(1_780_000_000 + tick, 0).unwrap()),
+            );
+            state = next;
+            for effect in effects {
+                if let Effect::LoadArticlesForTriage {
+                    ordered_entries, ..
+                } = effect
+                {
+                    assert_eq!(
+                        ordered_entries.iter().map(|e| e.url()).collect::<Vec<_>>(),
+                        ["https://example.com/imported"]
+                    );
+                    return;
+                }
+            }
+        }
+        panic!("no article window for import arrivals");
+    }
+
     fn idle_import_obs() -> BatchObservation {
         observation_with_import(0, 0, 0, 0, 0, 0, 0, 0, 0)
     }
@@ -542,36 +638,6 @@ mod tests {
         assert_eq!(
             args.import_saved_web_dir,
             Some(std::path::PathBuf::from("/tmp/saved"))
-        );
-    }
-
-    #[test]
-    fn import_mode_persistence_merge_preserves_existing_jobs_and_appends_imports() {
-        let existing = vec![harvester_core::CompletedJobSnapshot {
-            url: "https://example.com/existing".to_string(),
-            tokens: Some(10),
-            bytes: Some(100),
-            links: Vec::new(),
-            final_url: None,
-            fetched_utc: Some("2026-03-08T06:00:00Z".to_string()),
-        }];
-        let imported = vec![harvester_core::CompletedJobSnapshot {
-            url: "https://example.com/imported".to_string(),
-            tokens: None,
-            bytes: None,
-            links: Vec::new(),
-            final_url: None,
-            fetched_utc: Some("2026-03-08T06:01:56Z".to_string()),
-        }];
-
-        let merged = merge_completed_jobs_for_import(existing, imported);
-
-        assert_eq!(merged.len(), 2);
-        assert_eq!(merged[0].url, "https://example.com/existing");
-        assert_eq!(merged[1].url, "https://example.com/imported");
-        assert_eq!(
-            merged[1].fetched_utc.as_deref(),
-            Some("2026-03-08T06:01:56Z")
         );
     }
 

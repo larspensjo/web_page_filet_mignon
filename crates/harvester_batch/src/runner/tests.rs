@@ -1088,16 +1088,47 @@ fn make_checkpoint_test_paths(temp_dir: &TempDir) -> RuntimePaths {
 }
 
 #[test]
+fn batch_final_save_after_unreadable_start_keeps_bytes() {
+    let dir = TempDir::new().unwrap();
+    let paths = make_checkpoint_test_paths(&dir);
+    let bytes = br#"(completed:[
+        (url:"https://example.com/a",tokens:None,bytes:None),
+        (url:"https://example.com/b",tokens:None,bytes:None)],
+        pending_intake:["https://example.com/pending"],links_in_store:true)"#;
+    std::fs::write(&paths.state_path, bytes).unwrap();
+    persist_cycle_state(None, &paths, &AppState::new(), None);
+    assert!(paths.blacklist_path.exists());
+    assert!(
+        std::fs::read(&paths.state_path).unwrap() == bytes,
+        "batch final save overwrote unreadable history"
+    );
+}
+
+#[test]
 fn cycle_persistence_clears_consumed_pending_intake() {
     let temp_dir = TempDir::new().unwrap();
     let paths = make_checkpoint_test_paths(&temp_dir);
     let stale = vec!["https://example.invalid/stale".to_string()];
     for with_observer in [false, true] {
-        harvester_io::try_persist_runtime_state_with_pending(&paths.state_path, &[], &stale)
+        let writer = paths.read_runtime().unwrap().writer;
+        let mut snapshot = harvester_core::PersistenceSnapshot::capture(&AppState::new());
+        snapshot.pending_intake = stale.clone();
+        writer
+            .publish(&snapshot, |_| {})
             .expect("seed pending intake");
         let observer: harvester_io::FileWriteObserver = std::sync::Arc::new(|_, _, _| {});
-        persist_cycle_state(&paths, &AppState::new(), with_observer.then_some(&observer));
-        assert!(harvester_io::load_pending_intake(&paths.state_path).is_empty());
+        persist_cycle_state(
+            Some(&writer),
+            &paths,
+            &AppState::new(),
+            with_observer.then_some(&observer),
+        );
+        assert!(paths
+            .read_runtime()
+            .unwrap()
+            .snapshot
+            .pending_intake
+            .is_empty());
     }
 }
 

@@ -61,3 +61,51 @@ pub(super) fn handle_import_failed(
     state.import_session.failure_reason = Some(reason);
     Vec::new()
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{update, AppState, CompletedJobSnapshot, Effect, Msg};
+    #[test]
+    fn import_mode_persistence_merge_preserves_existing_jobs_and_appends_imports() {
+        let existing = vec![CompletedJobSnapshot {
+            url: "https://example.com/existing".to_string(),
+            tokens: Some(10),
+            bytes: Some(100),
+            links: Vec::new(),
+            final_url: None,
+            fetched_utc: Some("2026-03-08T06:00:00Z".to_string()),
+        }];
+        let imported = vec![CompletedJobSnapshot {
+            url: "https://example.com/imported".to_string(),
+            tokens: None,
+            bytes: None,
+            links: Vec::new(),
+            final_url: None,
+            fetched_utc: Some("2026-03-08T06:01:56Z".to_string()),
+        }];
+
+        let (state, _) = update(
+            AppState::new(),
+            Msg::ImportHistoryRestored {
+                snapshot: Box::new(crate::RuntimeStateSnapshot {
+                    jobs: existing,
+                    ..Default::default()
+                }),
+            },
+        );
+        let (state, _) = update(state, Msg::RestoreCompletedJobs(imported));
+        let (_, effects) = update(state, Msg::ImportSettled);
+        let [Effect::PersistRuntimeState { snapshot }] = effects.as_slice() else {
+            panic!("missing merged save")
+        };
+        let merged = &snapshot.completed;
+
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].url, "https://example.com/existing");
+        assert_eq!(merged[1].url, "https://example.com/imported");
+        assert_eq!(
+            merged[1].fetched_utc.as_deref(),
+            Some("2026-03-08T06:01:56+00:00")
+        );
+    }
+}

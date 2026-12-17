@@ -16,6 +16,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 mod ai_availability;
 mod archive_meter;
 mod startup_readiness;
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) enum RuntimeSaving {
+    #[default]
+    Enabled,
+    Withheld {
+        notice: String,
+    },
+}
 pub use startup_readiness::{
     InitialArticleWindowOutcome, StartupInputOutcome, StartupReadiness, StartupReadinessStatus,
 };
@@ -403,6 +411,9 @@ pub struct AppState {
     pending_intake: Vec<String>,
     pub(crate) fetch_time_recovery_done: bool,
     runtime_state_notice: Option<String>,
+    pub(crate) runtime_saving: RuntimeSaving,
+    // Keep saved jobs out of the import's active jobs and every processing window.
+    pub(crate) import_history: Option<Box<crate::RuntimeStateSnapshot>>,
     unfinished_work: UnfinishedWork,
     unfinished_classes: HashMap<(String, String), UnfinishedWorkClass>,
     unfinished_inputs_revision: u64,
@@ -518,6 +529,8 @@ impl Default for AppState {
             pending_intake: Vec::new(),
             fetch_time_recovery_done: false,
             runtime_state_notice: None,
+            runtime_saving: RuntimeSaving::Enabled,
+            import_history: None,
             unfinished_work: UnfinishedWork::Unknown,
             unfinished_classes: HashMap::new(),
             unfinished_inputs_revision: 0,

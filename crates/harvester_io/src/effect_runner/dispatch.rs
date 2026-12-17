@@ -680,23 +680,32 @@ impl EffectRunner {
             }
             Effect::PersistDesktopWindowSize { width, height } => {
                 let path = self.paths.state_path.clone();
-                let tx = self.msg_tx.clone();
-                thread::spawn(move || {
-                    crate::persistence::persist_desktop_window_size_with_notices(
-                        &path,
-                        width,
-                        height,
-                        |message| {
+                if let Some(writer) = self.persistence_sink.runtime_writer() {
+                    let tx = self.msg_tx.clone();
+                    thread::spawn(move || {
+                        if let Err(error) = writer.set_desktop_geometry(width, height, |message| {
                             let _ = tx.send(Msg::RuntimeStateNotice { message });
-                        },
+                        }) {
+                            engine_warn!(
+                                "[desktop-window-size] save path={} error={}",
+                                path.display(),
+                                error
+                            );
+                        } else {
+                            engine_info!(
+                                "[desktop-window-size] Persisted logical inner size {}x{} to {:?}",
+                                width,
+                                height,
+                                path
+                            );
+                        }
+                    });
+                } else {
+                    engine_logging::engine_debug!(
+                        "[desktop-window-size] skipping geometry save path={}",
+                        path.display()
                     );
-                    engine_info!(
-                        "[desktop-window-size] Persisted logical inner size {}x{} to {:?}",
-                        width,
-                        height,
-                        path
-                    );
-                });
+                }
             }
             Effect::PersistRuntimeState { snapshot } => {
                 self.persistence_sink.enqueue(snapshot);

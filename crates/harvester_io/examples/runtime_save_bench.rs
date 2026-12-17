@@ -7,25 +7,19 @@ fn main() {
     let path = PathBuf::from(std::env::args().nth(1).expect("private state path"));
     engine_logging::initialize_at(path.with_extension("save-bench.log"));
     let start = Instant::now();
-    let jobs = harvester_io::load_completed_jobs(&path);
+    let runtime = harvester_io::load_runtime_state(&path, path.parent().unwrap()).unwrap();
     println!(
         "load jobs={} elapsed_ms={}",
-        jobs.len(),
+        runtime.snapshot.jobs.len(),
         start.elapsed().as_millis()
     );
-    let slim: Vec<_> = jobs
-        .into_iter()
-        .map(|job| harvester_core::SlimJobRecord {
-            url: job.url,
-            tokens: job.tokens,
-            bytes: job.bytes,
-            final_url: job.final_url,
-            fetched_utc: job.fetched_utc,
-        })
-        .collect();
+    let snapshot = harvester_core::PersistenceSnapshot::from_history(&runtime.snapshot);
     for index in 0..3 {
         let start = Instant::now();
-        harvester_io::try_persist_runtime_state(&path, &slim).unwrap();
+        runtime
+            .writer
+            .publish(&snapshot, |message| println!("{message}"))
+            .unwrap();
         println!("save={index} elapsed_ms={}", start.elapsed().as_millis());
     }
 }

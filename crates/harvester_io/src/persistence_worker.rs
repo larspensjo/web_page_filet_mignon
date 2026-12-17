@@ -38,6 +38,7 @@ struct WorkerState {
 }
 
 pub struct PersistenceWorker {
+    pub(crate) writer: Option<Arc<crate::RuntimeStateWriter>>,
     shared: Arc<(Mutex<WorkerState>, Condvar)>,
     join_handle: Option<thread::JoinHandle<()>>,
 }
@@ -72,28 +73,37 @@ impl PersistenceWorker {
             .expect("persistence worker lock")
             .message_sender = Some(sender);
     }
-    pub fn new(state_path: PathBuf, blacklist_path: PathBuf) -> Self {
-        Self::with_file_write_observer(state_path, blacklist_path, None)
+    pub fn new(
+        writer: Option<Arc<crate::RuntimeStateWriter>>,
+        state_path: PathBuf,
+        blacklist_path: PathBuf,
+    ) -> Self {
+        Self::with_file_write_observer(writer, state_path, blacklist_path, None)
     }
 
     pub fn new_with_file_write_observer(
+        writer: Option<Arc<crate::RuntimeStateWriter>>,
         state_path: PathBuf,
         blacklist_path: PathBuf,
         observer: FileWriteObserver,
     ) -> Self {
-        Self::with_file_write_observer(state_path, blacklist_path, Some(observer))
+        Self::with_file_write_observer(writer, state_path, blacklist_path, Some(observer))
     }
 
     fn with_file_write_observer(
+        writer: Option<Arc<crate::RuntimeStateWriter>>,
         state_path: PathBuf,
         blacklist_path: PathBuf,
         observer: Option<FileWriteObserver>,
     ) -> Self {
         let shared = Arc::new((Mutex::new(WorkerState::default()), Condvar::new()));
+        let runtime = writer.clone();
         let worker_shared = Arc::clone(&shared);
-        let join_handle =
-            thread::spawn(move || run_worker(worker_shared, state_path, blacklist_path, observer));
+        let join_handle = thread::spawn(move || {
+            run_worker(runtime, worker_shared, state_path, blacklist_path, observer)
+        });
         Self {
+            writer,
             shared,
             join_handle: Some(join_handle),
         }
@@ -153,6 +163,7 @@ impl Drop for PersistenceWorker {
 }
 
 fn run_worker(
+    writer: Option<Arc<crate::RuntimeStateWriter>>,
     shared: Arc<(Mutex<WorkerState>, Condvar)>,
     state_path: PathBuf,
     blacklist_path: PathBuf,
@@ -233,26 +244,26 @@ fn run_worker(
             .expect("persistence worker lock")
             .message_sender
             .clone();
-        if let Err(error) = crate::persistence::persist_snapshot_with_notices(
-            &state_path,
-            &pending.snapshot.completed,
-            &pending.snapshot.pending_intake,
-            pending.snapshot.fetch_time_recovery_done,
-            pending.snapshot.job_list_mode,
-            pending.snapshot.selected_article_url.as_deref(),
-            |message| {
+        if let Some(writer) = &writer {
+            if let Err(error) = writer.publish(&pending.snapshot, |message| {
                 if let Some(sender) = &sender {
                     let _ = sender.send(harvester_core::Msg::RuntimeStateNotice { message });
                 }
-            },
-        ) {
-            engine_warn!(
-                "[persist] failed to save runtime state {}: {}",
-                state_path.display(),
-                error
-            );
+            }) {
+                engine_warn!(
+                    "[persist] failed to save runtime state {}: {}",
+                    state_path.display(),
+                    error
+                );
+            } else {
+                observe_write(&observer, &state_path, state_write_started.elapsed());
+            }
         } else {
-            observe_write(&observer, &state_path, state_write_started.elapsed());
+            engine_logging::engine_debug!(
+                "[persist] skipping runtime flush path={} seq={}",
+                state_path.display(),
+                pending.seq
+            );
         }
         let blacklist_write_started = Instant::now();
         if let Err(err) = save_blacklist(&blacklist_path, &pending.snapshot.blacklist) {
@@ -313,6 +324,7 @@ mod tests {
             }
         });
         let worker = super::PersistenceWorker::new_with_file_write_observer(
+            writer(&path),
             path.clone(),
             dir.path().join(".domain_blacklist.ron"),
             observer,
@@ -371,7 +383,15 @@ mod tests {
     use harvester_engine::FetchOutcomeClass;
 
     use super::*;
-    use crate::{load_blacklist, load_completed_jobs};
+    use crate::{load_blacklist, persistence::loaded};
+
+    fn writer(path: &Path) -> Option<Arc<crate::RuntimeStateWriter>> {
+        Some(
+            crate::load_runtime_state(path, path.parent().unwrap())
+                .unwrap()
+                .writer,
+        )
+    }
 
     fn state_path(dir: &Path) -> PathBuf {
         dir.join(".harvester_state.ron")
@@ -381,8 +401,11 @@ mod tests {
     fn latest_wins_and_shutdown_flushes_latest_snapshot() {
         let temp = tempfile::tempdir().expect("tempdir");
         let path = state_path(temp.path());
-        let mut worker =
-            PersistenceWorker::new(path.clone(), temp.path().join(".domain_blacklist.ron"));
+        let mut worker = PersistenceWorker::new(
+            writer(&path),
+            path.clone(),
+            temp.path().join(".domain_blacklist.ron"),
+        );
         let first_jobs = vec![harvester_core::CompletedJobSnapshot {
             url: "https://example.com/a".to_string(),
             tokens: Some(1),
@@ -415,15 +438,18 @@ mod tests {
         worker.enqueue(PersistenceSnapshot::capture(&second_state));
         worker.shutdown();
 
-        assert_eq!(load_completed_jobs(&path), second_jobs);
+        assert_eq!(loaded(&path).snapshot.jobs, second_jobs);
     }
 
     #[test]
     fn worker_persists_even_without_explicit_shutdown_once_debounce_elapsed() {
         let temp = tempfile::tempdir().expect("tempdir");
         let path = state_path(temp.path());
-        let worker =
-            PersistenceWorker::new(path.clone(), temp.path().join(".domain_blacklist.ron"));
+        let worker = PersistenceWorker::new(
+            writer(&path),
+            path.clone(),
+            temp.path().join(".domain_blacklist.ron"),
+        );
 
         let (state_with_completed, _) = update(
             harvester_core::AppState::new(),
@@ -440,7 +466,7 @@ mod tests {
         worker.enqueue(snapshot);
         thread::sleep(Duration::from_millis(500));
 
-        let completed = load_completed_jobs(&path);
+        let completed = loaded(&path).snapshot.jobs;
         assert_eq!(completed.len(), 1);
     }
 
@@ -478,7 +504,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let s_path = state_path(temp.path());
         let bl_path = temp.path().join(".domain_blacklist.ron");
-        let mut worker = PersistenceWorker::new(s_path.clone(), bl_path.clone());
+        let mut worker = PersistenceWorker::new(writer(&s_path), s_path.clone(), bl_path.clone());
 
         let t0 = chrono::DateTime::from_timestamp(0, 0).unwrap();
         let mut blacklist = harvester_core::blacklist::BlacklistState::default();
@@ -516,6 +542,7 @@ mod tests {
         let observer: FileWriteObserver =
             Arc::new(move |path, _, _| observed.lock().unwrap().push(path.to_path_buf()));
         let mut worker = PersistenceWorker::new_with_file_write_observer(
+            writer(&state_path(dir.path())),
             state_path(dir.path()),
             dir.path().join(".domain_blacklist.ron"),
             observer.clone(),
@@ -550,7 +577,7 @@ mod tests {
             crate::load_article_links(dir.path(), url)[0].url,
             "https://example.com/latest"
         );
-        assert_eq!(load_completed_jobs(&state_path(dir.path())).len(), 1);
+        assert_eq!(loaded(&state_path(dir.path())).snapshot.jobs.len(), 1);
         let writes = writes.lock().unwrap();
         assert_eq!(writes.len(), 4);
         assert_eq!(writes[0], writes[1]);

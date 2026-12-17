@@ -17,6 +17,7 @@ pub(crate) type RunnerBuilder = dyn FnOnce(
     mpsc::Sender<Msg>,
     HostKeys,
     &HostLlmDefaults,
+    Option<std::sync::Arc<harvester_io::RuntimeStateWriter>>,
 ) -> Result<EffectRunnerBuild, String>;
 type EffectRouter = dyn Fn(&EffectRunner, Vec<Effect>);
 
@@ -37,7 +38,7 @@ impl HostServices {
     pub(crate) fn with_stored_access(access: Option<StoredKeyAccess>) -> Self {
         Self::with_adapters(
             move || read_startup_key_outcomes(access.as_ref(), read_host_keys),
-            |paths, args, tx, keys, defaults| {
+            |paths, args, tx, keys, defaults, writer| {
                 build_effect_runner(
                     paths,
                     tx,
@@ -45,6 +46,7 @@ impl HostServices {
                     defaults,
                     Box::new(NoOpPlatformHandler),
                     Box::new(PersistenceWorker::new(
+                        writer,
                         paths.state_path.clone(),
                         paths.blacklist_path.clone(),
                     )),
@@ -64,6 +66,7 @@ impl HostServices {
                 mpsc::Sender<Msg>,
                 HostKeys,
                 &HostLlmDefaults,
+                Option<std::sync::Arc<harvester_io::RuntimeStateWriter>>,
             ) -> Result<EffectRunnerBuild, String>
             + 'static,
         install_interrupt: impl FnOnce(InterruptHandler) + 'static,

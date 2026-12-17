@@ -19,7 +19,7 @@ use harvester_io::{
         build_effect_runner, llm_max_concurrency_requests_from_env, prepare_desktop_startup_state,
         read_startup_key_outcomes, HostKeys, HostLlmDefaults,
     },
-    load_desktop_window_size, EffectRunner, PersistenceWorker, PlatformEffectHandler, RuntimePaths,
+    EffectRunner, PersistenceWorker, PlatformEffectHandler, RuntimePaths, RuntimeStartup,
     DESKTOP_LOCK_IDENTITY,
 };
 use harvester_ui_bridge::{
@@ -238,11 +238,8 @@ pub fn run(probe: bool, stored_keys: Option<StoredKeyAccess>) -> Result<(), Stri
                 .show();
         })?;
 
-    let (width, height) = load_desktop_window_size(&paths.state_path)
-        .filter(|(width, height)| {
-            *width >= DEFAULT_WINDOW_WIDTH && *height >= DEFAULT_WINDOW_HEIGHT
-        })
-        .unwrap_or((DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT));
+    let runtime = paths.read_runtime();
+    let (width, height) = startup_window_size(&runtime);
     let (sender, receiver) = mpsc::channel();
     let state = HostState {
         sender: sender.clone(),
@@ -258,7 +255,7 @@ pub fn run(probe: bool, stored_keys: Option<StoredKeyAccess>) -> Result<(), Stri
     sender
         .send(key_status)
         .map_err(|_| "desktop startup message channel disconnected".to_owned())?;
-    let (app_state, effect_runner) = prepare_state(&paths, &sender, keys)?;
+    let (app_state, effect_runner) = prepare_state(&paths, runtime, &sender, keys)?;
     let run_state = state.clone();
     let builder = tauri::Builder::default()
         .manage(state.clone())
@@ -785,8 +782,20 @@ fn stored_key_state(outcome: &KeyReadOutcome) -> StoredKeyState {
     }
 }
 
+fn startup_window_size(runtime: &RuntimeStartup) -> (i32, i32) {
+    runtime
+        .as_ref()
+        .ok()
+        .and_then(|s| s.snapshot.desktop_window_size)
+        .filter(|(width, height)| {
+            *width >= DEFAULT_WINDOW_WIDTH && *height >= DEFAULT_WINDOW_HEIGHT
+        })
+        .unwrap_or((DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT))
+}
+
 fn prepare_state(
     paths: &RuntimePaths,
+    runtime: RuntimeStartup,
     sender: &mpsc::Sender<Msg>,
     keys: HostKeys,
 ) -> Result<(AppState, EffectRunner), String> {
@@ -803,14 +812,21 @@ fn prepare_state(
         &defaults,
         Box::new(PlatformHandler),
         Box::new(PersistenceWorker::new(
+            runtime.as_ref().ok().map(|s| s.writer.clone()),
             paths.state_path.clone(),
             paths.blacklist_path.clone(),
         )),
         keys,
         "LLM features disabled",
     )?;
-    let (state, effects) =
-        prepare_desktop_startup_state(state, paths, llm_concurrency, Some(availability), limits);
+    let (state, effects) = prepare_desktop_startup_state(
+        state,
+        paths,
+        runtime,
+        llm_concurrency,
+        Some(availability),
+        limits,
+    );
     if !effects.is_empty() {
         runner.enqueue(effects);
     }
@@ -949,6 +965,116 @@ fn initialize_logging(root: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+
+    struct StartupFolder(PathBuf);
+
+    impl StartupFolder {
+        fn new() -> Self {
+            static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "harvester-desktop-{}-{}-{}",
+                std::process::id(),
+                Utc::now().timestamp_millis(),
+                NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn paths(&self) -> RuntimePaths {
+            let paths = runtime_paths(&self.0);
+            fs::create_dir(&paths.output_dir).unwrap();
+            paths
+        }
+    }
+
+    impl Drop for StartupFolder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const HISTORY: &str = r#"(completed:[(url:"https://example.com/saved",tokens:None,bytes:None)],
+        links_in_store:true,fetch_time_recovery_done:true,
+        desktop_window_width:Some(1512),desktop_window_height:Some(982))"#;
+
+    fn prepare_and_flush(paths: &RuntimePaths, runtime: RuntimeStartup) -> AppState {
+        let (sender, _receiver) = mpsc::channel();
+        let keys = HostKeys {
+            openai: KeyReadOutcome::NotRequested,
+            brave: None,
+        };
+        let (state, runner) = prepare_state(paths, runtime, &sender, keys).unwrap();
+        let (state, effects) = update(state, Msg::FetchTimeRecoveryCompleted);
+        runner.enqueue(effects);
+        drop(runner);
+        assert!(paths.blacklist_path.exists(), "worker did not flush");
+        state
+    }
+
+    #[test]
+    fn desktop_unreadable_start_withholds_worker_writer_and_reports_unavailable() {
+        let folder = StartupFolder::new();
+        let paths = folder.paths();
+        fs::create_dir(&paths.state_path).unwrap();
+        let runtime = paths.read_runtime();
+        assert!(runtime.is_err());
+        fs::remove_dir(&paths.state_path).unwrap();
+        fs::write(&paths.state_path, HISTORY).unwrap();
+        let state = prepare_and_flush(&paths, runtime);
+        assert_eq!(
+            state.startup_inputs().initial_article_window,
+            harvester_core::InitialArticleWindowOutcome::Withheld
+        );
+        assert!(state
+            .runtime_state_notice()
+            .unwrap()
+            .contains("Saved history could not be read"));
+        assert_eq!(
+            fs::read_to_string(&paths.state_path).unwrap(),
+            HISTORY,
+            "unreadable desktop start published history"
+        );
+    }
+
+    #[test]
+    fn desktop_loaded_start_restores_jobs_and_publishes_with_startup_writer() {
+        let folder = StartupFolder::new();
+        let paths = folder.paths();
+        fs::write(&paths.state_path, HISTORY).unwrap();
+        let runtime = paths.read_runtime();
+        fs::write(&paths.state_path, "(completed:[],links_in_store:true)").unwrap();
+        let state = prepare_and_flush(&paths, runtime);
+        let jobs = state.completed_jobs_snapshot();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].url, "https://example.com/saved");
+        let saved = paths.read_runtime().unwrap().snapshot;
+        assert_eq!(saved.jobs, jobs);
+        assert_eq!(
+            saved.desktop_window_size,
+            Some((1512, 982)),
+            "worker lost startup geometry"
+        );
+    }
+
+    #[test]
+    fn desktop_window_size_uses_startup_read() {
+        let folder = StartupFolder::new();
+        let paths = folder.paths();
+        fs::write(&paths.state_path, HISTORY).unwrap();
+        let runtime = paths.read_runtime();
+        fs::remove_file(&paths.state_path).unwrap();
+        assert_eq!(
+            startup_window_size(&runtime),
+            (1512, 982),
+            "ignored startup geometry"
+        );
+        assert_eq!(
+            startup_window_size(&paths.read_runtime()),
+            (DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT)
+        );
+    }
 
     #[test]
     fn desktop_without_launch_flag_makes_zero_credential_reads() {

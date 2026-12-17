@@ -12,7 +12,7 @@ use harvester_engine::{FailureKind, Stage};
 use tempfile::tempdir;
 
 use crate::effect_helpers::map_llm_event;
-use crate::{load_completed_jobs, NoOpRuntimePersistenceSink, PersistenceWorker, RuntimePaths};
+use crate::{persistence::loaded, NoOpRuntimePersistenceSink, PersistenceWorker, RuntimePaths};
 
 use super::{is_actionable_job_failure, EffectRunner, NoOpPlatformHandler};
 
@@ -41,6 +41,7 @@ fn runner_with_receiver(base: &Path) -> (EffectRunner, mpsc::Receiver<Msg>) {
     let paths = make_test_runtime_paths(base);
     let platform_handler = Box::new(NoOpPlatformHandler);
     let persistence_sink = Box::new(PersistenceWorker::new(
+        Some(paths.read_runtime().unwrap().writer),
         paths.state_path.clone(),
         paths.blacklist_path.clone(),
     ));
@@ -124,7 +125,7 @@ fn completed_download_stores_links_and_restored_selection_loads_and_opens_them()
     );
     runner.enqueue(effects);
     drop(runner);
-    let snapshots = load_completed_jobs(&temp.path().join("state.json"));
+    let snapshots = loaded(&temp.path().join("state.json")).snapshot.jobs;
     assert_eq!(snapshots.len(), 1);
     assert!(snapshots[0].links.is_empty());
     assert_eq!(crate::load_article_links(temp.path(), url), links);
@@ -171,8 +172,22 @@ fn completed_download_stores_links_and_restored_selection_loads_and_opens_them()
 #[test]
 fn persistence_recovery_notice_returns_through_reducer_message() {
     let dir = tempdir().unwrap();
+    // A retry can still report a dated backup through the worker. A corrupt
+    // file discovered at startup is reported by hydration itself.
+    fs::write(dir.path().join("state.json"), "(completed:[])").unwrap();
+    fs::write(
+        dir.path().join(".harvester_state.pre-slim.ron"),
+        "owner backup",
+    )
+    .unwrap();
+    // Block cleanup before backup creation. A later fault would reuse the
+    // startup backup and correctly send no second notice through the worker.
+    let blocker = dir
+        .path()
+        .join(".harvester_state.pre-slim-partial-blocked.ron");
+    fs::create_dir(&blocker).unwrap();
     let (runner, rx) = runner_with_receiver(dir.path());
-    fs::write(dir.path().join("state.json"), "truncated state").unwrap();
+    fs::remove_dir(blocker).unwrap();
     let (state, effects) = harvester_core::update(AppState::new(), Msg::FetchTimeRecoveryCompleted);
     runner.enqueue(effects);
     drop(runner);
@@ -321,6 +336,7 @@ fn runtime_persistence_effect_is_flushed_when_the_runner_shuts_down() {
     let state_path = paths.state_path.clone();
     let (tx, _rx) = mpsc::channel();
     let persistence_sink = Box::new(PersistenceWorker::new(
+        Some(paths.read_runtime().unwrap().writer),
         paths.state_path.clone(),
         paths.blacklist_path.clone(),
     ));
@@ -343,7 +359,7 @@ fn runtime_persistence_effect_is_flushed_when_the_runner_shuts_down() {
     drop(runner);
 
     assert_eq!(
-        load_completed_jobs(&state_path)[0].url,
+        loaded(&state_path).snapshot.jobs[0].url,
         "https://example.com/persisted"
     );
 }

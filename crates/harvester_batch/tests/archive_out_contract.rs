@@ -21,6 +21,37 @@ fn archive_contract_child() {
 }
 
 #[test]
+fn unavailable_history_warns_twice_without_changing_the_morning_result() {
+    let fixture = Fixture::empty();
+    let path = fixture.output.join(".harvester_state.ron");
+    // A directory gives a persistent read error on both Windows and Unix.
+    fs::create_dir(&path).unwrap();
+    let run = fixture.run("normal");
+    run.result(10, "nothing_new", None);
+    run.assert_runtime_notices("Saved history could not be read: .harvester_state.ron");
+    assert!(path.is_dir());
+    assert!(fixture
+        .log()
+        .contains("runtime state not saved this session"));
+}
+
+#[test]
+fn recovered_history_reports_its_backup_at_startup_and_in_the_summary() {
+    let fixture = Fixture::empty();
+    let path = fixture.output.join(".harvester_state.ron");
+    fs::write(&path, "truncated").unwrap();
+    let run = fixture.run("normal");
+    run.result(10, "nothing_new", None);
+    run.assert_runtime_notices("Unreadable runtime state preserved in .harvester_state.pre-slim-");
+    assert!(
+        harvester_io::load_runtime_state(&path, &fixture.output)
+            .unwrap()
+            .snapshot
+            .links_in_store
+    );
+}
+
+#[test]
 fn fresh_target_is_published_and_the_result_appears_once_at_the_end() {
     let fixture = Fixture::with_article();
     let result = fixture.run("normal").result(0, "exported", None);
