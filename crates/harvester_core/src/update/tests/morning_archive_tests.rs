@@ -672,6 +672,88 @@ fn configuring_after_the_checkpoint_reply_reloads_the_durable_record() {
 }
 
 #[test]
+fn malformed_checkpoint_stops_morning_without_replacing() {
+    let fixture = Fixture::selected();
+    let target = PathBuf::from(A);
+    for malformed_first in [false, true] {
+        let (mut state, _) = update(
+            metadata_replies(fixture.hydrate()),
+            Msg::BatchArchiveConfigured {
+                target: target.clone(),
+            },
+        );
+        let malformed = Msg::BriefingCheckpointMalformed {
+            recovered_since_utc: Some(PENDING.into()),
+            position: "3:27".into(),
+        };
+        let observed = Msg::ArchiveTargetObserved {
+            target: target.clone(),
+            observation: observation(sidecar(LAST), Some(windowed(START, LAST))),
+            observed_at: now(),
+        };
+        let replies = if malformed_first {
+            [malformed, observed]
+        } else {
+            [observed, malformed]
+        };
+        for message in replies.into_iter().chain([
+            Msg::PipelineRunRequested {
+                scope: crate::PipelineRunScope::Full,
+            },
+            Msg::BatchArchiveRequested {
+                request_id: 1,
+                submitted_at: now(),
+            },
+        ]) {
+            let (next, effects) = update(state, message);
+            assert!(
+                effects.iter().all(|effect| !matches!(
+                    effect,
+                    Effect::SavePortfolioRecord { .. }
+                        | Effect::ArchiveRequested { .. }
+                        | Effect::PollAllSources
+                )),
+                "malformed checkpoint was read as having no records"
+            );
+            no_load(&effects);
+            state = next;
+        }
+        assert!(!state.batch_archive_window_ready());
+        assert_outcome(
+            &state,
+            BatchArchiveStatus::CycleFailed,
+            Some(BatchArchiveReason::RecordUnreadable),
+        );
+    }
+}
+
+#[test]
+fn malformed_checkpoint_sets_desktop_notice_and_keeps_since() {
+    let (state, _) = update(
+        AppState::new(),
+        Msg::BriefingCheckpointMalformed {
+            recovered_since_utc: Some(DESKTOP.into()),
+            position: "3:27".into(),
+        },
+    );
+    assert_eq!(state.briefing_since_utc(), Some(date(DESKTOP)));
+    assert_eq!(
+        state.view().checkpoint_status_message.as_deref(),
+        Some(concat!(
+            "The checkpoint file .briefing_checkpoint.ron is damaged (at 3:27). ",
+            "The desktop uses its start date. The morning run stops until the file is repaired. ",
+            "The next checkpoint change keeps the damaged file as ",
+            ".briefing_checkpoint.unreadable-<stamp>.ron and starts the morning record anew."
+        )),
+        "desktop did not show the damaged checkpoint notice"
+    );
+    assert_eq!(
+        state.startup_inputs().checkpoint,
+        crate::StartupInputOutcome::Loaded
+    );
+}
+
+#[test]
 fn morning_checkpoint_read_failure_stops_without_loading_polling_or_reseeding() {
     let fixture = Fixture::selected();
     let target = PathBuf::from(A);

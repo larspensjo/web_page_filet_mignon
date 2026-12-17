@@ -79,7 +79,7 @@ impl AppState {
     ) -> u64 {
         let save_id = self.allocate_next_briefing_checkpoint_save_id();
         // A newer user-driven checkpoint change replaces any older pending save.
-        // Matching is done by save_id, so late acks for older requests are dropped.
+        // Acknowledgements only settle save tracking when their save_id matches.
         self.pending_briefing_checkpoint_save = Some(PendingBriefingCheckpointSave {
             save_id,
             previous_since_utc: self.briefing_since_utc,
@@ -138,6 +138,13 @@ impl AppState {
     pub(crate) fn set_briefing_checkpoint_status_message(&mut self, message: Option<String>) {
         if self.briefing_checkpoint_status_message != message {
             self.briefing_checkpoint_status_message = message;
+            self.mark_dirty();
+        }
+    }
+
+    pub(crate) fn set_briefing_checkpoint_notice(&mut self, notice: String) {
+        if self.briefing_checkpoint_notice.as_deref() != Some(notice.as_str()) {
+            self.briefing_checkpoint_notice = Some(notice);
             self.mark_dirty();
         }
     }

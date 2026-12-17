@@ -596,6 +596,40 @@ fn save_briefing_checkpoint_dispatches_success_ack() {
 }
 
 #[test]
+fn recovered_checkpoint_acknowledgement_names_the_kept_copy() {
+    let temp = tempdir().unwrap();
+    let path = temp.path().join(".briefing_checkpoint.ron");
+    let damaged = b"(since_utc: None, portfolio: {";
+    fs::write(&path, damaged).unwrap();
+    let (runner, rx) = runner_with_receiver(temp.path());
+    let (state, effects) = harvester_core::update(
+        AppState::new(),
+        Msg::BriefingCheckpointSet(Some("2026-03-22T00:00:00Z".into())),
+    );
+    runner.enqueue(effects);
+    let reply = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (state, _) = harvester_core::update(state, reply);
+    let aside = fs::read_dir(temp.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(".briefing_checkpoint.unreadable-")
+        })
+        .expect("desktop recovery kept the damaged bytes");
+    assert_eq!(fs::read(&aside).unwrap(), damaged);
+    assert!(
+        state
+            .view()
+            .checkpoint_status_message
+            .is_some_and(|notice| notice.contains(&*aside.file_name().unwrap().to_string_lossy())),
+        "desktop recovery acknowledgement did not name the kept copy"
+    );
+}
+
+#[test]
 fn save_briefing_checkpoint_dispatches_failure_ack() {
     let temp = tempdir().expect("tempdir");
     fs::create_dir_all(temp.path().join(".briefing_checkpoint.ron"))

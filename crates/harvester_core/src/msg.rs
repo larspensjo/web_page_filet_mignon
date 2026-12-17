@@ -197,6 +197,8 @@ pub enum Msg {
     /// Briefing time checkpoint loaded from disk at startup.
     /// Raw wire type; the reducer parses the string into `DateTime<Utc>`.
     BriefingCheckpointLoaded { since_utc: Option<String>, #[serde(default)] portfolio: PortfolioRecords },
+    BriefingCheckpointMissing,
+    BriefingCheckpointMalformed { recovered_since_utc: Option<String>, position: String },
     BriefingCheckpointLoadFailed { reason: String },
     BatchArchiveConfigured { target: PathBuf },
     ArchiveTargetObserved { target: PathBuf, observation: TargetObservation, observed_at: DateTime<Utc> },
@@ -207,6 +209,7 @@ pub enum Msg {
     BatchArchivePublicationFailed { request_id: u64, reason: String, previous_kept: Option<PathBuf>, previous_superseded: bool },
     /// Briefing time checkpoint persisted successfully.
     BriefingCheckpointSaveSucceeded { save_id: u64 },
+    BriefingCheckpointSaveRecovered { save_id: u64, kept_copy: PathBuf },
     /// Briefing time checkpoint persistence failed.
     BriefingCheckpointSaveFailed { save_id: u64, reason: String },
     /// Request to update the in-memory briefing checkpoint (and persist it).
@@ -318,6 +321,8 @@ impl Msg {
             Self::TriageArticlesLoadProgress { .. } => "TriageArticlesLoadProgress",
             Self::TriageArticlesLoadFailed { .. } => "TriageArticlesLoadFailed",
             Self::BriefingCheckpointLoaded { .. } => "BriefingCheckpointLoaded",
+            Self::BriefingCheckpointMissing => "BriefingCheckpointMissing",
+            Self::BriefingCheckpointMalformed { .. } => "BriefingCheckpointMalformed",
             Self::BriefingCheckpointLoadFailed { .. } => "BriefingCheckpointLoadFailed",
             Self::BatchArchiveConfigured { .. } => "BatchArchiveConfigured",
             Self::ArchiveTargetObserved { .. } => "ArchiveTargetObserved",
@@ -327,6 +332,7 @@ impl Msg {
             Self::BatchArchivePublished { .. } => "BatchArchivePublished",
             Self::BatchArchivePublicationFailed { .. } => "BatchArchivePublicationFailed",
             Self::BriefingCheckpointSaveSucceeded { .. } => "BriefingCheckpointSaveSucceeded",
+            Self::BriefingCheckpointSaveRecovered { .. } => "BriefingCheckpointSaveRecovered",
             Self::BriefingCheckpointSaveFailed { .. } => "BriefingCheckpointSaveFailed",
             Self::BriefingCheckpointSet(..) => "BriefingCheckpointSet",
             Self::ProcessingConfigurationLoaded { .. } => "ProcessingConfigurationLoaded",

@@ -146,6 +146,48 @@ fn archive_submit_is_gated_until_a_stopping_run_finishes_draining() {
 }
 
 #[test]
+fn damaged_checkpoint_notice_returns_when_export_unavailable_status_clears() {
+    let (state, _) = update(
+        complete_triage_state_for_test(1),
+        Msg::BriefingCheckpointMalformed {
+            recovered_since_utc: None,
+            position: "3:27".into(),
+        },
+    );
+    let notice = state.view().checkpoint_status_message.unwrap();
+    assert!(notice.contains(".briefing_checkpoint.ron is damaged"));
+    let (state, _) = update(
+        state,
+        Msg::AiAvailabilityDetected {
+            availability: crate::AiAvailability::Unavailable {
+                reason: crate::AiUnavailableReason::MissingApiKey,
+            },
+        },
+    );
+    let (state, open_effects) = update(state, Msg::ArchiveClicked);
+    let request_id = archive_request_id(&open_effects);
+    let (state, _) = update(
+        state,
+        Msg::PipelineRunRequested {
+            scope: crate::PipelineRunScope::Full,
+        },
+    );
+    let (state, _) = update(state, Msg::PollStarted { total: 1 });
+    let (state, _) = update(state, Msg::StopFinishClicked);
+    let (state, _) = update(state, archive_submit_message(request_id));
+    assert_eq!(
+        state.view().checkpoint_status_message.as_deref(),
+        Some("Export is unavailable while a run is in progress")
+    );
+    let (state, _) = update(state, Msg::AllSourcesPollEnded);
+    assert_eq!(
+        state.view().checkpoint_status_message.as_deref(),
+        Some(notice.as_str()),
+        "the damage notice disappeared after the export status cleared"
+    );
+}
+
+#[test]
 fn archive_export_in_flight_disables_archive_and_shows_progress_until_completion() {
     init_logging();
     let state = complete_triage_state_for_test(1);

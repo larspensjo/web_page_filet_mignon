@@ -21,6 +21,7 @@ use harvester_engine::{
 use super::archive_progress::PublicationJob;
 use super::worker::run_triage_refresh_load;
 use super::{truncate_url_for_log, EffectRunner};
+use crate::persistence::CheckpointRead;
 
 pub(crate) fn ordered_context_pairs(ctx_file: &PromptContextFile) -> Vec<(String, String)> {
     let mut pairs: Vec<(String, String)> = ctx_file
@@ -573,11 +574,19 @@ impl EffectRunner {
                 let path = self.paths.briefing_checkpoint_path.clone();
                 thread::spawn(move || {
                     let reply = match crate::persistence::load_checkpoint_record(&path) {
-                        Ok(checkpoint) => Msg::BriefingCheckpointLoaded {
+                        CheckpointRead::Missing => Msg::BriefingCheckpointMissing,
+                        CheckpointRead::Loaded(checkpoint) => Msg::BriefingCheckpointLoaded {
                             since_utc: checkpoint.since_utc,
                             portfolio: checkpoint.portfolio,
                         },
-                        Err(reason) => {
+                        CheckpointRead::Malformed {
+                            recovered_since_utc,
+                            position,
+                        } => Msg::BriefingCheckpointMalformed {
+                            recovered_since_utc,
+                            position: position.to_string(),
+                        },
+                        CheckpointRead::Unreadable(reason) => {
                             engine_warn!("[briefing-checkpoint] {reason}");
                             Msg::BriefingCheckpointLoadFailed { reason }
                         }
@@ -641,16 +650,19 @@ impl EffectRunner {
                         s
                     );
                     match crate::save_briefing_checkpoint(&path, s.as_deref()) {
-                        Ok(()) => {
+                        Ok(kept_copy) => {
                             engine_info!(
                                 "[briefing-checkpoint] write completed save_id={} path={}",
                                 save_id,
                                 path.display()
                             );
-                            if msg_tx
-                                .send(Msg::BriefingCheckpointSaveSucceeded { save_id })
-                                .is_err()
-                            {
+                            let reply = match kept_copy {
+                                Some(kept_copy) => {
+                                    Msg::BriefingCheckpointSaveRecovered { save_id, kept_copy }
+                                }
+                                None => Msg::BriefingCheckpointSaveSucceeded { save_id },
+                            };
+                            if msg_tx.send(reply).is_err() {
                                 engine_warn!("[briefing-checkpoint] completion delivery failed save_id={}; reducer receiver closed", save_id);
                             }
                         }

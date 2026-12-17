@@ -3053,3 +3053,19 @@ Change: The per-target record keeps the window start and consumer evidence separ
 Lessons Learned: One timestamp served as both the start of a window and proof that the consumer processed it. A second public disposition at the write boundary could bypass a safeguard in window resolution. The earlier plan's replacement mechanism also contradicted its consumer-confirmation promise.
 Prevention: Trace safety promises through the public write boundary and the persisted record. Give each proposed planted fault a direct assertion, such as the kept bytes after real effect dispatch or the tracking flag after recovery of an older intent.
 Refs: crates/harvester_core/src/morning_archive.rs, crates/harvester_io/src/archive_publication.rs, crates/harvester_io/src/morning_archive_tests.rs, crates/harvester_core/src/update/tests/morning_archive_tests.rs
+
+## 2026-12-17 - Protect damaged checkpoints at startup and at save
+Type: Bug Fix
+Context: A morning run treated an undecodable record map as empty, and a later save could move the damaged checkpoint aside and rebuild it from one target's record.
+Change: The loader reports damage explicitly. The morning run stops on that reply, and each portfolio save refuses a damaged checkpoint. Desktop edits still keep the damaged bytes and show the backup name.
+Lessons Learned: A startup check cannot protect a file that changes while a run is in progress. A synthetic save failure checks the caller's response but leaves the writer's recovery policy untested.
+Prevention: The contract host changes the actual checkpoint before intent and completion writes and checks the resulting status and preserved bytes.
+Refs: crates/harvester_io/src/persistence.rs, crates/harvester_batch/tests/archive_out_contract.rs
+
+## 2026-12-17 - Keep checkpoint recovery visible after a save or status change
+Type: Bug Fix
+Context: A temporary export status could erase the damage warning. A save acknowledgement superseded by a newer edit or a write failure after recovery could hide the kept copy. The CLI only logged recovery to a file.
+Change: Keep a desktop session notice beneath transient statuses. Report the kept path after a recovery acknowledgement or a subsequent write failure. Send CLI recovery notices and read warnings to stderr while preserving checkpoint stdout and exit codes.
+Lessons Learned: Moving the damaged file is a durable result of its own. Save tracking can discard an older acknowledgement for state updates and still report the file move.
+Prevention: Regressions cover export status clearing, overlapping saves, a real replacement failure after the move, and stdout and stderr from the batch binary.
+Refs: crates/harvester_core/src/update/briefing.rs, crates/harvester_io/src/persistence.rs, crates/harvester_batch/tests/archive_out_contract.rs

@@ -198,12 +198,22 @@ sidecar, in either reply order. Article-window work and polling wait for both
 replies and acknowledgement of any startup record write. A valid
 sidecar can seed a new target, with the desktop checkpoint as the fallback.
 After seeding, only a valid later confirmation at or before the target's last
-published bound can advance the start. The desktop window uses `since_utc`.
-Desktop exports and checkpoint commands update that field through
-read-modify-write, which preserves the per-target records. Reads recover a
-decodable desktop field from malformed checkpoint data. Edits keep the
-malformed bytes under a dated backup name before replacing the checkpoint.
-A checkpoint I/O read failure stops morning startup before intake.
+published bound can advance the start. The checkpoint loader distinguishes
+missing, loaded, malformed, and unreadable files. A malformed or unreadable
+reply stops morning startup before intake with `record_unreadable`.
+Each portfolio-record save re-reads the checkpoint under the write lock and
+refuses to move or rewrite a malformed or unreadable file.
+
+The desktop window uses `since_utc`. A malformed reply carries the parse
+position and any recoverable desktop date. The reducer uses that date and
+stores a session notice that the existing checkpoint status field displays
+when no transient checkpoint status is active. Desktop exports
+and CLI checkpoint commands use a separate edit policy. They preserve the
+per-target records when the file decodes and move malformed bytes to a
+dated backup before applying the edit. The desktop save acknowledgement
+replaces the damage notice with one naming the kept copy. CLI edits name
+the kept copy on stderr, where `--show-checkpoint` also warns about malformed
+or unreadable checkpoints.
 
 Each normalized target key owns a window start, a last-published bound, a
 pending publication bound, and the URLs left out of that target's still-open

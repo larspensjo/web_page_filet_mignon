@@ -1,5 +1,5 @@
 use crate::archive_observation::observe_archive_target;
-use crate::persistence::{load_checkpoint_record, save_portfolio_record};
+use crate::persistence::{load_checkpoint_record, save_portfolio_record, CheckpointRead};
 use crate::{load_briefing_checkpoint, save_briefing_checkpoint};
 use chrono::{DateTime, Utc};
 use harvester_core::morning_archive::*;
@@ -19,6 +19,17 @@ const TRUNCATED: &str = include_str!(
 const START: &str = "2026-09-10T01:00:00.123456Z";
 const END: &str = "2026-10-03T10:00:00Z";
 const LATER: &str = "2026-10-03T11:00:00Z";
+
+fn loaded_checkpoint(path: &Path) -> BriefingCheckpoint {
+    let read = load_checkpoint_record(path);
+    let CheckpointRead::Loaded(checkpoint) = read else {
+        panic!(
+            "expected a loadable checkpoint at {}: {read:?}",
+            path.display()
+        );
+    };
+    checkpoint
+}
 const OLD_COLUMNS: &str = "doc | line | fetched_utc | priority | signal_key | title";
 
 fn record(start: &str) -> PortfolioRecord {
@@ -89,7 +100,7 @@ fn actual_windowed_archive_replaces_when_durable_record_confirms_it() {
         r#"{"until_utc":null}"#,
     )
     .unwrap();
-    let checkpoint = load_checkpoint_record(&checkpoint_path).unwrap();
+    let checkpoint = loaded_checkpoint(&checkpoint_path);
     let resolved = resolve_window(
         &checkpoint,
         &key,
@@ -249,7 +260,7 @@ fn set_set_now_and_clear_keep_every_portfolio_record() {
         save_briefing_checkpoint(&path, since).unwrap();
         assert!(path.is_file());
         assert_eq!(load_briefing_checkpoint(&path).as_deref(), since);
-        let checkpoint = load_checkpoint_record(&path).unwrap();
+        let checkpoint = loaded_checkpoint(&path);
         assert_eq!(
             checkpoint.portfolio,
             [("a".into(), a.clone()), ("b".into(), b.clone())].into()
@@ -262,7 +273,7 @@ fn old_checkpoint_without_map_loads_with_an_empty_map() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join(".briefing_checkpoint.ron");
     fs::write(&path, format!("(since_utc: Some(\"{START}\"))")).unwrap();
-    let checkpoint = load_checkpoint_record(&path).unwrap();
+    let checkpoint = loaded_checkpoint(&path);
     assert_eq!(checkpoint.since_utc.as_deref(), Some(START));
     assert!(checkpoint.portfolio.is_empty());
 }
@@ -282,7 +293,7 @@ fn legacy_strikes_load_without_losing_checkpoint_fields_and_are_not_written() {
         ),
     )
     .unwrap();
-    let checkpoint = load_checkpoint_record(&path).unwrap();
+    let checkpoint = loaded_checkpoint(&path);
     assert_eq!(checkpoint.since_utc.as_deref(), Some(START));
     assert_eq!(checkpoint.portfolio.len(), 2);
     assert_eq!(
@@ -304,7 +315,7 @@ fn legacy_strikes_load_without_losing_checkpoint_fields_and_are_not_written() {
 
     save_briefing_checkpoint(&path, Some(START)).unwrap();
     assert!(!fs::read_to_string(&path).unwrap().contains("strikes"));
-    let rewritten = load_checkpoint_record(&path).unwrap();
+    let rewritten = loaded_checkpoint(&path);
     assert_eq!(rewritten, checkpoint);
 }
 
@@ -333,7 +344,7 @@ fn confirmed_windows_prune_persisted_omissions_across_many_mornings() {
             .pending_left_out
             .insert(url.clone(), Some(since + TimeDelta::hours(1)));
         save_portfolio_record(&path, key, &record, CheckpointWrite::Unchanged).unwrap();
-        let checkpoint = load_checkpoint_record(&path).unwrap();
+        let checkpoint = loaded_checkpoint(&path);
         assert!(checkpoint.portfolio[key].left_out.len() <= 2);
         assert_eq!(checkpoint.portfolio[key].pending_left_out.len(), 1);
 
@@ -354,11 +365,7 @@ fn confirmed_windows_prune_persisted_omissions_across_many_mornings() {
         assert_eq!(resolved.since_utc, until);
         assert_eq!(resolved.sidecar_status, SidecarStatus::Advanced);
         save_portfolio_record(&path, key, &resolved.record, CheckpointWrite::Unchanged).unwrap();
-        record = load_checkpoint_record(&path)
-            .unwrap()
-            .portfolio
-            .remove(key)
-            .unwrap();
+        record = loaded_checkpoint(&path).portfolio.remove(key).unwrap();
         assert!(record.pending_left_out.is_empty());
         assert!(!record.left_out.contains_key(&url));
         assert_eq!(record.left_out.get("undated"), Some(&None));
@@ -396,10 +403,11 @@ fn desktop_write_sets_checkpoint_and_preserves_unreadable_record_map_aside() {
     let path = dir.path().join(".briefing_checkpoint.ron");
     let bad = "(since_utc: None, portfolio: { \"a\": (";
     fs::write(&path, bad).unwrap();
-    save_briefing_checkpoint(&path, Some(END)).unwrap();
+    let kept_copy = save_briefing_checkpoint(&path, Some(END)).unwrap();
     assert_eq!(load_briefing_checkpoint(&path).as_deref(), Some(END));
     let aside = unreadable_checkpoints(dir.path());
     assert_eq!(aside.len(), 1);
+    assert_eq!(kept_copy.as_ref(), Some(&aside[0]));
     assert_eq!(fs::read(&aside[0]).unwrap(), bad.as_bytes());
 }
 
@@ -424,14 +432,20 @@ fn checkpoint_load_recovers_since_and_logs_the_parse_position_without_renaming()
     let path = dir.path().join(".briefing_checkpoint.ron");
     let bad = undecodable_map();
     fs::write(&path, &bad).unwrap();
-    let (checkpoint, logs) = crate::test_logs::capture(|| load_checkpoint_record(&path));
-    let checkpoint = checkpoint.unwrap();
-    assert_eq!(checkpoint.since_utc.as_deref(), Some(START));
-    assert!(checkpoint.portfolio.is_empty());
+    let (read, logs) = crate::test_logs::capture(|| load_checkpoint_record(&path));
+    let CheckpointRead::Malformed {
+        recovered_since_utc,
+        position,
+    } = read
+    else {
+        panic!("expected a malformed checkpoint: {read:?}");
+    };
+    assert_eq!(recovered_since_utc.as_deref(), Some(START));
     assert_eq!(load_briefing_checkpoint(&path).as_deref(), Some(START));
     assert_eq!(fs::read_to_string(&path).unwrap(), bad);
     assert!(unreadable_checkpoints(dir.path()).is_empty());
     let parse_error = ron::from_str::<BriefingCheckpoint>(&bad).unwrap_err();
+    assert_eq!(position, parse_error.span);
     assert!(
         logs.iter()
             .any(|line| line.contains(&parse_error.span.to_string())
@@ -442,29 +456,23 @@ fn checkpoint_load_recovers_since_and_logs_the_parse_position_without_renaming()
 }
 
 #[test]
-fn record_write_with_an_undecodable_map_keeps_the_recovered_since() {
+fn portfolio_record_write_refuses_malformed_checkpoint_without_moving_it() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join(".briefing_checkpoint.ron");
     let bad = undecodable_map();
     fs::write(&path, &bad).unwrap();
-    let new_record = record(END);
-    let (saved, logs) = crate::test_logs::capture(|| {
-        save_portfolio_record(&path, "new-target", &new_record, CheckpointWrite::Unchanged)
-    });
-    saved.unwrap();
-    let checkpoint = load_checkpoint_record(&path).unwrap();
-    assert_eq!(checkpoint.since_utc.as_deref(), Some(START));
-    assert_eq!(checkpoint.portfolio["new-target"], new_record);
-    let aside = unreadable_checkpoints(dir.path());
-    assert_eq!(aside.len(), 1);
-    assert_eq!(fs::read_to_string(&aside[0]).unwrap(), bad);
-    assert!(
-        logs.iter()
-            .any(|line| line.contains(&*path.to_string_lossy())
-                && line.contains(&*aside[0].to_string_lossy())
-                && line.contains(START)),
-        "{logs:?}"
+    let saved = save_portfolio_record(
+        &path,
+        "new-target",
+        &record(END),
+        CheckpointWrite::Unchanged,
     );
+    assert!(
+        saved.is_err(),
+        "a morning save discarded a damaged checkpoint"
+    );
+    assert_eq!(fs::read(&path).unwrap(), bad.as_bytes());
+    assert!(unreadable_checkpoints(dir.path()).is_empty());
 }
 
 #[test]
@@ -546,7 +554,7 @@ fn full_checkpoint_round_trips_through_pre_change_shape() {
     };
     save_portfolio_record(&path, "a", &first, CheckpointWrite::Set(start)).unwrap();
     save_portfolio_record(&path, "b", &second, CheckpointWrite::Unchanged).unwrap();
-    let original = load_checkpoint_record(&path).unwrap();
+    let original = loaded_checkpoint(&path);
     assert_eq!(original.portfolio["a"], first);
     assert_eq!(original.portfolio["b"], second);
     let old: OldBriefingCheckpoint = ron::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -573,7 +581,7 @@ fn full_checkpoint_round_trips_through_pre_change_shape() {
     let observation = observe_archive_target(&target);
     for edit in [desktop_edit, portfolio_edit] {
         fs::write(&path, ron::to_string(&edit).unwrap()).unwrap();
-        let reloaded = load_checkpoint_record(&path).unwrap();
+        let reloaded = loaded_checkpoint(&path);
         assert_eq!(reloaded.since_utc, edit.since_utc);
         assert_eq!(reloaded.portfolio.len(), edit.portfolio.len());
         for (key, expected) in &edit.portfolio {
@@ -619,7 +627,7 @@ fn seeded_start_publication_keeps_old_bytes() {
     ).unwrap();
     let paths = RuntimePaths::with_defaults(output);
     save_briefing_checkpoint(&paths.briefing_checkpoint_path, Some(END)).unwrap();
-    let checkpoint = load_checkpoint_record(&paths.briefing_checkpoint_path).unwrap();
+    let checkpoint = loaded_checkpoint(&paths.briefing_checkpoint_path);
     let submitted_at = "2026-10-03T12:00:00Z".parse().unwrap();
     let seen = observe_archive_target(&target);
     assert!(matches!(

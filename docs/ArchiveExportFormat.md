@@ -294,14 +294,22 @@ window start. If it saves the record, the added fields are dropped and the
 next publication with the newer build keeps a copy again.
 
 Older per-target records with a `strikes` field
-load with that field ignored. When a read encounters malformed RON or an
-undecodable record, it recovers the desktop `since_utc` if that field still
-decodes. Reads leave the checkpoint in place. On the next edit, Harvester
-moves the original bytes to
-`.briefing_checkpoint.unreadable-<YYYYMMDDTHHMMSSZ>[-n].ron` beside the
-checkpoint, logs both paths and the recovered value, and applies the edit.
-It uses a numbered suffix if the backup name is taken. An I/O read failure
-stops morning startup with `record_unreadable`.
+load with that field ignored.
+
+- Malformed RON, an undecodable record, or an I/O read failure stops morning
+  startup before polling with `cycle_failed`, reason `record_unreadable`,
+  and exit code 20. The checkpoint and target stay in place.
+- Morning saves refuse to move or rewrite a malformed or unreadable
+  checkpoint. A failed startup or nothing-new save reports `cycle_failed`
+  with `record_not_saved` and exits 20. A failed intent save prevents
+  publication and reports `export_failed` with `record_not_saved`. A failed
+  completion save reports `exported` with `checkpoint_not_saved`.
+- The desktop uses the recovered `since_utc` when it can decode the date.
+  A desktop checkpoint change or CLI checkpoint edit moves a malformed file to
+  `.briefing_checkpoint.unreadable-<YYYYMMDDTHHMMSSZ>[-n].ron` before applying
+  the edit. CLI edits report the kept copy on stderr. `--show-checkpoint`
+  warns on stderr about malformed or unreadable checkpoints. The next
+  morning run uses the existing seed rules for a target without a saved record.
 
 ## Batch result line
 
@@ -377,10 +385,10 @@ reason takes precedence.
 
 | Exit code | Status | Effect |
 | --- | --- | --- |
-| 0 | `exported` | Archive published. A failed checkpoint save is reconciled on the next run. |
+| 0 | `exported` | Archive published. After a failed completion save, the next run reconciles the publication if it can read the saved intent. |
 | 10 | `nothing_new` | No selected documents. The target, sidecar and desktop checkpoint stay in place. The per-target record marks any reported articles as left out. |
-| 20 | `cycle_failed` | A run-level failure held back publication. The ordered gate checks `interrupted`, `result_store_unavailable`, `saved_results_unavailable`, `quota_halted`, then `total_failure` of source polls. |
-| 21 | `export_failed` | The new archive was not published. |
+| 20 | `cycle_failed` | A run-level failure held back publication. A failed checkpoint load at startup reports `record_unreadable`. A failed startup or nothing-new record save reports `record_not_saved`. The later gate checks `interrupted`, `result_store_unavailable`, `saved_results_unavailable`, `quota_halted`, then `total_failure` of source polls. |
+| 21 | `export_failed` | The new archive was not published. A failed intent save reports `record_not_saved`. |
 | 22 | `locked` | Another host holds the output folder lock. |
 | 23 | `update_failed` | The morning launcher could not prepare the checkout. Reasons include `no_morning_branch`, `morning_not_on_main`, `clone_failed`, `checkout_foreign`, `checkout_dirty`, `checkout_diverged`, and `fast_forward_failed`. |
 | 24 | `build_failed` | The morning launcher could not build or start the executable. Reasons are `cargo_failed`, `binary_missing`, and `child_start_failed`. |

@@ -153,6 +153,42 @@ fn unsuccessful_or_checkpoint_free_archive_preserves_the_24h_view() {
 }
 
 #[test]
+fn superseded_checkpoint_save_acknowledgement_still_reports_kept_copy() {
+    let (state, _) = update(
+        AppState::new(),
+        Msg::BriefingCheckpointMalformed {
+            recovered_since_utc: None,
+            position: "3:27".into(),
+        },
+    );
+    let (state, _) = update(
+        state,
+        Msg::BriefingCheckpointSet(Some("2026-03-22T00:00:00Z".into())),
+    );
+    let (state, _) = update(
+        state,
+        Msg::BriefingCheckpointSet(Some("2026-03-23T00:00:00Z".into())),
+    );
+    let (state, _) = update(
+        state,
+        Msg::BriefingCheckpointSaveRecovered {
+            save_id: 1,
+            kept_copy: "output/.briefing_checkpoint.unreadable-20260323T000000Z.ron".into(),
+        },
+    );
+    assert_eq!(
+        state.view().checkpoint_status_message.as_deref(),
+        Some("Checkpoint saving...")
+    );
+    let (state, _) = update(state, Msg::BriefingCheckpointSaveSucceeded { save_id: 2 });
+    assert_eq!(
+        state.view().checkpoint_status_message.as_deref(),
+        Some("Checkpoint saved. The damaged file was kept as .briefing_checkpoint.unreadable-20260323T000000Z.ron."),
+        "the superseded save's kept-copy notice was lost"
+    );
+}
+
+#[test]
 fn briefing_checkpoint_save_success_clears_pending_status() {
     init_logging();
     let checkpoint = chrono::DateTime::parse_from_rfc3339("2026-03-22T00:00:00Z")

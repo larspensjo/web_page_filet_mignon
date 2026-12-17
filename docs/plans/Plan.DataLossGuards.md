@@ -1108,6 +1108,11 @@ Independent of Lars's word and of Phase 1. It comes after Phase 1 because both t
 
 Estimate: 30-40 min.
 
+**2026-12-17 — Phase 2 test correction.** The contract host could return a
+synthetic save error. Phase 2 adds test-only modes that damage the checkpoint
+immediately before dispatching the intent or completion save, so both cases
+exercise the real writer.
+
 ### Phase 3: an unreadable start never overwrites runtime state (RS1-RS11)
 
 Independent of Lars's word and of Phases 1-2.

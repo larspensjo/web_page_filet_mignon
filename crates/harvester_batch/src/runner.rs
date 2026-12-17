@@ -10,12 +10,13 @@ use harvester_io::{
     acquire_lock,
     credentials::{KeyReadOutcome, StoredKeyAccess},
     host_bootstrap::HostLlmDefaults,
-    load_briefing_checkpoint, load_sources,
+    load_checkpoint_record, load_sources,
     run_lock::{acquire_lock_typed, LockError},
-    save_blacklist, save_briefing_checkpoint, EffectRunner, RuntimePaths,
+    save_blacklist, save_briefing_checkpoint, CheckpointRead, EffectRunner, RuntimePaths,
     COMMAND_LINE_LOCK_IDENTITY,
 };
 use std::io::{IsTerminal, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
@@ -189,8 +190,7 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
     // Handle checkpoint commands before entering the batch loop.
     match checkpoint_command? {
         Some(CheckpointCommand::Show) => {
-            let val = load_briefing_checkpoint(&paths.briefing_checkpoint_path);
-            println!("{}", val.as_deref().unwrap_or("NONE"));
+            execute_checkpoint_show(&paths.briefing_checkpoint_path);
             return Ok(HostOutcome::Plain(0));
         }
         Some(cmd) => {
@@ -670,11 +670,34 @@ fn persist_cycle_state(
     }
 }
 
+fn execute_checkpoint_show(path: &Path) {
+    let since = match load_checkpoint_record(path) {
+        CheckpointRead::Missing => None,
+        CheckpointRead::Loaded(checkpoint) => checkpoint.since_utc,
+        CheckpointRead::Malformed {
+            recovered_since_utc,
+            position,
+        } => {
+            eprintln!(
+                "harvester_batch: warning: malformed checkpoint {} at {position}; the morning run stops until the checkpoint is changed",
+                path.display()
+            );
+            recovered_since_utc
+        }
+        CheckpointRead::Unreadable(reason) => {
+            engine_warn!("[briefing-checkpoint] {reason}");
+            eprintln!("harvester_batch: warning: {reason}");
+            None
+        }
+    };
+    println!("{}", since.as_deref().unwrap_or("NONE"));
+}
+
 /// Writes or clears the briefing checkpoint file.
 ///
 /// Called after the output lock is already held.
 fn execute_checkpoint_write(cmd: CheckpointCommand, paths: &RuntimePaths) -> Result<(), String> {
-    match cmd {
+    let kept_copy = match cmd {
         CheckpointCommand::Set(ts) => {
             // ts was already validated by checkpoint_command()
             engine_info!("[briefing-checkpoint] set to {}", ts);
@@ -690,7 +713,14 @@ fn execute_checkpoint_write(cmd: CheckpointCommand, paths: &RuntimePaths) -> Res
             save_briefing_checkpoint(&paths.briefing_checkpoint_path, None)
         }
         CheckpointCommand::Show => unreachable!("Show is handled before lock acquisition"),
+    }?;
+    if let Some(path) = kept_copy {
+        eprintln!(
+            "harvester_batch: the damaged checkpoint was kept as {}; morning records start anew",
+            path.display()
+        );
     }
+    Ok(())
 }
 
 /// Installs a signal handler for SIGINT/SIGTERM.

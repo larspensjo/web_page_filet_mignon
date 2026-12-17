@@ -141,6 +141,12 @@ Checkpoint commands are `--set-checkpoint <RFC3339>`, `--set-checkpoint-now`,
 spellings remain accepted as hidden aliases. The file remains
 `.briefing_checkpoint.ron`.
 
+If an edit moves a damaged checkpoint aside, it reports the kept copy on
+stderr. `--show-checkpoint` still prints the recovered date or `NONE` to
+stdout. For a malformed file, stderr names the file and parse position and
+explains that the morning run stops until the checkpoint is changed. For
+an unreadable file, stderr reports the read error.
+
 The launchers can start unattended under the Windows account that stored the
 keys. Any process running as Lars, including an LLM coding agent, can now read
 the entries directly without a human gate. The only remaining guard against

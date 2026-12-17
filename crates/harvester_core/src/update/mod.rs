@@ -32,6 +32,7 @@ pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
         Msg::JobSelected { .. }
             | Msg::JobListModeSet { .. }
             | Msg::BriefingCheckpointSaveSucceeded { .. }
+            | Msg::BriefingCheckpointSaveRecovered { .. }
     );
     let previous_view_selection = (state.job_list_mode(), state.selected_job_id());
     let run_was_active = state.run_progress_is_active();
@@ -322,30 +323,28 @@ pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
         Msg::BriefingCheckpointLoaded {
             since_utc,
             portfolio,
-        } if state.morning_archive.is_some() => morning::checkpoint_loaded(
+        } => briefing::handle_checkpoint_loaded(
             &mut state,
             crate::morning_archive::BriefingCheckpoint {
                 since_utc,
                 portfolio,
             },
         ),
-        Msg::BriefingCheckpointLoaded {
-            since_utc,
-            portfolio,
-        } => {
-            state.restored_checkpoint_ready = true;
-            briefing::handle_checkpoint_loaded(&mut state, since_utc, portfolio)
+        Msg::BriefingCheckpointMissing => {
+            briefing::handle_checkpoint_loaded(&mut state, Default::default())
         }
-        Msg::BriefingCheckpointLoadFailed { reason } if state.morning_archive.is_some() => {
-            morning::checkpoint_load_failed(&mut state, &reason);
-            Vec::new()
-        }
-        Msg::BriefingCheckpointLoadFailed { .. } => {
-            state.restored_checkpoint_ready = true;
-            briefing::handle_checkpoint_loaded(&mut state, None, Default::default())
+        Msg::BriefingCheckpointMalformed {
+            recovered_since_utc,
+            position,
+        } => briefing::handle_malformed_checkpoint(&mut state, recovered_since_utc, &position),
+        Msg::BriefingCheckpointLoadFailed { reason } => {
+            briefing::handle_checkpoint_load_failed(&mut state, &reason)
         }
         Msg::BriefingCheckpointSaveSucceeded { save_id } => {
-            briefing::handle_checkpoint_save_succeeded(&mut state, save_id)
+            briefing::handle_checkpoint_save_succeeded(&mut state, save_id, None)
+        }
+        Msg::BriefingCheckpointSaveRecovered { save_id, kept_copy } => {
+            briefing::handle_checkpoint_save_succeeded(&mut state, save_id, Some(&kept_copy))
         }
         Msg::BriefingCheckpointSaveFailed { save_id, reason } => {
             briefing::handle_checkpoint_save_failed(&mut state, save_id, reason)

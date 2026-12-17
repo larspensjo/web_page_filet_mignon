@@ -28,6 +28,7 @@ pub const SINCE: &str = "2026-09-18T00:00:00.123Z";
 const URL: &str = "https://carry-over.synthetic/article-0";
 const CHECKPOINT: &str = ".briefing_checkpoint.ron";
 const PREFIX: &str = "HARVESTER_RESULT ";
+pub const OTHER_TARGET: &str = "other-target-archive.md";
 
 pub struct Fixture {
     root: tempfile::TempDir,
@@ -91,6 +92,34 @@ impl Fixture {
                 r#"(since_utc: Some("{SINCE}"), portfolio: {{{key:?}: (confirmed_until_utc: Some("{SINCE}"), last_archive_until_utc: Some("{last_archive}"), pending_until_utc: None, confirmation_tracked: true)}})"#,
             ),
         ).unwrap();
+    }
+
+    pub fn seed_two_records(&self, last_archive: &str) {
+        self.seed_record(last_archive);
+        let current = self.record();
+        let records = current.strip_suffix("})").unwrap();
+        fs::write(
+            &self.checkpoint,
+            format!(
+                r#"{records}, "{OTHER_TARGET}": (confirmed_until_utc: Some("{SINCE}"), last_archive_until_utc: Some("{last_archive}"), pending_until_utc: None)}})"#
+            ),
+        )
+        .unwrap();
+    }
+
+    pub fn damage_checkpoint(&self) -> Vec<u8> {
+        damage_checkpoint(&self.checkpoint)
+    }
+
+    pub fn assert_damaged_checkpoint_untouched(&self, expected: &[u8]) {
+        assert_eq!(fs::read(&self.checkpoint).unwrap(), expected);
+        assert!(fs::read_dir(&self.output).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".briefing_checkpoint.unreadable-")
+        }));
     }
 
     pub fn sidecar(&self) -> PathBuf {
@@ -204,6 +233,13 @@ impl Fixture {
             fs::read_to_string(self.root.path().join("engine.log")).unwrap_or_default();
         run
     }
+}
+
+fn damage_checkpoint(path: &Path) -> Vec<u8> {
+    let mut damaged = fs::read(path).unwrap();
+    damaged.extend_from_slice(b"\n)");
+    fs::write(path, &damaged).unwrap();
+    damaged
 }
 
 fn write_prompt_contexts(dir: &Path) {
@@ -386,6 +422,7 @@ impl ContractFixture for HostServices {
             }
         };
         let target = args.archive_out.clone().unwrap();
+        let checkpoint_path = args.output_dir.join(CHECKPOINT);
         let interrupt = Arc::new(Mutex::new(None::<InterruptHandler>));
         let install_interrupt = Arc::clone(&interrupt);
         let key_mode = mode.clone();
@@ -510,6 +547,21 @@ impl ContractFixture for HostServices {
                         else {
                             return true;
                         };
+                        let damage = match routing_mode.as_str() {
+                            "damage-before-intent" => record.pending_until_utc.is_some(),
+                            "damage-before-completion" => {
+                                matches!(checkpoint, CheckpointWrite::Set(_))
+                            }
+                            _ => false,
+                        };
+                        if damage {
+                            let damaged = damage_checkpoint(&checkpoint_path);
+                            fs::write(
+                                checkpoint_path.with_file_name("damaged-checkpoint-bytes"),
+                                damaged,
+                            )
+                            .unwrap();
+                        }
                         let fail = match routing_mode.as_str() {
                             "startup-record-failure" => {
                                 *checkpoint == CheckpointWrite::Unchanged
