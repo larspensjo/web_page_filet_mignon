@@ -1251,6 +1251,11 @@ Estimate: 60-90 min plus the probe. Quiet window: yes.
 - IPC probe: not run. It never reaches the desktop startup code that Phase 3 changed. Three
   windowless `harvester_ui` host tests cover the startup order instead.
 
+**2026-12-17 — Phase 3 fully green.** In a quiet window granted by the Orchestrator, one
+`cargo test -p harvester_ui_bridge` run on `6000a89` (20:29–20:30) passed all seven tests listed
+above: the driver trailing-snapshot test (lib, 37 passed) and all six `host_drain_cost` tests
+(6 passed, 46 s). No budget was changed and nothing was rerun.
+
 ### Phase 4: a no-save session does not fetch, queue or export: desktop, plain batch, import (NS1-NS3)
 
 Independent of Lars's word, and needs Phase 3. The morning path is deliberately excluded (Q5): it
