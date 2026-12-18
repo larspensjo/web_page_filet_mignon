@@ -146,11 +146,15 @@ describe("job list", () => {
 			"ai_unavailable_message",
 			"key_status_line",
 			"run_progress",
+			"add_urls_enabled",
 			"archive_enabled",
+			"archive_disabled_reason",
 			"archive_export_notice",
 			"run_state",
 			"run_completion_notice",
 			"run_enabled",
+			"run_disabled_reason",
+			"runtime_state_unavailable_message",
 			"resume_enabled",
 			"resume_disabled_reason",
 			"unfinished_work",
@@ -159,10 +163,10 @@ describe("job list", () => {
 			"llm_quota",
 			"right_pane",
 		].sort();
-		expect(fields).toHaveLength(22);
+		expect(fields).toHaveLength(26);
 		for (const [, fixture] of reviewFixtures) {
-			expect(fixture.schema_version).toBe(20);
 			expect(Object.keys(fixture.view).sort()).toEqual(fields);
+			expect(fixture.schema_version).toBe(21);
 			expect(Object.keys(fixture.view.archive_meter).sort()).toEqual(
 				[
 					"selected_count",
@@ -1293,6 +1297,51 @@ describe("modals and chrome", () => {
 		expect(screen.getByRole("button", { name: "Archive…" })).toBeEnabled();
 		expect(snapshot.view.archive_enabled).toBe(true);
 		expect(snapshot.view.resume_enabled).toBe(true);
+	});
+
+	const noSaveReason = "Restart the Harvester to load saved history.";
+
+	const noSaveSnapshot: SnapshotEnvelope = {
+		...corpus,
+		generation: corpus.generation + 1,
+		view: {
+			...corpus.view,
+			add_urls_enabled: false,
+			run_disabled_reason: noSaveReason,
+			archive_enabled: false,
+			archive_disabled_reason: noSaveReason,
+		},
+	};
+
+	it("disables the Add URLs header button and shows why in a no-save session", async () => {
+		snapshot = noSaveSnapshot;
+		await renderWithCommands();
+		const button = screen.getByRole("button", { name: "Add URLs" });
+		expect(button).toBeDisabled();
+		expect(button).toHaveAttribute("title", noSaveReason);
+	});
+
+	it("Ctrl+L does not open Add URLs when intake is disabled", async () => {
+		await renderWithCommands();
+		emitSnapshot(noSaveSnapshot);
+		const shortcut = new KeyboardEvent("keydown", {
+			key: "l",
+			ctrlKey: true,
+			cancelable: true,
+		});
+		fireEvent(window, shortcut);
+		expect(shortcut.defaultPrevented).toBe(false);
+		expect(
+			screen.queryByRole("dialog", { name: "Add URLs" }),
+		).not.toBeInTheDocument();
+	});
+
+	it("disables the Archive button and shows its reason in a no-save session", async () => {
+		snapshot = noSaveSnapshot;
+		await renderWithCommands();
+		const button = screen.getByRole("button", { name: "Archive…" });
+		expect(button).toBeDisabled();
+		expect(button).toHaveAttribute("title", noSaveReason);
 	});
 
 	it("Ctrl+L opens Add URLs, paste submits, Escape closes", async () => {

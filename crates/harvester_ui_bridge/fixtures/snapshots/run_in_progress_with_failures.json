@@ -1,8 +1,10 @@
 {
   "generation": 1,
-  "schema_version": 20,
+  "schema_version": 21,
   "view": {
+    "add_urls_enabled": true,
     "ai_unavailable_message": null,
+    "archive_disabled_reason": null,
     "archive_enabled": false,
     "archive_export_notice": null,
     "archive_meter": {
@@ -60,6 +62,7 @@
       "summary_markdown": null
     },
     "run_completion_notice": null,
+    "run_disabled_reason": null,
     "run_enabled": false,
     "run_progress": {
       "activity": [
@@ -149,6 +152,7 @@
       ]
     },
     "run_state": "Active",
+    "runtime_state_unavailable_message": null,
     "signal_candidate_rows": [],
     "stop_finish_button": {
       "Enabled": {

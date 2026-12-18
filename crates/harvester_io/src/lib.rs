@@ -34,7 +34,7 @@ pub use effect_runner::{
 pub use persistence::{
     load_briefing_checkpoint, load_checkpoint_record, load_runtime_state, read_runtime_state,
     save_briefing_checkpoint, CheckpointRead, RuntimeSession, RuntimeStartup, RuntimeStateRead,
-    RuntimeStateRecoveryFailed, RuntimeStateWriter, RuntimeUnavailable,
+    RuntimeStateRecoveryFailed, RuntimeStateWriter, RuntimeUnavailable, RuntimeWriteNotice,
 };
 pub use persistence_worker::PersistenceWorker;
 pub use prompt_template_store::load_prompt_templates;

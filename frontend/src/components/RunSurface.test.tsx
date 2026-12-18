@@ -1143,6 +1143,35 @@ describe("RunSurface", () => {
 		});
 	});
 
+	const noSaveReason = "Restart the Harvester to load saved history.";
+	const noSaveNotice = `.harvester_state.ron could not be read. ${noSaveReason}`;
+	const noSaveView = {
+		...unfinished.view,
+		run_enabled: false,
+		run_disabled_reason: noSaveReason,
+		resume_enabled: false,
+		resume_disabled_reason: noSaveReason,
+		runtime_state_unavailable_message: noSaveNotice,
+	};
+
+	it.each(["Run", /^Process unfinished/])(
+		"disables %s and shows the no-save reason",
+		(name) => {
+			render(<RunSurface view={noSaveView} />);
+			const button = screen.getByRole("button", { name });
+			expect(button).toBeDisabled();
+			expect(button).toHaveAttribute("title", noSaveReason);
+		},
+	);
+
+	it("renders the no-save warning below the run controls", () => {
+		render(<RunSurface view={noSaveView} />);
+		const warning = screen.getByText(noSaveNotice);
+		expect(warning).toHaveAttribute("role", "status");
+		expect(warning).toHaveClass("run-reprocess-notice--warning");
+		expect(warning.previousElementSibling).toHaveClass("run-surface-header");
+	});
+
 	it("renders a single primary Run and sends a Full run intent", () => {
 		render(<RunSurface view={finished.view} />);
 		const run = screen.getByRole("button", { name: "Run" });

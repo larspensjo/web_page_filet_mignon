@@ -273,17 +273,21 @@ export type SnapshotEnvelope = {
 		llm_quota: LlmQuotaView;
 		last_paste_stats: LastPasteStats | null;
 		checkpoint_status_message: string | null;
+		runtime_state_unavailable_message: string | null;
 		right_pane: {
 			summary_markdown: BodyRef | null;
 		};
 		desktop_job_list: DesktopJobListView;
 		signal_candidate_rows: SignalCandidateRow[];
 		run_progress: RunProgressView;
+		add_urls_enabled: boolean;
 		archive_enabled: boolean;
+		archive_disabled_reason: string | null;
 		archive_export_notice: ArchiveExportNotice | null;
 		run_state: RunState;
 		run_completion_notice: RunCompletionNotice | null;
 		run_enabled: boolean;
+		run_disabled_reason: string | null;
 		resume_enabled: boolean;
 		resume_disabled_reason: string | null;
 		ai_unavailable_message: string | null;

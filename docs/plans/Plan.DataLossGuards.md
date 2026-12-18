@@ -402,6 +402,10 @@ documents and code name the behaviour, never these IDs.
   or export effect.
 - **NS2** A plain batch run in a no-save session prints the notice and exits 1 before polling.
 - **NS3** Import mode in a no-save session prints the notice and exits 1 before importing.
+- **NS4** (follow-up, approved 2026-12-18) If the runtime-state file appears before the first
+  save after a `Missing` start, the desktop enters the same no-save session and shows the
+  writer's restart notice. A run already in progress can finish. A migration refusal still
+  retries each save and leaves the controls available.
 
 ### Blacklist (BL): Phase 5
 
@@ -691,8 +695,10 @@ For a recovery failure:
 > disk but are not added to the saved list; queued URLs and view settings are lost when you close.
 > Free disk space or fix folder permissions, then restart the Harvester.
 
-Phase 4 adds one sentence to both: "Run, Resume, Add URLs and Archive are off, because without the
-saved list the Harvester could fetch articles again." In Phase 3 the notice uses the existing
+In Phase 4, only the desktop warning adds "Run, Resume, Add URLs and Archive are off, because
+without the saved list the Harvester could fetch articles again." This sentence appears whenever
+the no-save session blocks those controls, including when the file reappears. In Phase 3 the
+notice uses the existing
 `runtime_state_notice` -> `checkpoint_status_message` route, with precedence changed so that it is
 shown ahead of checkpoint messages. That means no IPC change in Phase 3.
 
@@ -1355,6 +1361,12 @@ the history.**
 6. Start the desktop again and confirm the article list is back.
 
 Estimate: 45-65 min plus the probe. Quiet window: yes.
+
+**2026-12-18 — Phase 4 verification as committed.** `cargo test --workspace` in a quiet
+window (11:08–11:10) passed 1,710 tests, 0 failed, with all seven timing tests run. The IPC probe
+(11:53–11:56) exited 0 with report `passed: true`: both gated cases and both ungated cases
+passed. The frontend `npm run check` (192 tests) and `npm run build` passed. Not tried: a real
+desktop start with the state file locked (the external human test above).
 
 ### Phase 5: the blacklist joins the guard (BL1-BL3; S2)
 

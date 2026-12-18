@@ -1,17 +1,18 @@
 use crate::cli::Args;
 use crate::no_progress::{pipeline_operation, NoProgressWatchdog};
 use crate::runner::{
-    apply_signal_candidate_selection_settings, batch_host_llm_defaults, exit_code_with_shutdown,
-    should_log_batch_msg, summarize_batch_msg, CycleOutcome, CycleStartWorkReporter,
-    DispatchLoopOptions, BATCH_AI_DISABLED_WARNING, MAX_DISPATCH_INBOX_BATCH,
+    apply_pending_runtime_refusals, apply_signal_candidate_selection_settings,
+    batch_host_llm_defaults, exit_code_with_shutdown, should_log_batch_msg, summarize_batch_msg,
+    CycleOutcome, CycleStartWorkReporter, DispatchLoopOptions, MAX_DISPATCH_INBOX_BATCH,
 };
+use crate::services::RunnerBuilder;
 use chrono::Utc;
 use engine_logging::{engine_debug, engine_info};
 use harvester_core::{update, AppState, BatchObservation, ImportPhase, Msg};
 use harvester_io::{
     host_bootstrap::hydrate_import_state,
-    host_bootstrap::{build_effect_runner, pump_pre_triage_refresh, HostKeys},
-    EffectRunner, NoOpPlatformHandler, PersistenceWorker, RuntimePaths,
+    host_bootstrap::{pump_pre_triage_refresh, HostKeys},
+    EffectRunner, RuntimePaths,
 };
 use std::io::IsTerminal;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,6 +53,7 @@ pub(crate) fn run_import_mode(
     import_dir: std::path::PathBuf,
     shutdown_flag: Arc<AtomicBool>,
     keys: HostKeys,
+    build_runner: Box<RunnerBuilder>,
 ) -> Result<i32, String> {
     engine_info!("[import] Starting import mode");
     let runtime = paths.read_runtime();
@@ -62,26 +64,21 @@ pub(crate) fn run_import_mode(
     state.set_llm_max_in_flight(args.llm_concurrency);
     apply_signal_candidate_selection_settings(&mut state, args);
 
-    let platform_handler = Box::new(NoOpPlatformHandler);
-    let defaults = batch_host_llm_defaults();
-    let (effect_runner, _, availability) = build_effect_runner(
-        paths,
-        msg_tx.clone(),
-        args.llm_concurrency,
-        &defaults,
-        platform_handler,
-        Box::new(PersistenceWorker::new(
-            writer,
-            paths.state_path.clone(),
-            paths.blacklist_path.clone(),
-        )),
-        keys,
-        BATCH_AI_DISABLED_WARNING,
-    )?;
-    state = crate::runner::apply_llm_availability(state, availability);
-
-    let (mut state, startup) = hydrate_import_state(state, paths, runtime);
+    let (state, startup) = hydrate_import_state(state, paths, runtime);
     crate::runner::print_runtime_notice(&state, false);
+    if state.runtime_state_unavailable_notice().is_some() {
+        return Ok(1);
+    }
+
+    let (effect_runner, _, availability) = build_runner(
+        paths,
+        args,
+        msg_tx,
+        keys,
+        &batch_host_llm_defaults(),
+        writer,
+    )?;
+    let mut state = crate::runner::apply_llm_availability(state, availability);
     effect_runner.enqueue(startup);
     if let Some(reason) = state.result_store_failure() {
         eprintln!("AI features unavailable: {reason}");
@@ -108,7 +105,7 @@ pub(crate) fn run_import_mode(
             ..DispatchLoopOptions::default()
         },
         Some(&mut progress),
-    )?;
+    );
 
     let obs = state.batch_observation();
     engine_info!(
@@ -123,10 +120,15 @@ pub(crate) fn run_import_mode(
     let cost_display = "unavailable".to_string();
     progress.finish(&cost_display, &mut std::io::stdout());
 
-    crate::runner::print_runtime_notice(&state, true);
     let result_save_error = effect_runner.flush_results().err();
     let state = settle_import(state, &effect_runner);
     drop(effect_runner);
+    let state = apply_pending_runtime_refusals(state, &msg_rx);
+    crate::runner::print_runtime_notice(&state, true);
+    if state.runtime_state_unavailable_notice().is_some() {
+        return Ok(1);
+    }
+    let outcome = outcome?;
 
     Ok(exit_code_with_shutdown(
         if let Some(reason) = state
@@ -340,6 +342,7 @@ mod tests {
     use harvester_core::{Effect, PipelineRunScope};
     use harvester_engine::llm::PromptId;
     use harvester_engine::{ImportReport, ImportedArchiveRef};
+    use harvester_io::{NoOpPlatformHandler, PersistenceWorker};
     use std::path::PathBuf;
 
     #[allow(clippy::too_many_arguments)]

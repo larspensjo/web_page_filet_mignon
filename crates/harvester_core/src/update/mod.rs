@@ -26,6 +26,18 @@ mod tests;
 
 /// Pure update function: applies a message to state and returns any effects.
 pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
+    if state.runtime_state_actions_blocked()
+        && matches!(
+            msg,
+            Msg::PipelineRunRequested { .. }
+                | Msg::UrlsSubmitted
+                | Msg::ArchiveClicked
+                | Msg::ArchiveDialogReady { .. }
+                | Msg::ArchiveDialogSubmitted { .. }
+        )
+    {
+        return (state, Vec::new());
+    }
     state.record_startup_reply(&msg);
     let view_change_requested = matches!(
         &msg,
@@ -254,6 +266,10 @@ pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
             Vec::new()
         }
         Msg::ImportSettled => Vec::new(),
+        Msg::RuntimeStateReappeared { message } => {
+            state.set_runtime_saving_withheld(message);
+            Vec::new()
+        }
         Msg::RuntimeStateNotice { message } => {
             state.set_runtime_state_notice(message);
             Vec::new()

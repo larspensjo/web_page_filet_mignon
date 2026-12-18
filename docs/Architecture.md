@@ -709,28 +709,39 @@ unfinished count. A host prints the reducer-recorded notice after initial admiss
   leaves the original bytes unchanged for the entire session, even after a lock
   clears. `RuntimeStateUnavailable` sets `RuntimeSaving::Withheld` and settles
   the initial article window as `Withheld`. Other startup inputs still settle
-  independently. The morning readiness gate and result reasons are unchanged.
-  The desktop header gives the no-save notice priority over transient checkpoint
-  status, then lasting checkpoint notices, then ordinary backup notices.
-  Batch and import print the runtime notice at startup and in the final summary.
-  It names the file, the error, what is lost and how to restart. A read failure
-  suggests checking for an open file. A backup failure suggests checking space
-  and permissions. Only a verified backup notice says runtime saving continues.
+  independently. The notice names the history file and error, explains what
+  the session cannot save, and advises restarting. For a read failure it
+  suggests checking whether another program has the file open. For a backup
+  failure it suggests checking disk space and folder permissions. The desktop
+  displays the notice below the Run controls and adds why the buttons are disabled.
+  The header shows checkpoint status, with ordinary runtime notices as a
+  fallback. IPC 21 carries the Add URLs availability, Run and Archive reasons,
+  and the warning. The reducer refuses Run, Resume, URL submission and desktop
+  archive open and submit requests. The article list starts empty because it is
+  built from history.
 
-  The saved list starts empty in memory. New article files remain on disk but
-  their jobs, queued URLs, view changes, geometry and recovery progress do not
-  survive restart. A later normal start restores the original jobs and pending
-  URLs. There is no mid-session merge. Fetching can repeat old work, and a
-  morning archive can omit earlier articles. Paid results, links, seen sets,
-  checkpoint, overrides and blacklist still operate independently. The reducer
-  continues to emit persistence effects so the worker can save the blacklist.
+  Batch prints the runtime notice to stdout at startup and in the final summary
+  when it reaches one. Plain batch and import exit 1 before polling or importing
+  if saving is withheld at startup. They also exit 1 if saving is withheld
+  later, and print the notice in the final summary. Until Phase 6, the morning
+  readiness gate and result reasons are unchanged. A no-save morning run still
+  polls and fetches. It can repeat old work by fetching URLs remembered only in
+  the saved history, and its archive can omit earlier articles.
+
+  A later normal start restores the original jobs and pending URLs. Paid results,
+  links, seen sets, checkpoint, overrides and blacklist operate independently.
+  The reducer continues to emit persistence effects so the worker can save the
+  blacklist.
 
   `PersistenceSnapshot` captures slim records without cloning job links.
   The writer serializes publications and keeps the last hydrated or successfully
   published state. If the file was missing at startup, the first save creates
   it only if the path is still free. If a file is already there, the writer
-  preserves it, refuses further saves for the session and sends one notice.
-  Geometry changes go through the same writer and use its held state. No save
+  preserves it and refuses further saves for the session. The first refusal
+  sends a dedicated action that withholds runtime saving and displays the same
+  desktop controls and warning as an unavailable start. Active work can finish.
+  Migration failures send an advisory notice because each save retries the
+  migration. Geometry changes go through the same writer and use its held state. No save
   reads the active file. Slim saves neither verify backups nor enumerate
   article-link files.
   job_list_mode and selected_article_url are optional serde-default fields: old files

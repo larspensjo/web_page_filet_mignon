@@ -683,8 +683,8 @@ impl EffectRunner {
                 if let Some(writer) = self.persistence_sink.runtime_writer() {
                     let tx = self.msg_tx.clone();
                     thread::spawn(move || {
-                        if let Err(error) = writer.set_desktop_geometry(width, height, |message| {
-                            let _ = tx.send(Msg::RuntimeStateNotice { message });
+                        if let Err(error) = writer.set_desktop_geometry(width, height, |notice| {
+                            let _ = tx.send(notice.into());
                         }) {
                             engine_warn!(
                                 "[desktop-window-size] save path={} error={}",

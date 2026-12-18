@@ -174,11 +174,14 @@ pub struct AppViewModel {
     pub key_status_line: Option<String>,
     /// Reducer-owned cumulative timeline for the desktop pipeline experience.
     pub run_progress: RunProgressView,
+    pub add_urls_enabled: bool,
     pub archive_enabled: bool,
+    pub archive_disabled_reason: Option<String>,
     pub archive_export_notice: Option<ArchiveExportNotice>,
     pub run_state: RunState,
     pub run_completion_notice: Option<RunCompletionNotice>,
     pub run_enabled: bool,
+    pub run_disabled_reason: Option<String>,
     pub resume_enabled: bool,
     /// Core-authored tooltip text when Process unfinished is disabled.
     pub resume_disabled_reason: Option<String>,
@@ -186,6 +189,7 @@ pub struct AppViewModel {
     pub unfinished_work: UnfinishedWork,
     pub reprocess_notice: Option<ReprocessNoticeView>,
     pub checkpoint_status_message: Option<String>,
+    pub runtime_state_unavailable_message: Option<String>,
     /// Session LLM call quota meter.
     pub llm_quota: LlmQuotaView,
     /// Right-pane tab content area view.
@@ -205,16 +209,20 @@ impl Default for AppViewModel {
             ai_unavailable_message: None,
             key_status_line: None,
             run_progress: RunProgressView::default(),
+            add_urls_enabled: true,
             archive_enabled: true,
+            archive_disabled_reason: None,
             archive_export_notice: None,
             run_state: RunState::Idle,
             run_completion_notice: None,
             run_enabled: true,
+            run_disabled_reason: None,
             resume_enabled: false,
             resume_disabled_reason: Some("Unfinished work is not known yet.".to_string()),
             unfinished_work: UnfinishedWork::Unknown,
             reprocess_notice: None,
             checkpoint_status_message: None,
+            runtime_state_unavailable_message: None,
             llm_quota: crate::build_llm_quota_view(&crate::LlmQuotaState::default()),
             right_pane: RightPaneView::default(),
         }

@@ -59,6 +59,7 @@ pub enum Msg {
     FetchTimeRecoveryCompleted,
     /// I/O preserved an additional owner backup; render through the status notice.
     RuntimeStateNotice { message: String },
+    RuntimeStateReappeared { message: String },
     RuntimeStateUnavailable { file: String, cause: RuntimeStateFailure },
     /// An earlier session already persisted recovery. Do not schedule another save.
     RuntimeRecoveryMarkerRestored,
@@ -340,6 +341,7 @@ impl Msg {
             Self::ImportHistoryRestored { .. } => "ImportHistoryRestored",
             Self::ImportSettled => "ImportSettled",
             Self::RuntimeStateNotice { .. } => "RuntimeStateNotice",
+            Self::RuntimeStateReappeared { .. } => "RuntimeStateReappeared",
             Self::DesktopWindowResizeCompleted { .. } => "DesktopWindowResizeCompleted",
             Self::LlmCompleted { .. } => "LlmCompleted",
             Self::LlmQuotaConfigured { .. } => "LlmQuotaConfigured",

@@ -96,3 +96,55 @@ fn cli_one_cycle_refuses_any_damaged_store_before_model_setup() {
         assert!(!corrupt.with_extension("jsonl").exists());
     }
 }
+
+fn run_with_unreadable_history(import: bool) -> (std::process::Output, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("output");
+    fs::create_dir(&output).unwrap();
+    fs::write(output.join(".sources.ron"), "(sources: [])").unwrap();
+    // Reading a directory gives a persistent read error on Windows and Unix.
+    let history = output.join(".harvester_state.ron");
+    fs::create_dir(&history).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_harvester_batch"));
+    command.current_dir(dir.path());
+    if import {
+        let saved = dir.path().join("saved");
+        fs::create_dir(&saved).unwrap();
+        command.arg("--import-saved-web-dir").arg(saved);
+    }
+    let result = command.output().unwrap();
+    let log = fs::read_to_string(dir.path().join("engine.log")).unwrap();
+    assert!(history.is_dir());
+    (result, log)
+}
+
+#[test]
+fn no_save_plain_batch_exits_before_polling() {
+    let (result, log) = run_with_unreadable_history(false);
+    assert!(
+        !log.contains("[source-poll] polling requested"),
+        "no-save batch attempted to poll"
+    );
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert_eq!(result.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.contains("Saved history could not be read: .harvester_state.ron"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("Add URLs"), "{stdout}");
+}
+
+#[test]
+fn no_save_import_exits_before_importing() {
+    let (result, log) = run_with_unreadable_history(true);
+    assert!(
+        !log.contains("[import-saved-web] start"),
+        "no-save import attempted to import"
+    );
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert_eq!(result.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.contains("Saved history could not be read: .harvester_state.ron"),
+        "{stdout}"
+    );
+}

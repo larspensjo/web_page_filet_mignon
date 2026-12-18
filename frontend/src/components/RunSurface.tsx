@@ -362,6 +362,7 @@ export function RunSurface({
 						className="run-primary"
 						type="button"
 						disabled={!view.run_enabled}
+						title={view.run_disabled_reason ?? undefined}
 						onClick={() => void dispatchIntent({ type: "RunPipeline" })}
 					>
 						Run
@@ -387,6 +388,14 @@ export function RunSurface({
 					</button>
 				</div>
 			</div>
+			{view.runtime_state_unavailable_message && (
+				<p
+					className="run-reprocess-notice run-reprocess-notice--warning"
+					role="status"
+				>
+					{view.runtime_state_unavailable_message}
+				</p>
+			)}
 			{view.ai_unavailable_message && (
 				<p
 					className={`run-reprocess-notice${view.ai_unavailable_message.startsWith("AI features unavailable: saved results could not be opened:") ? " run-reprocess-notice--warning" : ""}`}

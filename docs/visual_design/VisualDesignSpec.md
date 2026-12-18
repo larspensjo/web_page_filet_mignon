@@ -201,6 +201,11 @@ Buttons should clearly express priority and intent.
 - Failed sources also give the notice the Accent Warning border and a warning-coloured
   detail line summarizing them; the headline stays "Run finished".
 - The existing `ai_unavailable_message` is visible below the Run controls. API-key and ordinary AI-unavailable notices use muted status text. A saved-result store refusal uses the reserved warning red, names its file, explains the reason and recovery action, and leaves intake available.
+- A session with runtime saving withheld shows a reserved warning-red line below the Run
+  controls. The notice names the saved history file and gives the reason and recovery action.
+  Run, Resume, Add URLs and Archive are disabled and their titles give the reason. Ctrl+L
+  also respects the intake restriction. An active run can finish if saving is withheld
+  during the session.
 
 ### Archive export dialog
 

@@ -43,6 +43,9 @@ fn stored_key_label(status: StoredKeyState) -> &'static str {
     }
 }
 
+const RUNTIME_STATE_DISABLED_REASON: &str =
+    "Run, Resume, Add URLs and Archive are off, because without the saved list the Harvester could fetch articles again.";
+
 impl AppState {
     pub fn view(&self) -> AppViewModel {
         self.build_view()
@@ -74,9 +77,21 @@ impl AppState {
 
         let archive_meter = self.archive_meter_view();
         let run_state = self.run_state();
-        let run_enabled = matches!(run_state, crate::RunState::Idle);
+        let runtime_state_disabled_reason = self
+            .runtime_state_actions_blocked()
+            .then(|| RUNTIME_STATE_DISABLED_REASON.to_string());
+        let runtime_state_unavailable_message =
+            self.runtime_state_unavailable_notice().map(|notice| {
+                match &runtime_state_disabled_reason {
+                    Some(reason) => format!("{notice} {reason}"),
+                    None => notice.to_owned(),
+                }
+            });
+        let run_idle = matches!(run_state, crate::RunState::Idle);
         let unfinished_work = self.unfinished_work().clone();
-        let resume_disabled_reason = if !run_enabled {
+        let resume_disabled_reason = if runtime_state_disabled_reason.is_some() {
+            runtime_state_disabled_reason.clone()
+        } else if !run_idle {
             Some(match run_state {
                 crate::RunState::Active => "A run is already in progress.".to_string(),
                 crate::RunState::Stopping { .. } => {
@@ -134,23 +149,26 @@ impl AppState {
                     )
                 }),
             run_progress: self.run_progress_view(),
-            archive_enabled: self.export_available() && self.archive_export_in_flight.is_none(),
+            add_urls_enabled: runtime_state_disabled_reason.is_none(),
+            archive_enabled: runtime_state_disabled_reason.is_none()
+                && self.export_available()
+                && self.archive_export_in_flight.is_none(),
+            archive_disabled_reason: runtime_state_disabled_reason.clone(),
             archive_export_notice: self.archive_export_notice.clone(),
             run_state,
             run_completion_notice: self.run_completion_notice.clone(),
-            run_enabled,
+            run_enabled: run_idle && runtime_state_disabled_reason.is_none(),
+            run_disabled_reason: runtime_state_disabled_reason,
             resume_enabled,
             resume_disabled_reason,
             unfinished_work,
             reprocess_notice,
-            checkpoint_status_message: match &self.runtime_saving {
-                super::RuntimeSaving::Withheld { notice } => Some(notice.clone()),
-                super::RuntimeSaving::Enabled => self
-                    .briefing_checkpoint_status_message
-                    .clone()
-                    .or_else(|| self.briefing_checkpoint_notice.clone())
-                    .or_else(|| self.runtime_state_notice.clone()),
-            },
+            runtime_state_unavailable_message,
+            checkpoint_status_message: self
+                .briefing_checkpoint_status_message
+                .clone()
+                .or_else(|| self.briefing_checkpoint_notice.clone())
+                .or_else(|| self.runtime_state_notice.clone()),
             llm_quota: crate::build_llm_quota_view(self.llm_quota()),
             right_pane: self.build_right_pane_view(),
         }

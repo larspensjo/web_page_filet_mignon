@@ -77,19 +77,21 @@ export function App() {
 		void dispatchIntent({ type: "ClearJobsSearch" });
 	}, [cancelPendingSearchDispatch]);
 
-	const modalOpen = archiveRequest !== null || addUrlOpen;
+	const addUrlsEnabled = snapshot?.view?.add_urls_enabled ?? false;
+	const showAddUrl = addUrlOpen && addUrlsEnabled;
+	const modalOpen = archiveRequest !== null || showAddUrl;
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key === "Escape") {
 				if (archiveRequest) {
 					void dispatchIntent({ type: "CancelArchiveDialog" });
 					setArchiveRequest(null);
-				} else if (addUrlOpen) setAddUrlOpen(false);
+				} else if (showAddUrl) setAddUrlOpen(false);
 				else if (searchText) clearSearch();
 				return;
 			}
 			if (modalOpen) return;
-			if (isShortcut(event, "l")) {
+			if (addUrlsEnabled && isShortcut(event, "l")) {
 				event.preventDefault();
 				setAddUrlOpen(true);
 			} else if (isShortcut(event, "f")) {
@@ -99,7 +101,14 @@ export function App() {
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [archiveRequest, addUrlOpen, modalOpen, searchText, clearSearch]);
+	}, [
+		archiveRequest,
+		addUrlsEnabled,
+		showAddUrl,
+		modalOpen,
+		searchText,
+		clearSearch,
+	]);
 
 	if (snapshot?.fatal_message)
 		return (
@@ -187,7 +196,12 @@ export function App() {
 						<button
 							className="ghost-button"
 							type="button"
-							title="Ctrl+L"
+							disabled={!addUrlsEnabled}
+							title={
+								addUrlsEnabled
+									? "Ctrl+L"
+									: (snapshot?.view.run_disabled_reason ?? undefined)
+							}
 							onClick={() => setAddUrlOpen(true)}
 						>
 							Add URLs
@@ -199,6 +213,7 @@ export function App() {
 								openingArchive ||
 								archiveWorking
 							}
+							title={snapshot?.view.archive_disabled_reason ?? undefined}
 							onClick={openArchive}
 						>
 							{openingArchive ? "Opening…" : "Archive…"}
@@ -265,7 +280,7 @@ export function App() {
 					onClose={() => setArchiveRequest(null)}
 				/>
 			)}
-			{addUrlOpen && (
+			{showAddUrl && (
 				<AddUrlModal
 					lastPasteStats={snapshot?.view.last_paste_stats}
 					onClose={() => setAddUrlOpen(false)}

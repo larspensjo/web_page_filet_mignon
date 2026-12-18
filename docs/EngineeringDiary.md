@@ -3086,3 +3086,11 @@ Change: The first save creates the file only if its path is free. If a file is a
 Lessons Learned: A missing file at startup grants permission to create it. Checking for existence before an ordinary replacement still leaves a race.
 Prevention: Use an atomic create that refuses an occupied path. Restore history between startup and the first save, compare the bytes after each write attempt, and verify that the refusal lasts even if the file disappears again.
 Refs: crates/harvester_io/src/persistence.rs, missing_runtime_state_refuses_saves_after_history_reappears, missing_runtime_state_worker_notifies_reducer_once_when_history_reappears
+
+## 2026-12-18 - Refusing work when runtime saving is withheld
+Type: Bug Fix
+Context: A protected history file could still leave a session fetching, accepting URLs or exporting without a durable history.
+Change: The desktop reducer gates new work when saving is withheld, and the desktop warning explains which controls are disabled. Plain batch and import exit 1 when runtime saving is withheld, including when it reappears before the first save.
+Lessons Learned: A restart-only write refusal and a migration that retries have different effects on which actions the user can take. Carry the distinction from the writer to the reducer in the notification type. A settled work loop can still receive a refusal during shutdown.
+Prevention: Reducer tests exercise the guarded intents and the two writer outcomes. CLI tests cover unreadable history at startup, and batch host tests exercise a first-save refusal before dispatch and during final persistence.
+Refs: crates/harvester_core/src/state/startup_readiness.rs, crates/harvester_io/src/persistence.rs, crates/harvester_batch/tests/result_store_refusal.rs, crates/harvester_batch/src/runner/tests.rs

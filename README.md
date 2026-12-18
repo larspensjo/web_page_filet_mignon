@@ -123,7 +123,9 @@ article counts, and estimated OpenAI cost when available. The `left_out` array
 names articles missing required results by URL, title and reason, even on a
 `nothing_new` morning. A quota, provider-credit, or repeated rate-limit halt
 gives `cycle_failed` with reason `quota_halted`. The binary updates the checkpoint
-after publication. Plain runs keep their existing exit codes.
+after publication. Plain batch and saved-webpage import exit 1 if saved
+history cannot be read or safely backed up. Both print the history notice to
+stdout before any source poll or import.
 See [Archive Export Format](docs/ArchiveExportFormat.md#batch-result-line).
 
 Each cycle shows a compact progress block with elapsed time, cost so far, and

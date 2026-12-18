@@ -582,7 +582,14 @@ mod tests {
 
     fn exercise_worker(paths: &RuntimePaths, runtime: RuntimeStartup, before: Vec<u8>) {
         let writer = runtime.as_ref().ok().map(|s| s.writer.clone());
-        let (state, effects) = hydrate_state_from_disk(AppState::new(), paths, runtime);
+        // Model a job already in flight so its completion tests the writer guard
+        // independently of the reducer's no-save intake guard.
+        let (state, _) = update(
+            AppState::new(),
+            Msg::InputChanged("https://example.com/new".into()),
+        );
+        let (state, _) = update(state, Msg::UrlsSubmitted);
+        let (state, effects) = hydrate_state_from_disk(state, paths, runtime);
         let (tx, _rx) = mpsc::channel();
         let runner = EffectRunner::new(
             paths.clone(),
@@ -602,8 +609,6 @@ mod tests {
         );
         let (state, recovery) = update(state, Msg::FetchTimeRecoveryCompleted);
         runner.enqueue(recovery);
-        let (state, _) = update(state, Msg::InputChanged("https://example.com/new".into()));
-        let (state, _) = update(state, Msg::UrlsSubmitted);
         let (_, effects) = update(
             state,
             Msg::JobDone {
@@ -733,7 +738,7 @@ mod tests {
             .any(|e| matches!(e, Effect::PersistRuntimeState { .. })));
         assert!(state
             .view()
-            .checkpoint_status_message
+            .runtime_state_unavailable_message
             .unwrap()
             .starts_with("Saved history could not be read"));
         settle_startup(state);

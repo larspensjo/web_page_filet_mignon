@@ -243,11 +243,15 @@ mod desktop_shape_tests {
             "ai_unavailable_message",
             "key_status_line",
             "run_progress",
+            "add_urls_enabled",
             "archive_enabled",
+            "archive_disabled_reason",
             "archive_export_notice",
             "run_state",
             "run_completion_notice",
             "run_enabled",
+            "run_disabled_reason",
+            "runtime_state_unavailable_message",
             "resume_enabled",
             "resume_disabled_reason",
             "unfinished_work",
@@ -259,7 +263,7 @@ mod desktop_shape_tests {
         .into_iter()
         .collect();
         assert_eq!(actual, expected);
-        assert_eq!(actual.len(), 22);
+        assert_eq!(actual.len(), 26);
         assert_eq!(
             snapshot.view["archive_meter"]
                 .as_object()

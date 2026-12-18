@@ -672,6 +672,35 @@ fn configuring_after_the_checkpoint_reply_reloads_the_durable_record() {
 }
 
 #[test]
+fn no_save_rules_do_not_apply_to_a_configured_morning_run() {
+    let (state, _) = update(
+        normal(&Fixture::selected()),
+        Msg::RuntimeStateUnavailable {
+            file: ".harvester_state.ron".into(),
+            cause: crate::RuntimeStateFailure::Unreadable {
+                reason: "locked".into(),
+            },
+        },
+    );
+    let view = state.view();
+    assert!(view.run_enabled);
+    assert!(view.archive_enabled);
+    let notice = state.runtime_state_notice().unwrap();
+    assert!(!notice.contains("Add URLs"), "{notice}");
+    assert_eq!(
+        view.runtime_state_unavailable_message.as_deref(),
+        Some(notice)
+    );
+    let (_, effects) = update(
+        state,
+        Msg::PipelineRunRequested {
+            scope: crate::PipelineRunScope::Full,
+        },
+    );
+    assert!(effects.contains(&Effect::PollAllSources));
+}
+
+#[test]
 fn malformed_checkpoint_stops_morning_without_replacing() {
     let fixture = Fixture::selected();
     let target = PathBuf::from(A);

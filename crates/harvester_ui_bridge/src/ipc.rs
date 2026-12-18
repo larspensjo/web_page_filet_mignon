@@ -1,7 +1,7 @@
 use engine_logging::engine_warn;
 use harvester_core::UiIntent;
 
-pub const IPC_SCHEMA_VERSION: u32 = 20;
+pub const IPC_SCHEMA_VERSION: u32 = 21;
 
 pub fn decode_intent(command_name: &str, payload: &[u8]) -> Result<UiIntent, serde_json::Error> {
     serde_json::from_slice(payload).map_err(|error| {
@@ -78,6 +78,7 @@ mod tests {
             .and_then(|line| line.strip_suffix(';'))
             .and_then(|number| number.parse::<u32>().ok());
         assert_eq!(parsed, Some(IPC_SCHEMA_VERSION));
+        assert_eq!(IPC_SCHEMA_VERSION, 21);
     }
 }
 

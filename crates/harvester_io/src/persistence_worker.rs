@@ -245,9 +245,9 @@ fn run_worker(
             .message_sender
             .clone();
         if let Some(writer) = &writer {
-            if let Err(error) = writer.publish(&pending.snapshot, |message| {
+            if let Err(error) = writer.publish(&pending.snapshot, |notice| {
                 if let Some(sender) = &sender {
-                    let _ = sender.send(harvester_core::Msg::RuntimeStateNotice { message });
+                    let _ = sender.send(notice.into());
                 }
             }) {
                 engine_warn!(

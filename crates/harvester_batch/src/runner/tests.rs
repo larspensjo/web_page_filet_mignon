@@ -820,6 +820,149 @@ fn test_dispatch_loop_drains_full_run_poll_effects_before_settling() {
     assert!(matches!(msg_rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
 }
 
+const RESTORED_HISTORY: &str = "(completed: [], links_in_store: true)";
+
+enum RefusalTiming {
+    BeforeRunRequest,
+    SynchronousSave,
+    PersistenceWorker,
+}
+
+fn runtime_refusal_services(timing: RefusalTiming) -> HostServices {
+    use harvester_io::credentials::StoredKeyReads;
+    use harvester_io::host_bootstrap::build_effect_runner;
+    use harvester_io::{PersistenceWorker, RuntimePersistenceSink};
+
+    HostServices::with_adapters(
+        || StoredKeyReads {
+            openai: KeyReadOutcome::NotRequested,
+            brave: KeyReadOutcome::NotRequested,
+        },
+        move |paths, args, tx, keys, defaults, writer| {
+            assert!(writer.is_some());
+            assert!(!paths.state_path.exists());
+            std::fs::write(&paths.state_path, RESTORED_HISTORY).unwrap();
+            if matches!(timing, RefusalTiming::BeforeRunRequest) {
+                // The startup inbox gets the writer's refusal before the host
+                // can enqueue PipelineRunRequested or start the worker.
+                let snapshot = harvester_core::PersistenceSnapshot::capture(&AppState::new());
+                assert!(writer
+                    .as_ref()
+                    .unwrap()
+                    .publish(&snapshot, |notice| tx.send(notice.into()).unwrap())
+                    .is_err());
+            }
+            let sink: Box<dyn RuntimePersistenceSink> =
+                if matches!(timing, RefusalTiming::PersistenceWorker) {
+                    Box::new(PersistenceWorker::new(
+                        writer,
+                        paths.state_path.clone(),
+                        paths.blacklist_path.clone(),
+                    ))
+                } else {
+                    Box::new(NoOpRuntimePersistenceSink)
+                };
+            build_effect_runner(
+                paths,
+                tx,
+                args.llm_concurrency,
+                defaults,
+                Box::new(NoOpPlatformHandler),
+                sink,
+                keys,
+                BATCH_AI_DISABLED_WARNING,
+            )
+        },
+        |_| {},
+    )
+}
+
+#[test]
+fn plain_batch_fails_when_history_reappears_before_run_request() {
+    engine_logging::initialize_for_tests();
+    let dir = TempDir::new().unwrap();
+    let mut args = create_test_args(&dir);
+    args.sources = None;
+    std::fs::write(args.sources_path(), "(sources: [])").unwrap();
+    let services = runtime_refusal_services(RefusalTiming::BeforeRunRequest).with_effect_router(
+        |runner, effects| {
+            assert!(!effects.contains(&harvester_core::Effect::PollAllSources));
+            runner.enqueue(effects);
+        },
+    );
+
+    assert_eq!(run_with_services(args, services).unwrap(), 1);
+    let restored_path = dir.path().join(".harvester_state.ron");
+    assert_eq!(
+        std::fs::read_to_string(restored_path).unwrap(),
+        RESTORED_HISTORY
+    );
+}
+
+#[test]
+fn plain_batch_fails_when_its_synchronous_save_refuses_restored_history() {
+    engine_logging::initialize_for_tests();
+    let dir = TempDir::new().unwrap();
+    let mut args = create_test_args(&dir);
+    args.sources = None;
+    std::fs::write(args.sources_path(), "(sources: [])").unwrap();
+
+    assert_eq!(
+        run_with_services(
+            args,
+            runtime_refusal_services(RefusalTiming::SynchronousSave)
+        )
+        .unwrap(),
+        1
+    );
+    let restored_path = dir.path().join(".harvester_state.ron");
+    assert_eq!(
+        std::fs::read_to_string(restored_path).unwrap(),
+        RESTORED_HISTORY
+    );
+}
+
+#[test]
+fn import_fails_when_its_worker_refuses_restored_history() {
+    engine_logging::initialize_for_tests();
+    let dir = TempDir::new().unwrap();
+    let output = dir.path().join("output");
+    let saved = dir.path().join("saved");
+    std::fs::create_dir(&saved).unwrap();
+    let body = "The article has enough content to persist a saved copy of the page. ".repeat(60);
+    std::fs::write(
+        saved.join("article.html"),
+        format!(
+            r#"<html><head><link rel="canonical" href="https://example.com/article"/>
+            <meta property="og:title" content="Test Article"/></head>
+            <body><article><p>{body}</p></article></body></html>"#
+        ),
+    )
+    .unwrap();
+    let mut args = create_test_args(&dir);
+    args.output_dir = output.clone();
+    args.import_saved_web_dir = Some(saved);
+
+    assert_eq!(
+        run_with_services(
+            args,
+            runtime_refusal_services(RefusalTiming::PersistenceWorker)
+        )
+        .unwrap(),
+        1
+    );
+    assert!(std::fs::read_dir(&output).unwrap().any(|entry| entry
+        .unwrap()
+        .path()
+        .extension()
+        .is_some_and(|ext| ext == "md")));
+    let restored_path = output.join(".harvester_state.ron");
+    assert_eq!(
+        std::fs::read_to_string(restored_path).unwrap(),
+        RESTORED_HISTORY
+    );
+}
+
 #[test]
 fn keyless_full_dispatch_loop_polls_and_settles_on_each_cycle() {
     engine_logging::initialize_for_tests();
@@ -1096,7 +1239,7 @@ fn batch_final_save_after_unreadable_start_keeps_bytes() {
         (url:"https://example.com/b",tokens:None,bytes:None)],
         pending_intake:["https://example.com/pending"],links_in_store:true)"#;
     std::fs::write(&paths.state_path, bytes).unwrap();
-    persist_cycle_state(None, &paths, &AppState::new(), None);
+    persist_final_cycle_state(None, &paths, &AppState::new(), None);
     assert!(paths.blacklist_path.exists());
     assert!(
         std::fs::read(&paths.state_path).unwrap() == bytes,
@@ -1117,7 +1260,7 @@ fn cycle_persistence_clears_consumed_pending_intake() {
             .publish(&snapshot, |_| {})
             .expect("seed pending intake");
         let observer: harvester_io::FileWriteObserver = std::sync::Arc::new(|_, _, _| {});
-        persist_cycle_state(
+        persist_final_cycle_state(
             Some(&writer),
             &paths,
             &AppState::new(),

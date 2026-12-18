@@ -536,3 +536,8 @@ Consequences: Refines 2026-11-27 "The morning feed has its own starting mark"; t
 Decision: A session that did not read its saved history at startup shall not save over it, and shall say so. Never overwrite a history file this session did not read.
 Context: A brief file lock, or a sync tool briefly removing the file, at startup made the session save an empty history over the full one.
 Consequences: Refines 2026-10-01 "Runtime-state recovery keeps additional verified backups and continues saving", which still governs a damaged file with a verified backup; that entry is not edited.
+
+## 2026-12-18 - A session that cannot save its history shall not fetch, queue or export
+Decision: A desktop session that cannot save its history shall not fetch, queue URLs or export, and shall say why on each control; a plain batch or import in that state shall exit with an error before working. Never let such a session fetch or export.
+Context: Whatever such a session fetches is lost, and an export from its empty history writes a misleading archive.
+Consequences: The morning run is governed by 2026-12-13 "A morning run whose saved history cannot be read publishes nothing".

@@ -96,10 +96,19 @@ impl StartupReadiness {
 }
 impl AppState {
     pub fn runtime_state_notice(&self) -> Option<&str> {
+        self.runtime_state_unavailable_notice()
+            .or(self.runtime_state_notice.as_deref())
+    }
+
+    pub fn runtime_state_unavailable_notice(&self) -> Option<&str> {
         match &self.runtime_saving {
             super::RuntimeSaving::Withheld { notice } => Some(notice),
-            super::RuntimeSaving::Enabled => self.runtime_state_notice.as_deref(),
+            super::RuntimeSaving::Enabled => None,
         }
+    }
+
+    pub(crate) fn runtime_state_actions_blocked(&self) -> bool {
+        self.morning_archive.is_none() && self.runtime_state_unavailable_notice().is_some()
     }
 
     pub(crate) fn withhold_runtime_saving(
@@ -121,8 +130,12 @@ impl AppState {
                  {cost} Free disk space or fix folder permissions, then restart the Harvester."
             ),
         };
-        self.runtime_saving = super::RuntimeSaving::Withheld { notice };
+        self.set_runtime_saving_withheld(notice);
         self.startup_inputs.initial_article_window = InitialArticleWindowOutcome::Withheld;
+    }
+
+    pub(crate) fn set_runtime_saving_withheld(&mut self, notice: String) {
+        self.runtime_saving = super::RuntimeSaving::Withheld { notice };
         self.dirty = true;
     }
 
@@ -225,13 +238,140 @@ mod tests {
         )
     }
 
+    const DISABLED: &str = "Run, Resume, Add URLs and Archive are off, because without the saved list the Harvester could fetch articles again.";
+
+    #[test]
+    fn no_save_session_refuses_run_resume_add_urls_and_archive() {
+        use crate::PipelineRunScope::{Full, Resume};
+
+        let (state, _) = unavailable(false);
+        let (state, _) = update(state, Msg::InputChanged("https://example.com/new".into()));
+        let view = state.view();
+        assert_eq!(view.job_count, 0);
+        assert!(view.desktop_job_list.rows.is_empty());
+        assert_eq!(state.archive_corpus().count(), 0);
+        assert_eq!(state.pre_triage().window_articles().count(), 0);
+
+        // A submit with an otherwise valid request ID and pinned selection must
+        // also be refused if the dialog was opened before saving was withheld.
+        let (mut dialog_state, _) = update(AppState::new(), Msg::ArchiveClicked);
+        assert!(dialog_state.pinned_archive_corpus().is_some());
+        let request_id = dialog_state.archive_request_id();
+        dialog_state.runtime_saving = state.runtime_saving.clone();
+
+        for (intent, base) in [
+            (Msg::PipelineRunRequested { scope: Full }, state.clone()),
+            (Msg::PipelineRunRequested { scope: Resume }, state.clone()),
+            (Msg::UrlsSubmitted, state.clone()),
+            (Msg::ArchiveClicked, state),
+            (
+                Msg::ArchiveDialogSubmitted {
+                    request_id,
+                    basename: "archive.md".into(),
+                    set_checkpoint: true,
+                    submitted_at: chrono::Utc::now(),
+                    use_summaries: false,
+                    use_signal_candidates: false,
+                },
+                dialog_state,
+            ),
+        ] {
+            let (after, effects) = update(base, intent);
+            assert!(
+                !effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::PollAllSources)),
+                "no-save session started a fetch"
+            );
+            assert!(effects.is_empty(), "no-save intent emitted {effects:?}");
+            assert!(after.pending_intake_urls().is_empty());
+        }
+        assert!(!view.run_enabled);
+        assert!(!view.resume_enabled);
+        assert!(!view.archive_enabled);
+        assert_eq!(view.resume_disabled_reason.as_deref(), Some(DISABLED));
+        assert!(!view.add_urls_enabled);
+        assert_eq!(view.run_disabled_reason.as_deref(), Some(DISABLED));
+        assert_eq!(view.archive_disabled_reason.as_deref(), Some(DISABLED));
+        assert_eq!(
+            view.runtime_state_unavailable_message,
+            Some(format!("{UNREADABLE} {DISABLED}"))
+        );
+    }
+
+    #[test]
+    fn reappeared_state_refusal_switches_to_no_save_session() {
+        let run = Msg::PipelineRunRequested {
+            scope: crate::PipelineRunScope::Full,
+        };
+        let (state, _) = update(
+            AppState::new(),
+            Msg::InputChanged("https://example.com/new".into()),
+        );
+        let (state, _) = update(
+            state,
+            Msg::RuntimeStateNotice {
+                message: "History migration refused. Each save retries.".into(),
+            },
+        );
+        let view = state.view();
+        assert!(view.run_enabled);
+        assert!(view.archive_enabled);
+        assert!(view.add_urls_enabled);
+        assert!(view.runtime_state_unavailable_message.is_none());
+        let (running, effects) = update(state.clone(), run.clone());
+        assert!(effects.contains(&Effect::PollAllSources));
+        assert!(update(state.clone(), Msg::UrlsSubmitted)
+            .1
+            .iter()
+            .any(|effect| matches!(effect, Effect::EnqueueUrl { .. })));
+        assert!(update(state.clone(), Msg::ArchiveClicked)
+            .1
+            .iter()
+            .any(|effect| matches!(effect, Effect::OpenArchiveDialog { .. })));
+
+        let notice =
+            ".harvester_state.ron appeared after startup. Restart the Harvester to load it.";
+        let refusal = Msg::RuntimeStateReappeared {
+            message: notice.into(),
+        };
+        let run_progress = running.run_progress().unwrap().run_id;
+        let (running, effects) = update(running, refusal.clone());
+        assert!(effects.is_empty());
+        assert_eq!(running.view().run_state, crate::RunState::Active);
+        assert_eq!(running.run_progress().unwrap().run_id, run_progress);
+
+        let startup_window = state.startup_inputs.initial_article_window;
+        let (state, effects) = update(state, refusal);
+        assert!(effects.is_empty());
+        assert_eq!(state.startup_inputs.initial_article_window, startup_window);
+        for intent in [run, Msg::UrlsSubmitted, Msg::ArchiveClicked] {
+            let (_, effects) = update(state.clone(), intent);
+            assert!(effects.is_empty(), "reappeared state allowed {effects:?}");
+        }
+        let view = state.view();
+        assert!(!view.run_enabled);
+        assert!(!view.resume_enabled);
+        assert!(!view.archive_enabled);
+        assert_eq!(view.resume_disabled_reason.as_deref(), Some(DISABLED));
+        assert!(!view.add_urls_enabled);
+        assert_eq!(view.run_disabled_reason.as_deref(), Some(DISABLED));
+        assert_eq!(view.archive_disabled_reason.as_deref(), Some(DISABLED));
+        assert_eq!(state.runtime_state_notice(), Some(notice));
+        assert_eq!(
+            view.runtime_state_unavailable_message,
+            Some(format!("{notice} {DISABLED}"))
+        );
+    }
+
     #[test]
     fn runtime_state_unavailable_sets_notice() {
         for (damaged, expected) in [(false, UNREADABLE), (true, DAMAGED)] {
             let (state, _) = unavailable(damaged);
+            assert_eq!(state.runtime_state_notice(), Some(expected));
             assert_eq!(
-                state.view().checkpoint_status_message.as_deref(),
-                Some(expected),
+                state.view().runtime_state_unavailable_message,
+                Some(format!("{expected} {DISABLED}")),
                 "missing runtime state notice"
             );
         }
@@ -259,16 +399,16 @@ mod tests {
         let (mut state, _) = unavailable(false);
         state.set_briefing_checkpoint_notice("lasting".into());
         state.set_briefing_checkpoint_status_message(Some("transient".into()));
-        assert_eq!(
-            state.view().checkpoint_status_message.as_deref(),
-            Some(UNREADABLE),
-            "checkpoint status hid the no-save notice"
-        );
-        state.set_briefing_checkpoint_status_message(None);
-        assert_eq!(
-            state.view().checkpoint_status_message.as_deref(),
-            Some(UNREADABLE)
-        );
+        for (status, expected) in [(Some("transient"), "transient"), (None, "lasting")] {
+            state.set_briefing_checkpoint_status_message(status.map(str::to_owned));
+            let view = state.view();
+            assert_eq!(view.checkpoint_status_message.as_deref(), Some(expected));
+            assert_eq!(
+                view.runtime_state_unavailable_message,
+                Some(format!("{UNREADABLE} {DISABLED}")),
+                "checkpoint status hid the no-save notice"
+            );
+        }
     }
 
     #[test]

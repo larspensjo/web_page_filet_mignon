@@ -539,6 +539,28 @@ pub struct RuntimeStateWriter {
 }
 type LinkWriter = fn(&Path, &str, &[harvester_engine::ExtractedLink]) -> Result<(), String>;
 
+pub enum RuntimeWriteNotice {
+    Advisory(String),
+    Reappeared(String),
+}
+
+impl std::fmt::Display for RuntimeWriteNotice {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Advisory(message) | Self::Reappeared(message) => formatter.write_str(message),
+        }
+    }
+}
+
+impl From<RuntimeWriteNotice> for harvester_core::Msg {
+    fn from(notice: RuntimeWriteNotice) -> Self {
+        match notice {
+            RuntimeWriteNotice::Advisory(message) => Self::RuntimeStateNotice { message },
+            RuntimeWriteNotice::Reappeared(message) => Self::RuntimeStateReappeared { message },
+        }
+    }
+}
+
 enum RuntimePublication {
     Create,
     Replace,
@@ -678,7 +700,7 @@ impl HeldState {
 impl RuntimeStateWriter {
     fn write(
         &self,
-        mut notice: impl FnMut(String),
+        mut notice: impl FnMut(RuntimeWriteNotice),
         build: impl FnOnce(&PersistedState) -> PersistedState,
     ) -> Result<(), String> {
         let _guard = RUNTIME_IO.lock().map_err(|e| e.to_string())?;
@@ -688,7 +710,9 @@ impl RuntimeStateWriter {
             return Err(error.clone());
         }
         if !held.state.links_in_store {
-            held.migrate(state_path, |_| Ok(()), &mut notice)
+            held.migrate(state_path, |_| Ok(()), |message| {
+                notice(RuntimeWriteNotice::Advisory(message));
+            })
                 .inspect_err(|error| {
                     engine_warn!(
                         "[runtime-state] operation=publication-refused path={} migration error={}",
@@ -699,10 +723,10 @@ impl RuntimeStateWriter {
                         held.refusal_reported = true;
                         let file = state_path.file_name().unwrap_or_default().to_string_lossy();
                         let reason = error.strip_prefix(&format!("{}: migration ", state_path.display())).unwrap_or(error);
-                        notice(format!(
+                        notice(RuntimeWriteNotice::Advisory(format!(
                             "History could not be saved because updating {file} to the current format failed ({reason}). \
                              The file was not changed. Each save retries. Restart the Harvester if this persists."
-                        ));
+                        )));
                     }
                 })?;
         }
@@ -738,10 +762,10 @@ impl RuntimeStateWriter {
                     failure.error
                 );
                 let file = state_path.file_name().unwrap_or_default().to_string_lossy();
-                notice(format!(
+                notice(RuntimeWriteNotice::Reappeared(format!(
                     "{file} appeared after the Harvester started without it. This session will not \
                      save its history, so the file is kept as it is. Restart the Harvester to load it."
-                ));
+                )));
                 return Err(error);
             }
             return Err(format!(
@@ -764,7 +788,7 @@ impl RuntimeStateWriter {
         &self,
         width: i32,
         height: i32,
-        notice: impl FnMut(String),
+        notice: impl FnMut(RuntimeWriteNotice),
     ) -> Result<(), String> {
         self.write(notice, |existing| {
             let mut state = existing.clone();
@@ -777,7 +801,7 @@ impl RuntimeStateWriter {
     pub fn publish(
         &self,
         snapshot: &PersistenceSnapshot,
-        notice: impl FnMut(String),
+        notice: impl FnMut(RuntimeWriteNotice),
     ) -> Result<(), String> {
         self.write(notice, |existing| {
             let completed = &snapshot.completed;
@@ -1964,8 +1988,11 @@ mod migration_tests {
             .is_err());
         assert!(!path.exists());
         assert_eq!(notices.len(), 1);
-        assert!(notices[0].contains(".harvester_state.ron appeared"));
-        assert!(notices[0].contains("Restart the Harvester"));
+        let RuntimeWriteNotice::Reappeared(message) = &notices[0] else {
+            panic!("expected a permanent runtime-state refusal");
+        };
+        assert!(message.contains(".harvester_state.ron appeared"));
+        assert!(message.contains("Restart the Harvester"));
     }
 
     #[test]
@@ -2027,7 +2054,7 @@ mod migration_tests {
         for _ in 0..2 {
             let error = session
                 .writer
-                .publish(&snapshot, |n| notices.push(n))
+                .publish(&snapshot, |notice| notices.push(notice.to_string()))
                 .unwrap_err();
             assert!(error.contains("link store write failed"));
         }
@@ -2084,7 +2111,9 @@ mod migration_tests {
             notices.into_iter().next().unwrap(),
         );
         assert!(effects.is_empty());
-        let header = state.view().checkpoint_status_message.unwrap();
+        let view = state.view();
+        assert!(view.add_urls_enabled && view.run_enabled && view.archive_enabled);
+        let header = view.checkpoint_status_message.unwrap();
         assert!(header.contains(".harvester_state.ron"));
         assert!(header.contains("link store write failed"));
         assert!(header.contains("Each save retries"));
@@ -2135,9 +2164,11 @@ mod migration_tests {
             notices.into_iter().next().unwrap(),
         );
         assert!(effects.is_empty());
-        let header = state.view().checkpoint_status_message.unwrap();
-        assert!(header.contains(".harvester_state.ron appeared"));
-        assert!(header.contains("This session will not save its history"));
+        let view = state.view();
+        assert!(!view.add_urls_enabled && !view.run_enabled && !view.archive_enabled);
+        let warning = view.runtime_state_unavailable_message.unwrap();
+        assert!(warning.contains(".harvester_state.ron appeared"));
+        assert!(warning.contains("This session will not save its history"));
         assert_eq!(fs::read(&path).unwrap(), ORIGINAL.as_bytes());
     }
 
