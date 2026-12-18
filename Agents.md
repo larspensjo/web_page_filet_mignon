@@ -82,5 +82,10 @@ frontmatter contains `url`, `title`, and `fetched_utc`.
   Save plans under `docs/plans/` unless instructed otherwise.
 - Keep affected documentation accurate. `docs/DecisionLog.md` is append-only
   memory for settled commitments; record reversals as new entries.
+- A decision-log entry states the decision, the limits that must never be broken
+  and one line of why; how it is done belongs in the design documents. A
+  mechanism goes in the log only when choosing it was itself the decision. Keep
+  entries concise. A pushed entry is never edited; a new entry supersedes it and
+  names it.
 - Update `docs/EngineeringDiary.md` for noteworthy implementations and bug fixes
   with reusable lessons, following its "How to use" section.

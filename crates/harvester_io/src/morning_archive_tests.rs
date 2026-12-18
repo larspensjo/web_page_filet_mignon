@@ -476,6 +476,30 @@ fn portfolio_record_write_refuses_malformed_checkpoint_without_moving_it() {
 }
 
 #[test]
+fn portfolio_record_write_replaces_blank_checkpoint_without_a_kept_copy() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join(".briefing_checkpoint.ron");
+    fs::write(&path, b"\xef\xbb\xbf \t\0\n").unwrap();
+    let expected = record(END);
+    save_portfolio_record(&path, "new-target", &expected, CheckpointWrite::Unchanged)
+        .expect("morning save should replace a blank checkpoint");
+    let saved = loaded_checkpoint(&path);
+    assert_eq!(saved.portfolio.get("new-target"), Some(&expected));
+    assert!(unreadable_checkpoints(dir.path()).is_empty());
+}
+
+#[test]
+fn desktop_write_replaces_blank_checkpoint_without_a_kept_copy() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join(".briefing_checkpoint.ron");
+    fs::write(&path, b"").unwrap();
+    let saved = save_briefing_checkpoint(&path, Some(END)).unwrap();
+    assert_eq!(saved, None, "blank checkpoint was kept as a damaged file");
+    assert_eq!(load_briefing_checkpoint(&path).as_deref(), Some(END));
+    assert!(unreadable_checkpoints(dir.path()).is_empty());
+}
+
+#[test]
 fn checkpoint_recovery_preserves_existing_aside_names_on_collision() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join(".briefing_checkpoint.ron");

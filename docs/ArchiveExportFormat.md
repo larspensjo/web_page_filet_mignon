@@ -296,6 +296,9 @@ next publication with the newer build keeps a copy again.
 Older per-target records with a `strikes` field
 load with that field ignored.
 
+- An empty checkpoint, including one with only ASCII whitespace or NUL bytes
+  after an optional UTF-8 BOM, behaves like a missing file. Saves can replace
+  it directly, and `--show-checkpoint` prints `NONE` without a damage warning.
 - Malformed RON, an undecodable record, or an I/O read failure stops morning
   startup before polling with `cycle_failed`, reason `record_unreadable`,
   and exit code 20. The checkpoint and target stay in place.

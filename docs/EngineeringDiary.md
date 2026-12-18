@@ -3078,3 +3078,11 @@ Lessons Learned: A loader that falls back to empty can turn a temporary read fai
 Prevention: Require a writer capability at publication. Test the real lock, release it before flushing, compare bytes and restart. Inject read, backup and migration failures and verify that the independent blacklist still works.
 Change or remove the file between the startup read and hydration to catch direct filesystem reads that bypass an injected reader's call counter.
 Refs: crates/harvester_io/src/persistence.rs, crates/harvester_io/src/host_bootstrap.rs, crates/harvester_batch/src/import_mode.rs, unreadable_start_never_overwrites_runtime_state, failed_migration_refuses_every_publication_until_retry_succeeds
+
+## 2026-12-18 - Keep history restored after startup
+Type: Bug Fix
+Context: A sync or backup tool could restore the history file after Harvester had started from an empty snapshot.
+Change: The first save creates the file only if its path is free. If a file is already there, all saves for that session are refused and the writer sends one notice.
+Lessons Learned: A missing file at startup grants permission to create it. Checking for existence before an ordinary replacement still leaves a race.
+Prevention: Use an atomic create that refuses an occupied path. Restore history between startup and the first save, compare the bytes after each write attempt, and verify that the refusal lasts even if the file disappears again.
+Refs: crates/harvester_io/src/persistence.rs, missing_runtime_state_refuses_saves_after_history_reappears, missing_runtime_state_worker_notifies_reducer_once_when_history_reappears

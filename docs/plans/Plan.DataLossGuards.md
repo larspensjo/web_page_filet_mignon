@@ -349,6 +349,11 @@ documents and code name the behaviour, never these IDs.
 - **CK5** The desktop uses the recovered `since_utc` and shows a notice naming the damaged file. A
   later desktop checkpoint change moves the file aside, as today, and the notice names the kept
   copy.
+- **CK6** (follow-up, approved by Lars 2026-12-18) A blank checkpoint file reads as `Missing` for
+  every caller. Blank means no bytes, or only ASCII whitespace and NUL bytes after an optional
+  UTF-8 BOM. Morning and desktop saves replace it without a kept copy, and the CLI shows no damage
+  warning. A NUL-filled file is logged as a warning with its length, because its records were lost
+  outside the Harvester. Any other invalid content stays `Malformed`.
 
 ### Runtime state (RS): Phase 3
 
@@ -384,6 +389,11 @@ documents and code name the behaviour, never these IDs.
   saves are reducer-emitted, including the recovery save before the import and the merged save
   after it. A restart after an import keeps existing and imported jobs, pending intake, view
   settings and the recovery marker.
+- **RS12** (follow-up, approved by Lars 2026-12-18) After a `Missing` start, the writer's first
+  publication creates the file only if the path is still free. If a file has appeared there, it
+  stays byte-for-byte unchanged. Every later runtime-state write in that session is refused,
+  geometry included, and one notice asks for a restart. After a successful first create, saves
+  replace as usual.
 
 ### No-save session (NS): Phase 4
 

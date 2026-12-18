@@ -172,6 +172,21 @@ fn checkpoint_cli_show_warns_on_malformed_checkpoint() {
 }
 
 #[test]
+fn checkpoint_cli_show_prints_no_damage_warning_for_blank_checkpoint() {
+    let fixture = Fixture::empty();
+    fs::write(&fixture.checkpoint, b"").unwrap();
+    let result = fixture.binary().arg("--show-checkpoint").output().unwrap();
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert_eq!(result.status.code(), Some(0), "{stderr}");
+    assert_eq!(result.stdout, b"NONE\n");
+    assert!(
+        !stderr.contains("harvester_batch: warning:"),
+        "blank checkpoint emitted a damage warning: {stderr:?}"
+    );
+    assert!(fs::read(&fixture.checkpoint).unwrap().is_empty());
+}
+
+#[test]
 fn checkpoint_cli_show_warns_on_unreadable_checkpoint() {
     let fixture = Fixture::empty();
     fs::remove_file(&fixture.checkpoint).unwrap();
@@ -242,6 +257,25 @@ fn malformed_checkpoint_with_records_never_replaces() {
     assert_eq!(fs::read(&fixture.target).unwrap(), old.as_bytes());
     fixture.assert_damaged_checkpoint_untouched(&damaged);
     assert!(fixture.kept().is_empty());
+}
+
+#[test]
+fn blank_checkpoint_allows_the_same_morning_export_as_a_missing_file() {
+    let old_until = "2026-09-19T00:00:00Z";
+    for blank in [false, true] {
+        let fixture = Fixture::with_article();
+        fixture.seed_target(SINCE, old_until);
+        fixture.confirm(old_until);
+        if blank {
+            fs::write(&fixture.checkpoint, b"").unwrap();
+        } else {
+            fs::remove_file(&fixture.checkpoint).unwrap();
+        }
+        let result = fixture.run("normal").result(0, "exported", None);
+        assert_eq!(result["since_utc"], old_until);
+        assert_eq!(result["articles"], 1);
+        assert!(fixture.archive().contains("A canned summary"));
+    }
 }
 
 #[test]

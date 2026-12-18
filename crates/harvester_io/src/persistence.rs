@@ -408,6 +408,11 @@ fn read_with_checkpoint(
             state,
             original,
             verified_backup: recovery_backup,
+            publication: if missing {
+                RuntimePublication::Create
+            } else {
+                RuntimePublication::Replace
+            },
             refusal_reported: false,
             write_links,
         }),
@@ -533,11 +538,19 @@ pub struct RuntimeStateWriter {
     held: Mutex<HeldState>,
 }
 type LinkWriter = fn(&Path, &str, &[harvester_engine::ExtractedLink]) -> Result<(), String>;
+
+enum RuntimePublication {
+    Create,
+    Replace,
+    Refused(String),
+}
+
 struct HeldState {
     write_links: LinkWriter,
     state: PersistedState,
     original: Option<Original>,
     verified_backup: Option<PathBuf>,
+    publication: RuntimePublication,
     refusal_reported: bool,
 }
 impl HeldState {
@@ -671,6 +684,9 @@ impl RuntimeStateWriter {
         let _guard = RUNTIME_IO.lock().map_err(|e| e.to_string())?;
         let mut held = self.held.lock().map_err(|e| e.to_string())?;
         let state_path = &self.path;
+        if let RuntimePublication::Refused(error) = &held.publication {
+            return Err(error.clone());
+        }
         if !held.state.links_in_store {
             held.migrate(state_path, |_| Ok(()), &mut notice)
                 .inspect_err(|error| {
@@ -705,13 +721,42 @@ impl RuntimeStateWriter {
             started.elapsed().as_millis()
         );
         let started = std::time::Instant::now();
-        atomic_runtime_write(state_path, &content)?;
+        let temp = prepare_runtime_write(state_path, &content)?;
+        let first_create = matches!(held.publication, RuntimePublication::Create);
+        let published = if first_create {
+            temp.persist_noclobber(state_path)
+        } else {
+            temp.persist(state_path)
+        };
+        if let Err(failure) = published {
+            if first_create && failure.error.kind() == std::io::ErrorKind::AlreadyExists {
+                let path = state_path.display();
+                let error = format!("{path}: runtime state appeared after startup");
+                held.publication = RuntimePublication::Refused(error.clone());
+                engine_warn!(
+                    "[runtime-state] operation=publication-refused path={path} error={}",
+                    failure.error
+                );
+                let file = state_path.file_name().unwrap_or_default().to_string_lossy();
+                notice(format!(
+                    "{file} appeared after the Harvester started without it. This session will not \
+                     save its history, so the file is kept as it is. Restart the Harvester to load it."
+                ));
+                return Err(error);
+            }
+            return Err(format!(
+                "{}: publish runtime state: {}",
+                state_path.display(),
+                failure.error
+            ));
+        }
         engine_info!(
             "[runtime-state] operation=publish path={} elapsed_ms={}",
             state_path.display(),
             started.elapsed().as_millis()
         );
 
+        held.publication = RuntimePublication::Replace;
         held.state = state;
         Ok(())
     }
@@ -767,7 +812,7 @@ impl RuntimeStateWriter {
         })
     }
 }
-fn atomic_runtime_write(path: &Path, content: &str) -> Result<(), String> {
+fn prepare_runtime_write(path: &Path, content: &str) -> Result<tempfile::NamedTempFile, String> {
     let output = path.parent().unwrap_or_else(|| Path::new("."));
     let mut temp = tempfile::Builder::new()
         .prefix(SLIM_TEMP_PREFIX)
@@ -778,9 +823,7 @@ fn atomic_runtime_write(path: &Path, content: &str) -> Result<(), String> {
         .and_then(|_| temp.flush())
         .and_then(|_| temp.as_file().sync_all())
         .map_err(|e| format!("{}: flush runtime state: {e}", path.display()))?;
-    temp.persist(path)
-        .map_err(|e| format!("{}: publish runtime state: {}", path.display(), e.error))?;
-    Ok(())
+    Ok(temp)
 }
 
 fn sanitize_downloaded_path(path: Option<String>) -> Option<String> {
@@ -849,6 +892,27 @@ fn read_checkpoint_record(path: &Path) -> CheckpointRead {
             ))
         }
     };
+    let without_bom = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    if without_bom
+        .iter()
+        .all(|&byte| matches!(byte, b'\0' | b'\t'..=b'\r' | b' '))
+    {
+        if without_bom.contains(&0) {
+            // NUL bytes usually mean contents were lost outside the Harvester.
+            engine_warn!(
+                "[briefing-checkpoint] blank checkpoint {} ({} bytes, NUL-filled) treated as missing; any records it held are lost",
+                path.display(),
+                bytes.len()
+            );
+        } else {
+            engine_info!(
+                "[briefing-checkpoint] blank checkpoint {} ({} bytes) treated as missing",
+                path.display(),
+                bytes.len()
+            );
+        }
+        return CheckpointRead::Missing;
+    }
     match ron::de::from_bytes(&bytes) {
         Ok(checkpoint) => CheckpointRead::Loaded(checkpoint),
         Err(error) => {
@@ -1094,6 +1158,32 @@ mod briefing_checkpoint_tests {
             CheckpointRead::Missing
         ));
         assert!(load_briefing_checkpoint(&path).is_none());
+    }
+
+    #[test]
+    fn blank_checkpoint_reads_as_missing_but_stray_content_is_malformed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".briefing_checkpoint.ron");
+        for (case, bytes) in [
+            ("empty", &b""[..]),
+            ("whitespace", &b" \t\r\n\x0b\x0c"[..]),
+            ("BOM and whitespace", &b"\xef\xbb\xbf \n"[..]),
+            ("NULs", &b"\0\0\0"[..]),
+            ("BOM only", &b"\xef\xbb\xbf"[..]),
+            ("mixed", &b"\0 \t\0\n"[..]),
+        ] {
+            std::fs::write(&path, bytes).unwrap();
+            let read = load_checkpoint_record(&path);
+            assert!(
+                matches!(read, CheckpointRead::Missing),
+                "{case} checkpoint should read as missing: {read:?}"
+            );
+        }
+        std::fs::write(&path, b"x").unwrap();
+        assert!(matches!(
+            load_checkpoint_record(&path),
+            CheckpointRead::Malformed { .. }
+        ));
     }
 
     #[test]
@@ -1845,6 +1935,56 @@ mod migration_tests {
     }
 
     #[test]
+    fn missing_runtime_state_refuses_saves_after_history_reappears() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".harvester_state.ron");
+        let runtime = session(&path);
+        fs::write(&path, ORIGINAL).unwrap();
+        let snapshot = PersistenceSnapshot::from_history(&runtime.snapshot);
+        let mut notices = Vec::new();
+        for _ in 0..2 {
+            let saved = runtime
+                .writer
+                .publish(&snapshot, |message| notices.push(message));
+            assert!(
+                fs::read(&path).unwrap() == ORIGINAL.as_bytes(),
+                "publication overwrote history that appeared after startup"
+            );
+            assert!(saved.is_err());
+        }
+        assert!(runtime
+            .writer
+            .set_desktop_geometry(990, 700, |message| notices.push(message))
+            .is_err());
+        assert_eq!(fs::read(&path).unwrap(), ORIGINAL.as_bytes());
+        fs::remove_file(&path).unwrap();
+        assert!(runtime
+            .writer
+            .publish(&snapshot, |message| notices.push(message))
+            .is_err());
+        assert!(!path.exists());
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].contains(".harvester_state.ron appeared"));
+        assert!(notices[0].contains("Restart the Harvester"));
+    }
+
+    #[test]
+    fn missing_runtime_state_creates_then_replaces_its_own_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".harvester_state.ron");
+        let runtime = session(&path);
+        assert!(!path.exists());
+
+        let first = "https://example.com/first".to_owned();
+        publish(&runtime, &[], std::slice::from_ref(&first)).unwrap();
+        assert_eq!(loaded(&path).snapshot.pending_intake, [first]);
+
+        let second = "https://example.com/second".to_owned();
+        publish(&runtime, &[], std::slice::from_ref(&second)).unwrap();
+        assert_eq!(loaded(&path).snapshot.pending_intake, [second]);
+    }
+
+    #[test]
     fn migration_retains_malformed_link_file_and_allows_publication() {
         let dir = tempfile::tempdir().unwrap();
         let path = original(dir.path());
@@ -1960,6 +2100,45 @@ mod migration_tests {
             crate::load_article_links(dir.path(), "https://example.com/a")[0].url,
             "https://example.com/link-a"
         );
+    }
+
+    #[test]
+    fn missing_runtime_state_worker_notifies_reducer_once_when_history_reappears() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".harvester_state.ron");
+        let runtime = session(&path);
+        fs::write(&path, ORIGINAL).unwrap();
+        let snapshot = PersistenceSnapshot::from_history(&runtime.snapshot);
+        let (sender, messages) = std::sync::mpsc::channel();
+        let (flushed, flushes) = std::sync::mpsc::channel();
+        let blacklist = dir.path().join(".domain_blacklist.ron");
+        let mut worker = crate::PersistenceWorker::new_with_file_write_observer(
+            Some(runtime.writer),
+            path.clone(),
+            blacklist.clone(),
+            Arc::new(move |written, _, _| {
+                if written == blacklist {
+                    flushed.send(()).unwrap();
+                }
+            }),
+        );
+        worker.set_message_sender(sender);
+        for _ in 0..2 {
+            worker.enqueue(snapshot.clone());
+            flushes.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        worker.shutdown();
+        let notices: Vec<_> = messages.try_iter().collect();
+        assert_eq!(notices.len(), 1, "expected one restored-history notice");
+        let (state, effects) = harvester_core::update(
+            harvester_core::AppState::new(),
+            notices.into_iter().next().unwrap(),
+        );
+        assert!(effects.is_empty());
+        let header = state.view().checkpoint_status_message.unwrap();
+        assert!(header.contains(".harvester_state.ron appeared"));
+        assert!(header.contains("This session will not save its history"));
+        assert_eq!(fs::read(&path).unwrap(), ORIGINAL.as_bytes());
     }
 
     #[test]

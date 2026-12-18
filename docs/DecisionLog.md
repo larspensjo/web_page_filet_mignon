@@ -526,3 +526,13 @@ Refs: docs/Architecture.md (morning window); docs/ArchiveExportFormat.md
 Decision: A morning run whose saved history cannot be read publishes nothing. When the Harvester cannot read its saved job history at startup (a file read error, not damaged contents), the morning run ends as a failed cycle with the reason `runtime_state_unreadable`. The previous archive and the morning checkpoint stay as they are. The archive format version stays 2 and the result line gains only this reason value. This refines 2026-11-27 "Failed articles never hold back the morning archive": an unreadable history is a failure of the run as a whole.
 Context: Why: a run that cannot read its history would fetch again articles it already has and could not keep what it fetched. Approved by the user 2026-12-13.
 Refs: docs/ArchiveExportFormat.md (Batch result line); docs/plans/Plan.DataLossGuards.md
+
+## 2026-12-18 - A morning run shall replace an archive only on the portfolio's confirmation
+Decision: A morning run shall replace the previous archive only when the portfolio's confirmation is recorded for that target; otherwise it keeps the old archive aside. A damaged checkpoint shall stop the morning run; a blank checkpoint counts as none. Never replace an archive without recorded confirmation, and never move or rewrite a damaged checkpoint from a morning save.
+Context: A seeded start could replace an archive the portfolio never confirmed, and a damaged checkpoint read as empty could lose every target's records.
+Consequences: Refines 2026-11-27 "The morning feed has its own starting mark"; that entry is not edited.
+
+## 2026-12-18 - Saved history that could not be read shall never be overwritten
+Decision: A session that did not read its saved history at startup shall not save over it, and shall say so. Never overwrite a history file this session did not read.
+Context: A brief file lock, or a sync tool briefly removing the file, at startup made the session save an empty history over the full one.
+Consequences: Refines 2026-10-01 "Runtime-state recovery keeps additional verified backups and continues saving", which still governs a damaged file with a verified backup; that entry is not edited.

@@ -199,8 +199,10 @@ replies and acknowledgement of any startup record write. A valid
 sidecar can seed a new target, with the desktop checkpoint as the fallback.
 After seeding, only a valid later confirmation at or before the target's last
 published bound can advance the start. The checkpoint loader distinguishes
-missing, loaded, malformed, and unreadable files. A malformed or unreadable
-reply stops morning startup before intake with `record_unreadable`.
+missing, loaded, malformed, and unreadable files. It treats an empty file or
+one containing only ASCII whitespace or NUL bytes after an optional UTF-8 BOM
+as missing. A malformed or unreadable reply stops morning startup before
+intake with `record_unreadable`.
 Each portfolio-record save re-reads the checkpoint under the write lock and
 refuses to move or rewrite a malformed or unreadable file.
 
@@ -725,8 +727,12 @@ unfinished count. A host prints the reducer-recorded notice after initial admiss
 
   `PersistenceSnapshot` captures slim records without cloning job links.
   The writer serializes publications and keeps the last hydrated or successfully
-  published state. Geometry changes use that state. No save reads the active
-  file. Slim saves neither verify backups nor enumerate article-link files.
+  published state. If the file was missing at startup, the first save creates
+  it only if the path is still free. If a file is already there, the writer
+  preserves it, refuses further saves for the session and sends one notice.
+  Geometry changes go through the same writer and use its held state. No save
+  reads the active file. Slim saves neither verify backups nor enumerate
+  article-link files.
   job_list_mode and selected_article_url are optional serde-default fields: old files
   load and older readers ignore the additions. Startup restores selection after no
   startup input remains pending and the initial article window is loaded with
