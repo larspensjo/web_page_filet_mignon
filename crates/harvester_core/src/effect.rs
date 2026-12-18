@@ -44,23 +44,38 @@ impl PersistenceSnapshot {
     pub fn capture(state: &crate::AppState) -> Self {
         // Merge on every reducer capture, including recovery before any arrivals.
         // Resume can clear the live selection, so retain the entire import base.
-        if let Some(base) = &state.import_history {
+        let mut snapshot = if let Some(base) = &state.import_history {
             let mut snapshot = Self::from_history(base);
+            snapshot
+                .pending_intake
+                .extend_from_slice(state.pending_intake_urls());
             snapshot
                 .completed
                 .extend(state.slim_completed_jobs_snapshot());
             snapshot.fetch_time_recovery_done = state.fetch_time_recovery_done;
             snapshot.blacklist = state.blacklist().clone();
-            return snapshot;
-        }
-        Self {
-            completed: state.slim_completed_jobs_snapshot(),
-            pending_intake: state.pending_intake_urls().to_vec(),
-            blacklist: state.blacklist().clone(),
-            fetch_time_recovery_done: state.fetch_time_recovery_done,
-            job_list_mode: Some(state.job_list_mode()),
-            selected_article_url: state.remembered_article_url(),
-        }
+            snapshot
+        } else {
+            Self {
+                completed: state.slim_completed_jobs_snapshot(),
+                pending_intake: state.pending_intake_urls().to_vec(),
+                blacklist: state.blacklist().clone(),
+                fetch_time_recovery_done: state.fetch_time_recovery_done,
+                job_list_mode: Some(state.job_list_mode()),
+                selected_article_url: state.remembered_article_url(),
+            }
+        };
+        // Sources already consider these URLs seen. Keep their retry copies on
+        // disk only, so a second Full run cannot re-admit live downloads.
+        snapshot
+            .pending_intake
+            .extend(state.unstarted_download_urls().cloned());
+        let mut known = std::collections::HashSet::new();
+        snapshot.pending_intake.retain(|url| {
+            let key = crate::normalize_url_for_dedupe(url);
+            !key.is_empty() && known.insert(key)
+        });
+        snapshot
     }
 }
 

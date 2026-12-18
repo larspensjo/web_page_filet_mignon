@@ -131,6 +131,16 @@ Resume creates a fresh cancellation token before the new run's first enqueue, so
 another Full run can poll and download without restarting. Withdrawn and never-started identities remain
 unfinished under their current keys.
 
+The first Ctrl+C in a plain batch requests the same Stop. If Stop is disabled,
+the dispatch loop returns before taking another message. The morning work loop
+uses the same fallback and retains its publication gate and result line. A
+plain interrupt exits with 130. A second signal exits immediately without
+unwinding. If the idle watchdog ends an interrupted plain drain, the host
+reports the stall, prints the final summary and keeps exit code 130. Other
+fatal dispatch errors retain exit code 2 even after a signal. Dropping the
+runner drains the persistence worker even when the final synchronous save is skipped.
+Saved-page import still returns immediately on interruption.
+
 Archive availability is owned by core and depends on run state and on whether an
 export is already being written: it is disabled while a run is Active or Stopping or
 while an export is in flight, and enabled while Idle, including immediately
@@ -378,6 +388,12 @@ Key rules:
   recovery and settlement. The regular batch host also captures a synchronous
   cycle snapshot and repeats its final save after draining the worker. Both
   writes require the same startup writer as the worker.
+  Desktop `CloseRequested` flushes paid results and waits up to 10 seconds for
+  the runtime worker to finish the latest snapshot and earlier link writes.
+  On timeout it logs the state path and pending sequence and lets close proceed.
+  Recovery then depends on the last completed write.
+  Tauri can exit the process while the driver still owns the runner, so worker
+  drop alone cannot guarantee this save.
 - State is the single source of truth and is not mutated outside the update step.
 - Rendering never mutates state and never triggers I/O directly.
 
@@ -826,9 +842,21 @@ unfinished count. A host prints the reducer-recorded notice after initial admiss
   Geometry saves on slim state skip migration. Jobs still without a date remain hidden in time-scoped desktop lists,
   counted in the existing note, retained on disk and protected from duplicate intake.
   There is no indirect-link intake pool or linked-page download/delete workflow.
-  Runtime persistence includes reducer-owned pending intake. A poll completing
-  after Stop and downloads cancelled before starting are saved for the next
-  Full run, which ingests them before polling. A pending URL with a successful
+  Runtime snapshots retain pending intake first, then append jobs in ID order
+  whose stage is `Queued` and whose outcome is absent. The first spelling of
+  each normalized URL wins, including in import history. Capture leaves live
+  intake unchanged. Enqueue and removal from the saved retry list trigger
+  snapshots. Cancellations after Stop leave that list unchanged and skip
+  redundant captures. Successful completions still save. The rendering dirty flag
+  alone does not save. The worker coalesces updates for 350 ms of quiet with
+  a two-second maximum interval under sustained updates.
+
+  Stop also preserves never-started jobs and late poll replies in live intake.
+  A crash or second interrupt recovers only the last completed write. An
+  in-flight job is excluded once progress reaches the reducer and the new
+  snapshot is saved. An earlier snapshot may still show it queued, so a retry
+  may produce a second article file. The next Full run ingests pending URLs
+  before polling. A pending URL with a successful
   or non-cancelled failed job is discarded; only URLs with no job or solely
   cancelled jobs are released from URL deduplication. Resume processes unfinished
   window work without fetching pending-intake URLs.

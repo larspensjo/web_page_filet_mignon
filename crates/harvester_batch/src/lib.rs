@@ -46,8 +46,12 @@ pub fn parse_command_line() -> Result<Args, i32> {
 
 /// Run the same batch host for the binary and hosts with injected services.
 pub fn run_main(args: Args, services: HostServices) -> i32 {
+    report_exit(runner::run_with_services(args, services))
+}
+
+fn report_exit(result: Result<i32, String>) -> i32 {
     use engine_logging::{engine_error, engine_info};
-    let exit_code = match runner::run_with_services(args, services) {
+    let exit_code = match result {
         Ok(code) => code,
         Err(error) => {
             engine_error!("[batch] Fatal error: {error}");

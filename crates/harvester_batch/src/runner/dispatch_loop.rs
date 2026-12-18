@@ -19,12 +19,39 @@ pub(crate) enum CycleOutcome {
     TotalFailure,
 }
 
+#[derive(Debug)]
+pub(super) enum DispatchError {
+    InterruptedDrainStalled(String),
+    Fatal(String),
+}
+
+impl From<DispatchError> for String {
+    fn from(error: DispatchError) -> Self {
+        match error {
+            DispatchError::InterruptedDrainStalled(message) | DispatchError::Fatal(message) => {
+                message
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DispatchLoopOptions {
     pub(crate) tick_interval: Duration,
     pub(crate) receive_timeout: Duration,
     pub(crate) watchdog_timeout: Duration,
     pub(crate) drain_on_interrupt: bool,
+    #[cfg(test)]
+    pub(crate) drain_watchdog_timeout: Option<Duration>,
+}
+
+impl DispatchLoopOptions {
+    pub(crate) fn batch() -> Self {
+        Self {
+            drain_on_interrupt: true,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for DispatchLoopOptions {
@@ -34,6 +61,8 @@ impl Default for DispatchLoopOptions {
             receive_timeout: Duration::from_millis(100),
             watchdog_timeout: NO_PROGRESS_TIMEOUT,
             drain_on_interrupt: false,
+            #[cfg(test)]
+            drain_watchdog_timeout: None,
         }
     }
 }
@@ -250,7 +279,7 @@ pub(super) fn run_dispatch_loop(
     effect_runner: &EffectRunner,
     shutdown_flag: &Arc<AtomicBool>,
     options: DispatchLoopOptions,
-) -> Result<CycleOutcome, String> {
+) -> Result<CycleOutcome, DispatchError> {
     run_dispatch_loop_with_tick_interval(state, msg_rx, effect_runner, shutdown_flag, options, None)
 }
 
@@ -262,7 +291,7 @@ pub(super) fn run_dispatch_loop_with_tick_interval(
     shutdown_flag: &Arc<AtomicBool>,
     options: DispatchLoopOptions,
     progress: Option<&mut LiveSystemBatchProgress>,
-) -> Result<CycleOutcome, String> {
+) -> Result<CycleOutcome, DispatchError> {
     let mut effect_sink = |effects| effect_runner.enqueue(effects);
     let mut reducer_observer = effect_runner.reducer_observer("batch");
     run_dispatch_loop_with_state_observer(
@@ -285,7 +314,7 @@ pub(super) fn run_dispatch_loop_with_state_observer(
     shutdown_flag: &Arc<AtomicBool>,
     options: DispatchLoopOptions,
     progress: Option<&mut LiveSystemBatchProgress>,
-) -> Result<CycleOutcome, String> {
+) -> Result<CycleOutcome, DispatchError> {
     run_dispatch_loop_with_sink_inner(
         state,
         msg_rx,
@@ -306,7 +335,7 @@ fn run_dispatch_loop_with_sink_inner(
     shutdown_flag: &Arc<AtomicBool>,
     options: DispatchLoopOptions,
     mut progress: Option<&mut LiveSystemBatchProgress>,
-) -> Result<CycleOutcome, String> {
+) -> Result<CycleOutcome, DispatchError> {
     let timeout = options.receive_timeout;
     let mut iterations = 0;
     let mut last_tick = Instant::now();
@@ -334,10 +363,14 @@ fn run_dispatch_loop_with_sink_inner(
                 p.set_stopping(true);
                 p.paint(state, state.llm_quota().usage.cost_microdollars, true);
             }
-            if !options.drain_on_interrupt {
+            if !options.drain_on_interrupt || !state.stop_finish_button_state().is_enabled() {
                 return Ok(classify_cycle_outcome(&state.batch_observation()));
             }
             stopping = true;
+            #[cfg(test)]
+            if let Some(timeout) = options.drain_watchdog_timeout {
+                watchdog = NoProgressWatchdog::with_timeout(Instant::now(), timeout);
+            }
             reduce_and_dispatch(state, Msg::StopFinishClicked, effect_sink, reducer_observer);
         }
 
@@ -386,7 +419,9 @@ fn run_dispatch_loop_with_sink_inner(
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Err("Message channel disconnected unexpectedly".to_string());
+                return Err(DispatchError::Fatal(
+                    "Message channel disconnected unexpectedly".into(),
+                ));
             }
         }
 
@@ -444,12 +479,20 @@ fn run_dispatch_loop_with_sink_inner(
             );
             return Ok(classify_cycle_outcome(&obs));
         }
-        watchdog.check(
-            Instant::now(),
-            received_message,
-            state.pipeline_has_in_flight_work(),
-            || pipeline_operation(state),
-        )?;
+        watchdog
+            .check(
+                Instant::now(),
+                received_message,
+                state.pipeline_has_in_flight_work(),
+                || pipeline_operation(state),
+            )
+            .map_err(|error| {
+                if stopping {
+                    DispatchError::InterruptedDrainStalled(error)
+                } else {
+                    DispatchError::Fatal(error)
+                }
+            })?;
     }
 }
 
@@ -496,7 +539,7 @@ pub(super) fn run_dispatch_loop_with_sink(
     shutdown: &Arc<AtomicBool>,
     options: DispatchLoopOptions,
     progress: Option<&mut LiveSystemBatchProgress>,
-) -> Result<CycleOutcome, String> {
+) -> Result<CycleOutcome, DispatchError> {
     run_dispatch_loop_with_state_observer(
         state,
         msg_rx,

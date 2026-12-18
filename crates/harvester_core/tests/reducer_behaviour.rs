@@ -46,6 +46,9 @@ fn urls_pasted_trims_and_ignores_empty() {
                 job_id: 2,
                 url: "https://b.example.com".to_string(),
             },
+            Effect::PersistRuntimeState {
+                snapshot: harvester_core::PersistenceSnapshot::capture(&next),
+            },
         ]
     );
 
@@ -173,7 +176,14 @@ fn urls_pasted_while_running_stays_running() {
         state.batch_observation().session_state,
         SessionState::Running
     );
-    assert_eq!(effects.len(), 2); // StartSession + EnqueueUrl
+    assert!(matches!(
+        effects.as_slice(),
+        [
+            Effect::StartSession,
+            Effect::EnqueueUrl { .. },
+            Effect::PersistRuntimeState { .. }
+        ]
+    ));
 
     // Second paste while Running: should stay Running, no StartSession
     let (state, effects) = submit_urls(state, "https://second.example.com\n");
@@ -184,10 +194,15 @@ fn urls_pasted_while_running_stays_running() {
     assert_eq!(state.view().job_count, 2);
     assert_eq!(
         effects,
-        vec![Effect::EnqueueUrl {
-            job_id: 2,
-            url: "https://second.example.com".to_string(),
-        }]
+        vec![
+            Effect::EnqueueUrl {
+                job_id: 2,
+                url: "https://second.example.com".to_string(),
+            },
+            Effect::PersistRuntimeState {
+                snapshot: harvester_core::PersistenceSnapshot::capture(&state),
+            },
+        ]
     );
 }
 
@@ -198,7 +213,14 @@ fn duplicate_paste_skipped() {
     // First paste
     let (state, effects) = submit_urls(state, "https://example.com\n");
     assert_eq!(state.view().job_count, 1);
-    assert_eq!(effects.len(), 2); // StartSession + EnqueueUrl
+    assert!(matches!(
+        effects.as_slice(),
+        [
+            Effect::StartSession,
+            Effect::EnqueueUrl { .. },
+            Effect::PersistRuntimeState { .. }
+        ]
+    ));
     let view = state.view();
     assert_eq!(view.last_paste_stats.as_ref().unwrap().enqueued, 1);
     assert_eq!(view.last_paste_stats.as_ref().unwrap().skipped, 0);
@@ -219,7 +241,14 @@ fn url_normalization_catches_variants() {
     // First paste with trailing slash
     let (state, effects) = submit_urls(state, "https://example.com/\n");
     assert_eq!(state.view().job_count, 1);
-    assert_eq!(effects.len(), 2);
+    assert!(matches!(
+        effects.as_slice(),
+        [
+            Effect::StartSession,
+            Effect::EnqueueUrl { .. },
+            Effect::PersistRuntimeState { .. }
+        ]
+    ));
 
     // Second paste without trailing slash - should be recognized as duplicate
     let (state, effects) = submit_urls(state, "https://example.com\n");
@@ -247,7 +276,15 @@ fn paste_with_mixed_new_and_duplicate_urls() {
     // First paste with two URLs
     let (state, effects) = submit_urls(state, "https://a.example.com\nhttps://b.example.com\n");
     assert_eq!(state.view().job_count, 2);
-    assert_eq!(effects.len(), 3); // StartSession + 2x EnqueueUrl
+    assert!(matches!(
+        effects.as_slice(),
+        [
+            Effect::StartSession,
+            Effect::EnqueueUrl { .. },
+            Effect::EnqueueUrl { .. },
+            Effect::PersistRuntimeState { .. }
+        ]
+    ));
     let view = state.view();
     assert_eq!(view.last_paste_stats.as_ref().unwrap().enqueued, 2);
     assert_eq!(view.last_paste_stats.as_ref().unwrap().skipped, 0);
@@ -255,7 +292,9 @@ fn paste_with_mixed_new_and_duplicate_urls() {
     // Second paste with one duplicate and one new URL
     let (state, effects) = submit_urls(state, "https://a.example.com\nhttps://c.example.com\n");
     assert_eq!(state.view().job_count, 3);
-    assert_eq!(effects.len(), 1); // Only 1 EnqueueUrl (c.example.com)
+    assert!(matches!(effects.as_slice(), [
+        Effect::EnqueueUrl { url, .. }, Effect::PersistRuntimeState { .. }
+    ] if url == "https://c.example.com"));
     let view = state.view();
     assert_eq!(view.last_paste_stats.as_ref().unwrap().enqueued, 1);
     assert_eq!(view.last_paste_stats.as_ref().unwrap().skipped, 1);

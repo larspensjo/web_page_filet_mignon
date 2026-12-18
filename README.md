@@ -135,9 +135,25 @@ remaining work for source scanning, downloading, triage, summaries and scoring.
 Counts match the desktop and exclude reused work; stopping shows work done.
 Terminal output redraws in place; redirected output prints stage-status changes,
 the start of stopping, changed forced updates and a 60-second heartbeat. Count-only
-changes wait for the next update; identical lines are suppressed. Ctrl+C stops
-safely; pressing it again exits immediately. The former `--verbose-progress` and
-`--ascii-progress` options are removed.
+changes wait for the next update; identical lines are suppressed. The former
+`--verbose-progress` and `--ascii-progress` options are removed.
+
+In a plain batch, press Ctrl+C once to prevent new downloads and AI requests.
+Harvester lets work already running finish, saves the results and keeps late
+source replies for the next Full run. If there is no active work, it returns
+immediately. A second Ctrl+C exits immediately, even during shutdown. Both
+interrupts use exit code 130. If the no-progress watchdog ends the drain,
+Harvester reports the stall, prints the final summary and still exits 130.
+Other fatal batch errors keep exit code 2.
+
+Each runtime save keeps downloads still waiting to start. Closing the desktop
+window waits up to 10 seconds for the latest runtime save. If that times
+out, Harvester logs a warning and closes. After a timeout, a crash or a
+second Ctrl+C, recovery starts from the last completed save. The next Full
+run queues each waiting URL once before polling and skips saved successes.
+Downloads already marked as started are excluded from retry, so a forced
+exit can lose them. If a download started just after the saved state, a
+retry can leave a second file.
 
 Checkpoint commands are `--set-checkpoint <RFC3339>`, `--set-checkpoint-now`,
 `--clear-checkpoint` and `--show-checkpoint`. The old `--set-briefing-since`,

@@ -3110,3 +3110,11 @@ Change: The morning host skips polling when startup withholds saving. The public
 Lessons Learned: The work loop can settle while a persistence notice is queued. The pre-gate drain delivers every waiting message, so the gate also sees late facts such as a result-store failure.
 Prevention: `morning_refusal_after_loop_settles_before_gate_fails` exercises the drain, and `refusal_between_gate_and_publication_does_not_publish` exercises the acknowledgement re-check.
 Refs: crates/harvester_batch/src/runner/archive.rs, crates/harvester_core/src/update/morning.rs, no_save_morning_leaves_target_untouched, morning_refusal_before_gate_fails_with_runtime_state_unreadable, morning_refusal_after_loop_settles_before_gate_fails, refusal_between_gate_and_publication_does_not_publish, morning_refusal_after_publication_keeps_the_result
+
+## 2026-12-18 - Keep waiting downloads across exits and drain plain batch interrupts
+Type: Bug Fix
+Context: Sources had marked queued URLs seen before a download started. Plain Ctrl+C skipped Stop, and Tauri could exit with a runtime write still pending.
+Change: Each snapshot appends waiting URLs to pending intake. Stop saves them once, so cancellations skip redundant captures. Desktop close waits up to 10 seconds for the runtime save, then warns and proceeds. The first plain interrupt drains when Stop is available. A watchdog stall during that drain prints the final summary and exits 130. Other fatal dispatch errors retain exit code 2.
+Lessons Learned: A dirty view does not imply a save effect. A worker that flushes on drop needs an explicit flush when the framework exits the process.
+Prevention: Check reducer snapshots and restart order, interrupt through the host adapter, exercise hard exit in a child process, and reload desktop state before dropping the runner.
+Refs: crates/harvester_core/src/effect.rs, crates/harvester_batch/src/runner/interrupt_tests.rs, crates/harvester_io/src/persistence_worker.rs, desktop_close_mid_run_keeps_queued_downloads

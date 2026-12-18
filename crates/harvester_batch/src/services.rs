@@ -1,4 +1,4 @@
-use crate::{no_progress::NO_PROGRESS_TIMEOUT, Args};
+use crate::{runner::DispatchLoopOptions, Args};
 use harvester_core::{Effect, Msg};
 use harvester_io::{
     credentials::{read_host_keys, StoredKeyAccess, StoredKeyReads},
@@ -28,7 +28,7 @@ pub struct HostServices {
     pub(crate) install_interrupt: Box<dyn FnOnce(InterruptHandler)>,
     pub(crate) route_effects: Box<EffectRouter>,
     pub(crate) on_morning_work_settled: Option<Box<dyn FnOnce()>>,
-    pub(crate) watchdog_timeout: Duration,
+    pub(crate) dispatch_options: DispatchLoopOptions,
 }
 
 impl HostServices {
@@ -74,12 +74,12 @@ impl HostServices {
             install_interrupt: Box::new(install_interrupt),
             route_effects: Box::new(EffectRunner::enqueue),
             on_morning_work_settled: None,
-            watchdog_timeout: NO_PROGRESS_TIMEOUT,
+            dispatch_options: DispatchLoopOptions::batch(),
         }
     }
 
     pub fn with_watchdog_timeout(mut self, timeout: Duration) -> Self {
-        self.watchdog_timeout = timeout;
+        self.dispatch_options.watchdog_timeout = timeout;
         self
     }
 

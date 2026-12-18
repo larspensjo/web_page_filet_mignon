@@ -67,6 +67,9 @@ pub trait RuntimePersistenceSink: Send + Sync {
         None
     }
     fn enqueue(&self, snapshot: PersistenceSnapshot);
+    fn flush(&self) -> std::io::Result<()> {
+        Ok(())
+    }
     fn set_message_sender(&self, _sender: mpsc::Sender<Msg>) {}
     /// Sinks suppressing runtime snapshots still service independent link effects.
     fn store_article_links(
@@ -82,6 +85,9 @@ pub trait RuntimePersistenceSink: Send + Sync {
 pub type FileWriteObserver = Arc<dyn Fn(&Path, u64, Duration) + Send + Sync>;
 
 impl RuntimePersistenceSink for crate::PersistenceWorker {
+    fn flush(&self) -> std::io::Result<()> {
+        crate::PersistenceWorker::flush(self)
+    }
     fn runtime_writer(&self) -> Option<Arc<crate::RuntimeStateWriter>> {
         self.writer.clone()
     }
@@ -388,6 +394,10 @@ impl EffectRunner {
 
     pub fn flush_results(&self) -> std::io::Result<()> {
         self.result_sink.flush()
+    }
+
+    pub fn flush_runtime_state(&self) -> std::io::Result<()> {
+        self.persistence_sink.flush()
     }
 
     pub fn enqueue(&self, effects: Vec<Effect>) {

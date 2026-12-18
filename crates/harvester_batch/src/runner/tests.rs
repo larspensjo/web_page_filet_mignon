@@ -294,6 +294,7 @@ fn batch_dispatch_loop_emits_one_terminal_timeline_with_batch_host() {
         &mut observer,
         &shutdown_flag,
         None,
+        DispatchLoopOptions::batch(),
     )
     .expect("keyless batch cycle settles");
     assert!(state.run_progress().unwrap().is_terminal());

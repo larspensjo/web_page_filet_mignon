@@ -32,11 +32,14 @@ struct WorkerState {
     pending: Option<PendingSnapshot>,
     links: std::collections::VecDeque<PendingLinks>,
     next_seq: u64,
+    flush_through: u64,
+    finished_seq: u64,
     shutting_down: bool,
     message_sender: Option<std::sync::mpsc::Sender<harvester_core::Msg>>,
 }
 
 pub struct PersistenceWorker {
+    state_path: PathBuf,
     pub(crate) writer: Option<Arc<crate::RuntimeStateWriter>>,
     shared: Arc<(Mutex<WorkerState>, Condvar)>,
     join_handle: Option<thread::JoinHandle<()>>,
@@ -92,9 +95,11 @@ impl PersistenceWorker {
         let shared = Arc::new((Mutex::new(WorkerState::default()), Condvar::new()));
         let writer = writers.runtime.clone();
         let worker_shared = Arc::clone(&shared);
+        let worker_path = state_path.clone();
         let join_handle =
-            thread::spawn(move || run_worker(writers, worker_shared, state_path, observer));
+            thread::spawn(move || run_worker(writers, worker_shared, worker_path, observer));
         Self {
+            state_path,
             writer,
             shared,
             join_handle: Some(join_handle),
@@ -132,6 +137,45 @@ impl PersistenceWorker {
         condvar.notify_one();
     }
 
+    /// Bypass the debounce and wait for the latest accepted snapshot, including
+    /// a write already in progress. A cancelled close can keep using this worker.
+    pub(crate) fn flush(&self) -> std::io::Result<()> {
+        self.flush_with_timeout(Duration::from_secs(10))
+    }
+
+    fn flush_with_timeout(&self, timeout: Duration) -> std::io::Result<()> {
+        let deadline = Instant::now() + timeout;
+        let (lock, condvar) = &*self.shared;
+        let mut state = lock.lock().expect("persistence worker lock");
+        let target = state.next_seq;
+        state.flush_through = target;
+        condvar.notify_all();
+        while state.finished_seq < target {
+            if self
+                .join_handle
+                .as_ref()
+                .is_none_or(thread::JoinHandle::is_finished)
+            {
+                return Err(std::io::Error::other("runtime persistence worker stopped"));
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!(
+                        "runtime state flush timed out path={} seq={target}",
+                        self.state_path.display()
+                    ),
+                ));
+            }
+            state = condvar
+                .wait_timeout(state, remaining.min(Duration::from_secs(1)))
+                .expect("flush wait")
+                .0;
+        }
+        Ok(())
+    }
+
     pub fn shutdown(&mut self) {
         if self.join_handle.is_none() {
             return;
@@ -166,7 +210,7 @@ fn run_worker(
             let (lock, condvar) = &*shared;
             let mut state = lock.lock().expect("persistence worker lock");
             loop {
-                if !state.links.is_empty() {
+                if !state.links.is_empty() || state.flush_through > state.finished_seq {
                     break;
                 }
                 match (&state.pending, state.shutting_down) {
@@ -196,8 +240,11 @@ fn run_worker(
                 }
             }
             // Link arrivals should not defeat snapshot coalescing. Drain them
-            // promptly, then return to the normal debounce unless shutting down.
-            let pending = if !state.links.is_empty() && !state.shutting_down {
+            // promptly, except when an explicit flush or shutdown is waiting.
+            let pending = if !state.links.is_empty()
+                && !state.shutting_down
+                && state.flush_through <= state.finished_seq
+            {
                 None
             } else {
                 state.pending.take()
@@ -287,6 +334,10 @@ fn run_worker(
             );
         }
         last_flush_at = Instant::now();
+        let (lock, condvar) = &*shared;
+        let mut state = lock.lock().expect("persistence worker lock");
+        state.finished_seq = pending.seq;
+        condvar.notify_all();
     }
 }
 
@@ -386,6 +437,102 @@ mod tests {
 
     fn state_path(dir: &Path) -> PathBuf {
         dir.join(".harvester_state.ron")
+    }
+
+    fn snapshot() -> PersistenceSnapshot {
+        PersistenceSnapshot::capture(&harvester_core::AppState::new())
+    }
+
+    #[test]
+    fn flush_publishes_pending_links_before_returning() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = state_path(temp.path());
+        let worker = PersistenceWorker::new(writers(&path), path.clone());
+        let article = "https://example.com/article";
+        let target = "https://example.com/link";
+        worker.enqueue_links(
+            temp.path().to_owned(),
+            article.into(),
+            vec![harvester_engine::ExtractedLink {
+                url: target.into(),
+                text: None,
+                kind: harvester_engine::LinkKind::Hyperlink,
+            }],
+            None,
+        );
+        worker.enqueue(snapshot());
+        worker.flush().unwrap();
+        assert_eq!(
+            crate::load_article_links(temp.path(), article)[0].url,
+            target
+        );
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn flush_completes_without_a_writer() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = state_path(temp.path());
+        let worker = PersistenceWorker::new(
+            PersistenceWriters {
+                runtime: None,
+                blacklist: None,
+            },
+            path.clone(),
+        );
+        worker.enqueue(snapshot());
+        worker.flush().unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn flush_reports_a_stopped_worker_promptly() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = state_path(temp.path());
+        let mut worker = PersistenceWorker::new(writers(&path), path);
+        worker.shutdown();
+        worker.enqueue(snapshot());
+        let start = Instant::now();
+        let error = worker.flush().unwrap_err();
+        assert!(error.to_string().contains("worker stopped"));
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn flush_times_out_while_a_write_is_blocked() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = state_path(temp.path());
+        let (entered, started) = std::sync::mpsc::channel();
+        let (release, blocked) = std::sync::mpsc::channel::<()>();
+        let blocked = Mutex::new(blocked);
+        let observed_path = path.clone();
+        let worker = PersistenceWorker::new_with_file_write_observer(
+            writers(&path),
+            path.clone(),
+            Arc::new(move |file, _, _| {
+                if file == observed_path {
+                    entered.send(()).unwrap();
+                    // Safety release also lets the test fail cleanly if the deadline is lost.
+                    let _ = blocked.lock().unwrap().recv_timeout(Duration::from_secs(2));
+                }
+            }),
+        );
+        worker.enqueue(snapshot());
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        let timeout = Duration::from_millis(40);
+        let start = Instant::now();
+        let result = worker.flush_with_timeout(timeout);
+        let elapsed = start.elapsed();
+        let _ = release.send(());
+        let error = result.expect_err("blocked runtime write must reach the close deadline");
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(
+            elapsed >= timeout && elapsed < Duration::from_secs(1),
+            "flush took {elapsed:?}"
+        );
+        assert!(error.to_string().contains(&path.display().to_string()));
+        assert!(error.to_string().contains("seq=1"));
+        worker.flush().unwrap();
     }
 
     #[test]

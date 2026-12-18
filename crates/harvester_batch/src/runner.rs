@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 mod archive;
 mod bootstrap;
 mod dispatch_loop;
+#[cfg(test)]
+mod interrupt_tests;
 mod live_progress;
 mod reporting;
 
@@ -44,7 +46,9 @@ use dispatch_loop::prepare_startup_window;
 use dispatch_loop::run_dispatch_loop;
 #[cfg(test)]
 use dispatch_loop::run_dispatch_loop_with_tick_interval;
-use dispatch_loop::{reduce_and_dispatch, run_dispatch_loop_with_state_observer, wait_for_startup};
+use dispatch_loop::{
+    reduce_and_dispatch, run_dispatch_loop_with_state_observer, wait_for_startup, DispatchError,
+};
 pub(crate) use dispatch_loop::{
     should_log_batch_msg, summarize_batch_msg, CycleOutcome, DispatchLoopOptions,
     MAX_DISPATCH_INBOX_BATCH,
@@ -152,6 +156,16 @@ impl From<ArchiveResult> for HostOutcome {
     fn from(result: ArchiveResult) -> Self {
         Self::Archive(result)
     }
+}
+
+fn report_plain_cycle_error(error: DispatchError) -> Result<(), String> {
+    let error = match error {
+        DispatchError::InterruptedDrainStalled(message) => message,
+        DispatchError::Fatal(message) => return Err(message),
+    };
+    engine_warn!("[batch] interrupted drain failed: {error}");
+    eprintln!("harvester_batch: interrupted drain failed: {error}");
+    Ok(())
 }
 
 fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
@@ -313,7 +327,7 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
         &mut effect_sink,
         &mut reducer_observer,
         morning.then_some(shutdown_flag.as_ref()),
-        services.watchdog_timeout,
+        services.dispatch_options.watchdog_timeout,
     );
     if morning {
         let startup_outcome = if shutdown_flag.load(Ordering::Relaxed) {
@@ -382,11 +396,7 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
                 &mut effect_sink,
                 &mut reducer_observer,
                 &shutdown_flag,
-                DispatchLoopOptions {
-                    drain_on_interrupt: true,
-                    watchdog_timeout: services.watchdog_timeout,
-                    ..DispatchLoopOptions::default()
-                },
+                services.dispatch_options,
                 Some(&mut progress),
             )
             .map(Some)
@@ -414,11 +424,11 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
                     &mut effect_sink,
                     &mut reducer_observer,
                     &shutdown_flag,
-                    services.watchdog_timeout,
+                    services.dispatch_options.watchdog_timeout,
                 )
             }
             Err(error) => {
-                engine_warn!("[batch] cycle stalled: {error}");
+                engine_warn!("[batch] cycle stalled: {}", String::from(error));
                 let reason = if shutdown_flag.load(Ordering::Relaxed) {
                     "interrupted"
                 } else {
@@ -441,6 +451,7 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
             &shutdown_flag,
             &mut progress,
             after_dispatch,
+            services.dispatch_options,
             None,
         );
         (None, cycle_result)
@@ -453,7 +464,12 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
     };
     state = apply_pending_persistence_notices(state, &msg_rx);
     if state.runtime_state_unavailable_notice().is_none() {
-        plain_cycle_result?;
+        if let Err(error) = plain_cycle_result {
+            progress.suspend_for_output();
+            report_plain_cycle_error(error)?;
+            // Dispatch did not reach the normal cycle accounting callback.
+            cycle_counts = cycle_baseline.measure_cycle_and_advance(&state.batch_observation());
+        }
     }
     progress.set_stopping(shutdown_flag.load(Ordering::Relaxed));
     progress.paint(&state, state.llm_quota().usage.cost_microdollars, true);
@@ -598,6 +614,7 @@ pub fn run_single_cycle_with_effect_sink(
         &shutdown_flag,
         &mut progress,
         |_, _, _| {},
+        DispatchLoopOptions::batch(),
         Some(file_write_observer),
     )?;
     progress.paint(state, state.llm_quota().usage.cost_microdollars, true);
@@ -637,8 +654,9 @@ fn execute_cycle_with_sink<F>(
     shutdown_flag: &Arc<AtomicBool>,
     progress: &mut live_progress::LiveSystemBatchProgress,
     after_dispatch: F,
+    options: DispatchLoopOptions,
     file_write_observer: Option<&harvester_io::FileWriteObserver>,
-) -> Result<(), String>
+) -> Result<(), DispatchError>
 where
     F: FnOnce(CycleOutcome, &AppState, &mut live_progress::LiveSystemBatchProgress),
 {
@@ -650,6 +668,7 @@ where
         reducer_observer,
         shutdown_flag,
         Some(progress),
+        options,
     )?;
     after_dispatch(outcome, state, progress);
     // The reducer loop is the sole state owner. This checkpoint can race the
@@ -669,13 +688,16 @@ fn dispatch_cycle_with_state_observer(
     reducer_observer: &mut dyn FnMut(&str, Duration, &AppState),
     shutdown_flag: &Arc<AtomicBool>,
     progress: Option<&mut live_progress::LiveSystemBatchProgress>,
-) -> Result<CycleOutcome, String> {
+    options: DispatchLoopOptions,
+) -> Result<CycleOutcome, DispatchError> {
     {
         msg_tx
             .send(Msg::PipelineRunRequested {
                 scope: harvester_core::PipelineRunScope::Full,
             })
-            .map_err(|error| format!("Failed to request full pipeline run: {error}"))?;
+            .map_err(|error| {
+                DispatchError::Fatal(format!("Failed to request full pipeline run: {error}"))
+            })?;
     }
     dispatch_loop::run_dispatch_loop_with_state_observer(
         state,
@@ -683,10 +705,7 @@ fn dispatch_cycle_with_state_observer(
         effect_sink,
         reducer_observer,
         shutdown_flag,
-        DispatchLoopOptions {
-            tick_interval: Duration::from_millis(75),
-            ..DispatchLoopOptions::default()
-        },
+        options,
         progress,
     )
 }
@@ -711,7 +730,9 @@ fn dispatch_cycle_with_sink(
         &mut |kind, elapsed, _| observer(kind, elapsed),
         shutdown,
         progress,
+        DispatchLoopOptions::batch(),
     )
+    .map_err(String::from)
 }
 
 fn persist_cycle_state(

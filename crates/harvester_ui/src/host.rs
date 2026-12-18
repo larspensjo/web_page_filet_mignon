@@ -832,6 +832,15 @@ fn prepare_state(
     Ok((state, runner))
 }
 
+fn flush_on_close(runner: &EffectRunner) {
+    if let Err(error) = runner.flush_results() {
+        engine_error!("[results] desktop close flush failed: {}", error);
+    }
+    if let Err(error) = runner.flush_runtime_state() {
+        engine_warn!("[persist] desktop close flush failed: {}", error);
+    }
+}
+
 fn start_driver(
     app: tauri::AppHandle,
     state: AppState,
@@ -851,13 +860,7 @@ fn start_driver(
         let close_runner = Arc::clone(&runner);
         window.on_window_event(move |event| {
             if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
-                if let Err(error) = close_runner
-                    .lock()
-                    .expect("result sink close lock")
-                    .flush_results()
-                {
-                    engine_error!("[results] desktop close flush failed: {}", error);
-                }
+                flush_on_close(&close_runner.lock().expect("effect runner close lock"));
             }
         });
     }
@@ -1010,6 +1013,63 @@ mod tests {
         drop(runner);
         assert!(paths.blacklist_path.exists(), "worker did not flush");
         state
+    }
+
+    #[test]
+    fn desktop_close_mid_run_keeps_queued_downloads() {
+        use harvester_core::{Effect, PipelineRunScope};
+        let folder = StartupFolder::new();
+        let paths = folder.paths();
+        let (sender, _receiver) = mpsc::channel();
+        let keys = HostKeys {
+            openai: KeyReadOutcome::NotRequested,
+            brave: None,
+        };
+        let (state, runner) = prepare_state(&paths, paths.read_startup(), &sender, keys).unwrap();
+        let urls = ["https://example.com/first", "https://example.com/second"];
+        let (state, _) = update(state, Msg::InputChanged(urls.join("\n")));
+        let (state, effects) = update(state, Msg::UrlsSubmitted);
+        assert_eq!(state.batch_observation().jobs_in_flight, 2);
+        // Keep the downloads queued. Only the real persistence worker runs.
+        runner.enqueue(
+            effects
+                .into_iter()
+                .filter(|e| matches!(e, Effect::PersistRuntimeState { .. }))
+                .collect(),
+        );
+        let (_, effects) = update(state, Msg::FetchTimeRecoveryCompleted);
+        runner.enqueue(effects);
+        flush_on_close(&runner);
+        // Tauri exits without dropping the driver. Read the file while it still owns the runner.
+        let startup = paths.read_startup();
+        assert!(
+            startup
+                .runtime
+                .as_ref()
+                .unwrap()
+                .snapshot
+                .fetch_time_recovery_done,
+            "desktop close must finish the debounced runtime write before returning"
+        );
+        let (state, _) =
+            prepare_desktop_startup_state(AppState::new(), &paths, startup, 1, None, None);
+        let (_, effects) = update(
+            state,
+            Msg::PipelineRunRequested {
+                scope: PipelineRunScope::Full,
+            },
+        );
+        let queued: Vec<_> = effects
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::EnqueueUrl { url, .. } => Some(url),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            queued, urls,
+            "desktop restart must queue both saved URLs once"
+        );
     }
 
     #[test]

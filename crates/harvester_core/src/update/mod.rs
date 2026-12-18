@@ -79,6 +79,15 @@ pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
             }),
         _ => None,
     };
+    // The dirty flag drives rendering only. Persist changes to retry eligibility
+    // even if the job fails without reporting any progress first.
+    let leaving_queue = match &msg {
+        Msg::JobProgress { job_id, stage, .. } if *stage != crate::Stage::Queued => {
+            state.queue_removal_changes_saved_intake(*job_id)
+        }
+        Msg::JobDone { job_id, .. } => state.queue_removal_changes_saved_intake(*job_id),
+        _ => false,
+    };
     let persist_runtime_state = matches!(
         &msg,
         Msg::FetchTimeRecoveryCompleted
@@ -739,6 +748,10 @@ pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
         effects.push(Effect::FlushResults);
     }
     if persist_runtime_state
+        || leaving_queue
+        || effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::EnqueueUrl { .. }))
         || (view_change_requested
             && previous_view_selection != (state.job_list_mode(), state.selected_job_id()))
         || pending_before_stop.is_some_and(|before| state.pending_intake_urls().len() != before)
@@ -756,6 +769,196 @@ mod desktop_contract_tests {
 
     use super::update;
     use crate::{AppState, Effect, Msg};
+
+    #[test]
+    fn snapshot_saves_never_started_downloads_as_pending_intake() {
+        let urls = [
+            "https://example.com/queued",
+            "https://example.com/downloading",
+            "https://example.com/saved",
+            "https://example.com/other",
+            "https://example.com/last",
+        ];
+        let (mut state, _) = update(AppState::new(), Msg::InputChanged(urls.join("\n")));
+        state.consume_dirty();
+        let (mut state, queued) = update(state, Msg::UrlsSubmitted);
+        assert!(state.consume_dirty(), "queueing marks state dirty");
+        let (mut state, started) = update(
+            state,
+            Msg::JobProgress {
+                job_id: 2,
+                stage: crate::Stage::Downloading,
+                tokens: None,
+                bytes: None,
+            },
+        );
+        assert!(state.consume_dirty(), "starting marks state dirty");
+        let (state, _) = update(
+            state,
+            Msg::JobDone {
+                job_id: 3,
+                result: crate::JobResultKind::Success,
+                extracted_links: vec![],
+                fetched_utc: None,
+                final_url: None,
+            },
+        );
+        let pending = vec![
+            "https://example.com/first".to_owned(),
+            "https://EXAMPLE.com/OTHER/".into(),
+        ];
+        for importing in [false, true] {
+            let msg = if importing {
+                Msg::ImportHistoryRestored {
+                    snapshot: Box::new(crate::RuntimeStateSnapshot {
+                        pending_intake: pending.clone(),
+                        ..Default::default()
+                    }),
+                }
+            } else {
+                Msg::RestorePendingIntake(pending.clone())
+            };
+            let (state, _) = update(state.clone(), msg);
+            let before = state.pending_intake_urls().to_vec();
+            let snapshot = crate::PersistenceSnapshot::capture(&state);
+            assert_eq!(
+                snapshot.pending_intake,
+                [&pending[0], &pending[1], urls[0], urls[4]],
+                "snapshot must append only never-started URLs in job order (import={importing})"
+            );
+            assert_eq!(state.pending_intake_urls(), before);
+        }
+        assert!(
+            matches!(queued.last(), Some(Effect::PersistRuntimeState { snapshot })
+            if snapshot.pending_intake == urls),
+            "queueing must emit the new retry set"
+        );
+        assert!(
+            matches!(started.last(), Some(Effect::PersistRuntimeState { snapshot })
+            if snapshot.pending_intake == [urls[0], urls[2], urls[3], urls[4]]),
+            "starting must remove the in-flight URL from the next save"
+        );
+        let (_, failed) = update(
+            state,
+            Msg::JobDone {
+                job_id: 1,
+                result: crate::JobResultKind::Failed {
+                    reason: "connection failed".into(),
+                },
+                extracted_links: vec![],
+                fetched_utc: None,
+                final_url: None,
+            },
+        );
+        assert!(
+            matches!(failed.last(), Some(Effect::PersistRuntimeState { snapshot })
+            if snapshot.pending_intake == [urls[3], urls[4]]),
+            "a failure before first progress must also leave the saved queue"
+        );
+    }
+
+    #[test]
+    fn stop_cancellations_do_not_resave_pending_downloads() {
+        const COUNT: crate::JobId = 32;
+        let mut urls: Vec<_> = (1..=COUNT)
+            .map(|id| format!("https://example.com/{id}"))
+            .collect();
+        let (state, _) = update(AppState::new(), Msg::InputChanged(urls.join("\n")));
+        let (state, _) = update(state, Msg::UrlsSubmitted);
+        // An earlier discovery of the same URL can have a different spelling.
+        urls[0] = "https://EXAMPLE.com/1/".into();
+        let (state, _) = update(state, Msg::RestorePendingIntake(vec![urls[0].clone()]));
+        let (mut state, stopped) = update(state, Msg::StopFinishClicked);
+        assert!(
+            matches!(stopped.last(), Some(Effect::PersistRuntimeState { snapshot })
+            if snapshot.pending_intake == urls),
+            "Stop must save every waiting URL once"
+        );
+        let mut saves = 0;
+        for job_id in 1..=COUNT {
+            let (next, effects) = update(
+                state,
+                Msg::JobDone {
+                    job_id,
+                    result: crate::JobResultKind::Failed {
+                        reason: harvester_engine::FailureKind::Cancelled.to_string(),
+                    },
+                    extracted_links: vec![],
+                    fetched_utc: None,
+                    final_url: None,
+                },
+            );
+            state = next;
+            saves += effects
+                .iter()
+                .filter(|effect| matches!(effect, Effect::PersistRuntimeState { .. }))
+                .count();
+        }
+        assert_eq!(
+            saves, 0,
+            "cancellations must not recapture URLs already saved by Stop"
+        );
+        assert_eq!(
+            crate::PersistenceSnapshot::capture(&state).pending_intake,
+            urls
+        );
+    }
+
+    #[test]
+    fn restart_queues_each_saved_url_exactly_once() {
+        let urls = [
+            "https://example.com/a",
+            "https://example.com/b",
+            "https://example.com/c",
+        ];
+        let (state, _) = update(AppState::new(), Msg::InputChanged(urls.join("\n")));
+        let (state, _) = update(state, Msg::UrlsSubmitted);
+        let (state, _) = update(
+            state,
+            Msg::JobDone {
+                job_id: 2,
+                result: crate::JobResultKind::Success,
+                extracted_links: vec![],
+                fetched_utc: None,
+                final_url: None,
+            },
+        );
+        // A late duplicate discovery can overlap saved history.
+        let (state, _) = update(state, Msg::RestorePendingIntake(vec![urls[1].into()]));
+        let snapshot = crate::PersistenceSnapshot::capture(&state);
+        let jobs = snapshot
+            .completed
+            .into_iter()
+            .map(|job| crate::CompletedJobSnapshot {
+                url: job.url,
+                final_url: job.final_url,
+                tokens: job.tokens,
+                bytes: job.bytes,
+                fetched_utc: job.fetched_utc,
+                links: vec![],
+            })
+            .collect();
+        let (state, _) = update(AppState::new(), Msg::RestoreCompletedJobs(jobs));
+        let (state, _) = update(state, Msg::RestorePendingIntake(snapshot.pending_intake));
+        let (_, effects) = update(
+            state,
+            Msg::PipelineRunRequested {
+                scope: crate::PipelineRunScope::Full,
+            },
+        );
+        let queued: Vec<_> = effects
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::EnqueueUrl { url, .. } => Some(url),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            queued,
+            [urls[0], urls[2]],
+            "restart must queue each unsaved download once"
+        );
+    }
 
     #[test]
     fn successful_job_completion_emits_a_runtime_persistence_snapshot() {

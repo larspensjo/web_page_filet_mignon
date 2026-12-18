@@ -91,7 +91,7 @@ impl AppState {
         self.session
     }
 
-    pub(crate) fn stop_finish_button_state(&self) -> crate::StopFinishButtonState {
+    pub fn stop_finish_button_state(&self) -> crate::StopFinishButtonState {
         let batch = self.batch_observation();
         let has_active_work = batch.jobs_in_flight > 0
             || batch.poll_in_progress

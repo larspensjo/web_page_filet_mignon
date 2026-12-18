@@ -6,6 +6,12 @@ use chrono::{DateTime, Utc};
 use engine_logging::engine_info;
 use harvester_engine::{ExtractedLink, ImportedArchiveRef};
 
+impl JobState {
+    fn never_started(&self) -> bool {
+        self.stage == Stage::Queued && self.outcome.is_none()
+    }
+}
+
 impl AppState {
     pub(crate) fn pending_intake_urls(&self) -> &[String] {
         &self.pending_intake
@@ -91,13 +97,28 @@ impl AppState {
             .collect()
     }
 
-    pub(crate) fn preserve_unstarted_downloads_for_retry(&mut self) -> usize {
-        let urls = self
-            .jobs
+    /// Leaving the queue changes the saved retry list only if Stop has not
+    /// already preserved this URL in live intake.
+    pub(crate) fn queue_removal_changes_saved_intake(&self, job_id: JobId) -> bool {
+        let Some(job) = self.jobs.get(&job_id).filter(|job| job.never_started()) else {
+            return false;
+        };
+        let url = normalize_url_for_dedupe(&job.url);
+        !self
+            .pending_intake
+            .iter()
+            .any(|pending| normalize_url_for_dedupe(pending) == url)
+    }
+
+    pub(crate) fn unstarted_download_urls(&self) -> impl Iterator<Item = &String> {
+        self.jobs
             .values()
-            .filter(|job| job.stage == Stage::Queued && job.outcome.is_none())
-            .map(|job| job.url.clone())
-            .collect::<Vec<_>>();
+            .filter(|job| job.never_started())
+            .map(|job| &job.url)
+    }
+
+    pub(crate) fn preserve_unstarted_downloads_for_retry(&mut self) -> usize {
+        let urls = self.unstarted_download_urls().cloned().collect::<Vec<_>>();
         self.add_pending_intake_urls(urls)
     }
 
