@@ -835,6 +835,26 @@ mod tests {
     }
 
     #[test]
+    fn refused_access_display_never_echoes_the_key() {
+        const MARKER: &str = "synthetic-echo-marker";
+        for status in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
+            let error = OpenAiProvider::map_status_code(
+                status,
+                &HeaderMap::new(),
+                format!("denied {MARKER} {MARKER}"),
+                MARKER,
+            );
+            assert!(!error.to_string().contains(MARKER));
+            if status == StatusCode::FORBIDDEN {
+                assert_eq!(
+                    error.to_string(),
+                    "HTTP 403 error: denied <redacted> <redacted>"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn maps_401_status_to_authentication_failed() {
         let err = OpenAiProvider::map_status_code(
             StatusCode::UNAUTHORIZED,

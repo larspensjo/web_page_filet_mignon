@@ -1,6 +1,6 @@
 //! Durable portfolio state and pure morning archive decisions.
 
-use crate::StartupReadinessStatus;
+use crate::{state::ModelDispatchHalt, StartupReadinessStatus};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -411,6 +411,8 @@ pub struct LeftOutArticle {
     pub reason: String,
 }
 
+pub const AI_ACCESS_REFUSED: &str = "ai_access_refused";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchArchiveReason {
     NoWindowStart,
@@ -420,6 +422,7 @@ pub enum BatchArchiveReason {
     RuntimeStateUnreadable,
     ResultStoreUnavailable,
     SavedResultsUnavailable,
+    AiAccessRefused,
     QuotaHalted,
     TotalFailure,
     ExportWriteFailed,
@@ -436,6 +439,7 @@ impl BatchArchiveReason {
             Self::RuntimeStateUnreadable => "runtime_state_unreadable",
             Self::ResultStoreUnavailable => "result_store_unavailable",
             Self::SavedResultsUnavailable => "saved_results_unavailable",
+            Self::AiAccessRefused => AI_ACCESS_REFUSED,
             Self::QuotaHalted => "quota_halted",
             Self::TotalFailure => "total_failure",
             Self::ExportWriteFailed => "export_write_failed",
@@ -467,17 +471,17 @@ pub struct BatchArchiveOutcome {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct GateFacts {
+pub(crate) struct GateFacts<'a> {
     pub interrupted: bool,
     pub runtime_state_withheld: bool,
     pub result_store_refused: bool,
     pub readiness: StartupReadinessStatus,
-    pub quota_halted: bool,
+    pub model_halt: Option<&'a ModelDispatchHalt>,
     pub sources_scanned: usize,
     pub failed_sources: usize,
 }
 
-pub(crate) fn morning_block_reason(facts: GateFacts) -> Option<BatchArchiveReason> {
+pub(crate) fn morning_block_reason(facts: GateFacts<'_>) -> Option<BatchArchiveReason> {
     use BatchArchiveReason as R;
     if facts.interrupted {
         Some(R::Interrupted)
@@ -487,7 +491,9 @@ pub(crate) fn morning_block_reason(facts: GateFacts) -> Option<BatchArchiveReaso
         Some(R::ResultStoreUnavailable)
     } else if facts.readiness != StartupReadinessStatus::Ready {
         Some(R::SavedResultsUnavailable)
-    } else if facts.quota_halted {
+    } else if matches!(facts.model_halt, Some(ModelDispatchHalt::AccessRefused(_))) {
+        Some(R::AiAccessRefused)
+    } else if facts.model_halt.is_some() {
         Some(R::QuotaHalted)
     } else if facts.sources_scanned > 0 && facts.sources_scanned == facts.failed_sources {
         Some(R::TotalFailure)

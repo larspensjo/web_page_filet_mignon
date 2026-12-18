@@ -3118,3 +3118,11 @@ Change: Each snapshot appends waiting URLs to pending intake. Stop saves them on
 Lessons Learned: A dirty view does not imply a save effect. A worker that flushes on drop needs an explicit flush when the framework exits the process.
 Prevention: Check reducer snapshots and restart order, interrupt through the host adapter, exercise hard exit in a child process, and reload desktop state before dropping the runner.
 Refs: crates/harvester_core/src/effect.rs, crates/harvester_batch/src/runner/interrupt_tests.rs, crates/harvester_io/src/persistence_worker.rs, desktop_close_mid_run_keeps_queued_downloads
+
+## 2026-12-18 - Keep articles eligible after a refused AI key
+Type: Bug Fix
+Context: A refused key looked like a series of failed articles. The morning record excluded those URLs even after a working retry scored them.
+Change: HTTP 401 and 403 stop new model requests. The morning gate fails before recording omissions or publishing. The completion notice asks the user to check the key and start another run.
+Lessons Learned: Successful processing on retry can hide a permanent selection failure. Verify what the retry actually publishes.
+Prevention: Compare the target, sidecar and checkpoint bytes after the refusal, then require the retry to export the article. Keep isolated validation failures in the omission list.
+Refs: crates/harvester_io/src/effect_helpers.rs, crates/harvester_core/src/update/llm_completed.rs, crates/harvester_core/src/morning_archive.rs, refused_key_keeps_the_article_for_export_on_the_next_run, isolated_validation_failure_is_left_out_and_named

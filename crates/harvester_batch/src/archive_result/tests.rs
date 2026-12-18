@@ -1,4 +1,5 @@
 use super::*;
+use harvester_core::morning_archive::BatchArchiveReason;
 use serde_json::Value;
 
 const FIXTURE_COMMIT: &str = "0123456789abcdef0123456789ABCDEF01234567";
@@ -31,14 +32,11 @@ fn exported_left_out_line() -> String {
     .line(Some(FIXTURE_COMMIT))
 }
 
-fn quota_halted_line() -> String {
+fn cycle_failed_line(reason: BatchArchiveReason) -> String {
     ArchiveResult {
         since_utc: Some("2025-09-17T06:10:31.123456Z".parse().unwrap()),
         cost_microdollars: Some(12_400),
-        ..ArchiveResult::new(
-            Status::CycleFailed,
-            Some(harvester_core::morning_archive::BatchArchiveReason::QuotaHalted.as_str()),
-        )
+        ..ArchiveResult::new(Status::CycleFailed, Some(reason.as_str()))
     }
     .line(Some(FIXTURE_COMMIT))
 }
@@ -58,9 +56,19 @@ fn nothing_new_left_out_line() -> String {
 }
 
 #[test]
-fn result_line_matches_quota_halted_and_nothing_new_fixtures() {
+fn result_line_matches_ai_access_refused_fixture() {
+    let line = cycle_failed_line(BatchArchiveReason::AiAccessRefused);
     assert_eq!(
-        format!("{}\n", quota_halted_line()).as_bytes(),
+        format!("{line}\n").as_bytes(),
+        include_bytes!("../../tests/fixtures/result_line/ai_access_refused.txt")
+    );
+}
+
+#[test]
+fn result_line_matches_quota_halted_and_nothing_new_fixtures() {
+    let quota = BatchArchiveReason::QuotaHalted;
+    assert_eq!(
+        format!("{}\n", cycle_failed_line(quota)).as_bytes(),
         include_bytes!("../../tests/fixtures/result_line/quota_halted.txt")
     );
     assert_eq!(

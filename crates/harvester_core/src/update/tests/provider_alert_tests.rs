@@ -36,6 +36,134 @@ fn start_summary_run(count: usize, max_in_flight: usize) -> (AppState, Vec<u64>)
     (state, request_ids)
 }
 
+fn refused(reason: &str) -> LlmResultKind {
+    LlmResultKind::AccessRefused {
+        reason: reason.into(),
+    }
+}
+
+#[test]
+fn several_refusals_in_flight_set_one_halt_and_one_notice() {
+    let (state, ids) = start_summary_run(5, 3);
+    assert_eq!(ids.len(), 3);
+    let (state, effects) = deliver(state, ids[0], refused("first refusal"));
+    assert_eq!(
+        state.model_dispatch_halt_reason(),
+        Some("first refusal"),
+        "first refusal must halt dispatch"
+    );
+    assert!(next_summary_request(&effects).is_none());
+    assert_eq!(state.article_model_requests_in_flight(), 2);
+    assert!(state.run_completion_notice().is_none());
+    let (state, _) = deliver(state, ids[1], refused("second refusal"));
+    assert_eq!(state.model_dispatch_halt_reason(), Some("first refusal"));
+    assert!(state.run_completion_notice().is_none());
+    let (state, _) = deliver(state, ids[2], success_result("Article 2"));
+    assert_eq!(state.briefing().completed_summary_count(), 1);
+    assert_eq!(state.article_model_requests_in_flight(), 0);
+    let notice = state.run_completion_notice().expect("drained run notice");
+    assert_eq!(
+        notice.ai_stopped_message.as_deref(),
+        Some("The AI provider refused the API key. Check the key, then start another run.")
+    );
+    let (state, _) = update(state, Msg::RunFinishedNoticeDismissed);
+    let (state, _) = update(state, Msg::PipelineRunAdvance);
+    assert!(state.run_completion_notice().is_none());
+}
+
+#[test]
+fn refusal_after_credit_halt_reports_access_refused() {
+    let (state, ids) = start_summary_run(2, 2);
+    let (state, _) = deliver(state, ids[0], quota_result(QuotaOrigin::Provider));
+    assert_eq!(state.model_dispatch_halt_kind(), Some("provider_credits"));
+    assert!(state.run_completion_notice().is_none());
+    let (state, _) = deliver(state, ids[1], refused("late refusal"));
+    assert_eq!(
+        state.model_dispatch_halt_kind(),
+        Some("ai_access_refused"),
+        "credit halt masked the key refusal"
+    );
+    assert_eq!(
+        state
+            .run_completion_notice()
+            .unwrap()
+            .ai_stopped_message
+            .as_deref(),
+        Some("The AI provider refused the API key. Check the key, then start another run.")
+    );
+    let (state, _) = update(state, Msg::RunFinishedNoticeDismissed);
+    let (state, _) = update(state, Msg::PipelineRunAdvance);
+    assert!(state.run_completion_notice().is_none());
+}
+
+#[test]
+fn refusal_after_run_quota_reports_access_refused() {
+    let (state, ids) = start_summary_run(2, 2);
+    let (state, _) = deliver(state, ids[0], quota_result(QuotaOrigin::SessionBudget));
+    assert_eq!(state.model_dispatch_halt_kind(), Some("run_quota"));
+    let (state, _) = deliver(state, ids[1], refused("late refusal"));
+    assert_eq!(state.model_dispatch_halt_kind(), Some("ai_access_refused"));
+}
+
+#[test]
+fn refusal_after_rate_limit_reports_access_refused() {
+    let (mut state, ids) = start_summary_run(4, 4);
+    for &id in &ids[..3] {
+        state = deliver(state, id, rate_limited_result()).0;
+    }
+    assert_eq!(state.model_dispatch_halt_kind(), Some("rate_limit"));
+    let (state, _) = deliver(state, ids[3], refused("late refusal"));
+    assert_eq!(state.model_dispatch_halt_kind(), Some("ai_access_refused"));
+}
+
+#[test]
+fn refused_key_first_survives_a_late_run_quota() {
+    let (state, ids) = start_summary_run(2, 2);
+    let (state, _) = deliver(state, ids[0], refused("first refusal"));
+    let (state, _) = deliver(state, ids[1], quota_result(QuotaOrigin::SessionBudget));
+    assert_eq!(
+        state.model_dispatch_halt_reason(),
+        Some("first refusal"),
+        "late quota replaced refusal"
+    );
+}
+
+#[test]
+fn refused_key_halt_clears_when_a_new_run_starts() {
+    let (state, ids) = start_summary_run(1, 1);
+    let (state, _) = deliver(state, ids[0], refused("denied"));
+    assert!(
+        state.provider_dispatch_halted(),
+        "missing halt before restart"
+    );
+    let (state, effects) = crate::update(
+        state,
+        Msg::PipelineRunRequested {
+            scope: crate::PipelineRunScope::Resume,
+        },
+    );
+    assert!(effects.contains(&Effect::ResetRunQuotas));
+    assert!(state.model_dispatch_halt_reason().is_none());
+}
+
+#[test]
+fn refused_key_halt_clears_at_interactive_triage_start() {
+    let (state, ids) = start_summary_run(1, 1);
+    let (mut state, _) = deliver(state, ids[0], refused("denied"));
+    assert!(
+        state.provider_dispatch_halted(),
+        "missing halt before interactive triage"
+    );
+    state.set_pre_triage(
+        ready_pre_triage_state(&["https://example.com/new"])
+            .pre_triage()
+            .clone(),
+    );
+    // Exercise the interactive handoff without the new run's separate budget reset.
+    crate::update::triage::start_triage_from_pretriage(&mut state);
+    assert!(state.model_dispatch_halt_reason().is_none());
+}
+
 fn rate_limited_result() -> LlmResultKind {
     LlmResultKind::RateLimited {
         reason: "provider rate limited".to_string(),

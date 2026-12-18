@@ -87,18 +87,24 @@ impl AppState {
             .as_ref()
             .map(|halt| halt.reason())
     }
-    /// Existing provider halt status, exposed only for host-boundary diagnostics.
+    pub(crate) fn model_dispatch_halt(&self) -> Option<&ModelDispatchHalt> {
+        self.model_dispatch_halt_reason.as_ref()
+    }
+    /// Provider halt status for host-boundary diagnostics and interactive restart.
     pub fn provider_dispatch_halted(&self) -> bool {
-        matches!(
-            self.model_dispatch_halt_reason,
-            Some(ModelDispatchHalt::ProviderCredits(_) | ModelDispatchHalt::RateLimit(_))
-        )
+        self.model_dispatch_halt().is_some() && self.run_quota_halt_reason().is_none()
     }
     pub(crate) fn halt_model_dispatch(&mut self, halt: ModelDispatchHalt) {
-        if self.model_dispatch_halt_reason.is_none()
-            || (matches!(halt, ModelDispatchHalt::RunQuota(_))
-                && self.run_quota_halt_reason().is_none())
-        {
+        use ModelDispatchHalt::*;
+        // Keep the first reason at each level as in-flight requests finish.
+        let replace = match (self.model_dispatch_halt(), &halt) {
+            (None, _) => true,
+            (Some(AccessRefused(_)), _) => false,
+            (_, AccessRefused(_)) => true,
+            (Some(ProviderCredits(_) | RateLimit(_)), RunQuota(_)) => true,
+            _ => false,
+        };
+        if replace {
             engine_logging::engine_warn!(
                 "[model-budget] article dispatch halted kind={:?} reason={}",
                 halt.kind(),
@@ -110,11 +116,9 @@ impl AppState {
         }
     }
     pub(crate) fn reset_provider_model_dispatch_halt(&mut self) {
-        if matches!(
-            self.model_dispatch_halt_reason,
-            Some(ModelDispatchHalt::ProviderCredits(_) | ModelDispatchHalt::RateLimit(_))
-        ) {
+        if self.provider_dispatch_halted() {
             self.model_dispatch_halt_reason = None;
+            self.note_unfinished_global_inputs_changed();
             self.mark_dirty();
         }
     }
@@ -136,6 +140,8 @@ impl AppState {
             ModelDispatchHalt::ProviderCredits(reason) => format!(
                 "The AI provider refused further requests ({reason}). Check the account's credits, then start another run."
             ),
+            ModelDispatchHalt::AccessRefused(_) =>
+                "The AI provider refused the API key. Check the key, then start another run.".into(),
             ModelDispatchHalt::RateLimit(reason) => format!(
                 "AI requests stopped after repeated rate limits ({reason}). Start another run later to process the rest."
             ),
@@ -249,6 +255,7 @@ impl AppState {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ModelDispatchHalt {
     RunQuota(String),
+    AccessRefused(String),
     ProviderCredits(String),
     RateLimit(String),
 }
@@ -256,15 +263,17 @@ pub(crate) enum ModelDispatchHalt {
 impl ModelDispatchHalt {
     fn reason(&self) -> &str {
         match self {
-            Self::RunQuota(reason) | Self::ProviderCredits(reason) | Self::RateLimit(reason) => {
-                reason
-            }
+            Self::RunQuota(reason)
+            | Self::AccessRefused(reason)
+            | Self::ProviderCredits(reason)
+            | Self::RateLimit(reason) => reason,
         }
     }
 
     fn kind(&self) -> &'static str {
         match self {
             Self::RunQuota(_) => "run_quota",
+            Self::AccessRefused(_) => crate::morning_archive::AI_ACCESS_REFUSED,
             Self::ProviderCredits(_) => "provider_credits",
             Self::RateLimit(_) => "rate_limit",
         }

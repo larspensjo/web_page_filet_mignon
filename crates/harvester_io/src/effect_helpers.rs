@@ -321,12 +321,16 @@ pub fn map_llm_event(event: LlmEvent) -> Msg {
                 Err(LlmCompletionError::ProviderError {
                     error,
                     failure_metadata,
-                }) => (
-                    LlmResultKind::Failed {
-                        reason: error.to_string(),
-                    },
-                    failure_metadata.map(LlmRunMetadata::from),
-                ),
+                }) => {
+                    let reason = error.to_string();
+                    let kind = match error {
+                        LlmError::AuthenticationFailed | LlmError::Http { status: 403, .. } => {
+                            LlmResultKind::AccessRefused { reason }
+                        }
+                        _ => LlmResultKind::Failed { reason },
+                    };
+                    (kind, failure_metadata.map(LlmRunMetadata::from))
+                }
                 Err(LlmCompletionError::PersistenceFailed {
                     detail,
                     failure_metadata,
@@ -419,6 +423,42 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn map_llm_event_distinguishes_access_refusals_from_article_failures() {
+        let http = |status| LlmError::Http {
+            status,
+            body: "response <redacted>".into(),
+        };
+        for (error, refused) in [
+            (LlmError::AuthenticationFailed, true),
+            (http(403), true),
+            (http(400), false),
+            (http(500), false),
+            (LlmError::ContentFiltered, false),
+        ] {
+            let reason = error.to_string();
+            let expected = if refused {
+                LlmResultKind::AccessRefused {
+                    reason: reason.clone(),
+                }
+            } else {
+                LlmResultKind::Failed {
+                    reason: reason.clone(),
+                }
+            };
+            let Msg::LlmCompleted { result, .. } = map_llm_event(LlmEvent::Completed {
+                request_id: 7,
+                result: Err(LlmCompletionError::ProviderError {
+                    error,
+                    failure_metadata: None,
+                }),
+            }) else {
+                panic!("expected completion")
+            };
+            assert_eq!(result, expected, "wrong result for {reason}");
+        }
     }
 
     #[test]

@@ -449,6 +449,39 @@ fn changed_summary_replaces_completed_and_failed_scores_but_same_digest_is_refus
 }
 
 #[test]
+fn refused_key_halts_dispatch_and_fails_pending_work_unsaved() {
+    let mut state = state_with_work(&["triage"], &["summary"], &["score", "pending-score"]);
+    state.set_llm_max_in_flight(1);
+    let (state, effects) = crate::update(state, Msg::PipelineRunAdvance);
+    let id = requests(&effects)[0].0;
+    let (state, effects) = completion(
+        state,
+        id,
+        LlmResultKind::AccessRefused {
+            reason: "denied".into(),
+        },
+    );
+    assert!(
+        requests(&effects).is_empty(),
+        "another model request after refusal"
+    );
+    assert_eq!(state.model_dispatch_halt_reason(), Some("denied"));
+    assert!(matches!(&state.triage().articles()[0].triage_state,
+        crate::triage::ArticleTriageState::Failed { reason } if reason == "denied"));
+    assert!(matches!(&state.briefing().articles()[0].summary_state,
+        crate::briefing::ArticleSummaryState::Failed { reason } if reason == "denied"));
+    for name in ["score", "pending-score"] {
+        assert!(
+            matches!(state.signal_candidate().state_for(&article(name).url),
+            Some(SignalCandidateState::Failed { reason }) if reason == "denied")
+        );
+    }
+    assert!(!effects
+        .iter()
+        .any(|e| matches!(e, Effect::SaveResults { .. })));
+}
+
+#[test]
 fn quota_halts_all_stages_and_future_admissions_with_provider_reason() {
     for origin in [QuotaOrigin::Provider, QuotaOrigin::SessionBudget] {
         let state = state_with_work(&["triage"], &["summary"], &["score", "pending-score"]);

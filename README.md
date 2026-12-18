@@ -121,7 +121,10 @@ Exit 24 also covers an executable that the launcher cannot start.
 The JSON includes the commit hash, archive path, window bounds, source and
 article counts, and estimated OpenAI cost when available. The `left_out` array
 names articles missing required results by URL, title and reason, even on a
-`nothing_new` morning. A quota, provider-credit, or repeated rate-limit halt
+`nothing_new` morning. If the AI provider refuses the API key (HTTP 401 or 403),
+the run ends with `cycle_failed` (exit 20) and reason `ai_access_refused`.
+It publishes nothing and records no new omissions. Check the key and start
+another run to retry unfinished articles. A quota, provider-credit, or repeated rate-limit halt
 gives `cycle_failed` with reason `quota_halted`. A morning run whose saved history
 could not be read ends `cycle_failed` (exit 20) with `runtime_state_unreadable` and
 publishes nothing. The binary updates the checkpoint after publication.

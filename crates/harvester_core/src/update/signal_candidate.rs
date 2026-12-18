@@ -123,7 +123,7 @@ pub(crate) fn handle_signal_candidate_completion(
             state.signal_candidate_mut().fail(&url, reason.clone());
             state.clear_signal_candidate_input_snapshot(&url);
         }
-        LlmResultKind::Failed { reason } => {
+        LlmResultKind::AccessRefused { reason } | LlmResultKind::Failed { reason } => {
             engine_warn!("[signal-dispatch] llm failed url={} reason={}", url, reason);
             state.signal_candidate_mut().fail(&url, reason.clone());
             state.clear_signal_candidate_input_snapshot(&url);

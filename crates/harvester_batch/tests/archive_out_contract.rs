@@ -937,6 +937,109 @@ fn worker_failure_is_export_failed_without_advancing_the_checkpoint() {
 }
 
 #[test]
+fn refused_key_keeps_the_article_for_export_on_the_next_run() {
+    let fixture = Fixture::with_article();
+    let until = "2026-09-19T00:00:00Z";
+    let target = fixture.seed_target(SINCE, until);
+    fixture.confirm(until);
+    let sidecar = fs::read(fixture.sidecar()).unwrap();
+    // The previous confirmation is already durable. No startup reconciliation is due.
+    let key = harvester_core::morning_archive::target_key(&fixture.target);
+    let checkpoint = format!(
+        r#"(since_utc: Some("{until}"), portfolio: {{{key:?}: (
+            confirmed_until_utc: Some("{until}"), consumer_confirmed_until_utc: Some("{until}"),
+            last_archive_until_utc: Some("{until}"), pending_until_utc: None,
+            confirmation_tracked: true, left_out: {{"https://example.org/older": None}}
+        )}})"#
+    );
+    fs::write(&fixture.checkpoint, &checkpoint).unwrap();
+    let refused = fixture.run("refused-key");
+    let target_after = fs::read(&fixture.target).unwrap();
+    let sidecar_after = fs::read(fixture.sidecar()).unwrap();
+    let checkpoint_after = fs::read(&fixture.checkpoint).unwrap();
+    let kept_after = fixture.kept();
+
+    // Check the retry first so a regression reports the permanent loss directly.
+    let retry = fixture.run("normal");
+    assert!(
+        retry.stdout.contains(r#""status":"exported""#),
+        "run 2 must export the refused article: {}",
+        retry.stdout
+    );
+    let result = retry.result(0, "exported", None);
+    assert_eq!(result["articles"], 1);
+    assert!(fixture
+        .archive()
+        .contains("https://carry-over.synthetic/article-0"));
+
+    let failed = refused.result(
+        20,
+        "cycle_failed",
+        Some(harvester_core::morning_archive::AI_ACCESS_REFUSED),
+    );
+    assert!(failed["until_utc"].is_null());
+    assert_eq!(failed["articles"], 0);
+    assert_eq!(target_after, target.as_bytes());
+    assert_eq!(sidecar_after, sidecar);
+    assert_eq!(
+        checkpoint_after,
+        checkpoint.as_bytes(),
+        "checkpoint including the portfolio record changed"
+    );
+    assert!(kept_after.is_empty());
+}
+
+#[test]
+fn isolated_validation_failure_is_left_out_and_named() {
+    let fixture = Fixture::with_article();
+    let result = fixture
+        .run("invalid-triage")
+        .result(10, "nothing_new", None);
+    assert_eq!(
+        result["left_out"],
+        serde_json::json!([{
+            "url": "https://carry-over.synthetic/article-0",
+            "title": "Synthetic carry-over article 0",
+            "reason": "failed:triage"
+        }])
+    );
+    assert!(fixture
+        .record()
+        .contains("https://carry-over.synthetic/article-0"));
+}
+
+#[test]
+fn isolated_http_400_leaves_out_only_the_failed_article() {
+    assert_isolated_http_failure("triage-http-400");
+}
+
+#[test]
+fn isolated_http_501_leaves_out_only_the_failed_article() {
+    // 501 reaches the reducer after a single response, without transient retries.
+    assert_isolated_http_failure("triage-http-501");
+}
+
+fn assert_isolated_http_failure(mode: &str) {
+    let fixture = Fixture::with_two_articles();
+    let result = fixture.run(mode).result(0, "exported", None);
+    assert_eq!(result["articles"], 1);
+    assert_eq!(
+        result["left_out"],
+        serde_json::json!([{
+            "url": "https://carry-over.synthetic/article-1",
+            "title": "Synthetic carry-over article 1",
+            "reason": "failed:triage"
+        }])
+    );
+    let archive = fixture.archive();
+    assert!(archive.contains("https://carry-over.synthetic/article-0"));
+    assert!(!archive.contains("https://carry-over.synthetic/article-1"));
+    assert!(fixture
+        .record()
+        .contains("https://carry-over.synthetic/article-1"));
+}
+
+#[test]
 fn quota_halted_reports_an_empty_omission_list() {
     let fixture = Fixture::with_article();
     let result = fixture

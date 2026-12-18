@@ -1,6 +1,6 @@
 # Plan: work that silently disappears (source review findings 3, 4 and 6)
 
-**Status: Phase 1 done and fully green (2026-12-18); Phases 2 and 3 not started.** Revision 2, written 2026-12-18 from `main` at `acabc34`. The source
+**Status: Phase 1 fully green; Phase 2 committed, timing tests pending; Phase 3 not started (2026-12-18).** Revision 2, written 2026-12-18 from `main` at `acabc34`. The source
 is `docs/SourceReview.md` (12 December, `3b6f79b`), findings 3, 4 and 6. Each loss path was
 re-traced against `acabc34`; none was changed by Plan.DataLossGuards. Revision 2 applies all seven
 findings of the same-day plan review (see "Revision log" at the end).
@@ -189,8 +189,8 @@ None of these changes what happens to a genuinely failed article or download.
   interactive triage start.
 - **AK5** A morning run with this halt ends `cycle_failed`, exit 20, commits no omission and
   publishes nothing; the record, target, sidecar and checkpoint are unchanged.
-- **AK6** Result-line reason: **NEEDS LARS** (decision 1). Recommended: a new token
-  `ai_access_refused`, directly before `quota_halted` in the gate order.
+- **AK6** Result-line reason: a new token `ai_access_refused`, directly before `quota_halted` in
+  the gate order (decision 1, settled by Lars 2026-12-18 20:33).
 - **AK7** An isolated per-article failure (validation, content filter, a single 400 or 5xx) keeps
   today's behaviour: left out and named in the brief.
 - **AK8** A later run with a working key processes and publishes the articles the refused run did
@@ -257,7 +257,7 @@ None of these changes what happens to a genuinely failed article or download.
 
 ## Decisions needed from Lars
 
-1. **Result-line reason for a refused key (AK6).** AI_portfolio reads this line and accepts
+1. **Result-line reason for a refused key (AK6).** SETTLED 2026-12-18 20:33: Lars chose (a). AI_portfolio reads this line and accepts
    unfamiliar tokens.
    - (a) Recommended: a new token, `ai_access_refused`.
    - (b) Reuse `quota_halted`: no contract change, but it points at credits when the key is the
@@ -288,7 +288,7 @@ None of these changes what happens to a genuinely failed article or download.
 
 ## Phases
 
-Phase 1 needs no decision. Phase 2 waits for decision 1 and entry 1. Phase 3 waits for entry 2.
+Phase 1 needs no decision. Phase 2's decision 1 and entry 1 were approved by Lars 2026-12-18 20:33. Phase 3 waits for entry 2.
 
 ### Phase 1: never-started downloads survive any exit; the first Ctrl+C drains (RX1-RX6, PI1-PI5)
 
@@ -345,7 +345,26 @@ cycle: the in-flight test fails; (3) remove the PI2 fallback: the Stop-unavailab
 Docs: README (Ctrl+C in a plain batch, what survives an exit), Architecture (persistence and batch
 shutdown), EngineeringDiary.
 
-### Phase 2: a refused AI key fails the run as a whole (AK1-AK8). NEEDS decision 1
+### Phase 2: a refused AI key fails the run as a whole (AK1-AK8)
+
+**2026-12-18 implementation note.** HTTP 401 and 403 now halt dispatch. The
+morning gate reports reason `ai_access_refused` and commits no
+omissions. The two-run mock reproduced `nothing_new` before the fix and exported
+the article on retry afterward. At `96e5c90` a late run quota could replace a
+provider halt. That exception still applies to credits and rate limits, but
+the first halt wins when a key refusal and a quota arrive in either order.
+Lars approved decision 1(a) and DecisionLog entry 1 on 2026-12-18 at 20:33. After the review a
+refused key wins over any earlier halt (credits, rate limit, run quota), so the user is told to check
+the key, which is what blocks the run.
+
+**2026-12-18 review and verification note.** An independent review found no lost-work or
+wrong-halt defect. Its corrections were applied: a refused key wins over an earlier halt, gate tests
+with several failure facts at once, end-to-end tests that a single HTTP 400 or 501 affects only its
+article, and doc wording. `quota_halt_first_still_reports_quota` was replaced by the new precedence
+tests, because it pinned the reversed rule. `cargo test --workspace` (-j 1) on the final tree,
+20:59-21:00: 1,755 passed, 0 failed, 1 ignored (the real-corpus test). The seven timing tests were
+left out because another project was compiling; the review found this change does not touch what
+they measure. **Phase 2 is not fully green until they pass in a quiet window.**
 
 Regression tests:
 
@@ -422,6 +441,11 @@ mock provider, host adapters and temporary folders.
 ## Out of scope
 
 Findings 5, 7, 8 and 9 and policy findings 10-12 (a later plan); import's interrupt (nothing lost).
+
+Found in the Phase 2 review, for a later plan: when the AI worker is missing or unavailable, I/O
+sends a per-article `Failed` (`crates/harvester_io/src/effect_runner/dispatch.rs` ~386-411), so a
+morning run would still record every article as left out. Same shape as finding 3: a run-level
+cause flattened into article failures.
 
 ## Coupled documents
 

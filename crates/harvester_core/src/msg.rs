@@ -421,6 +421,10 @@ pub enum LlmResultKind {
     RateLimited {
         reason: String,
     },
+    /// The provider denied access for this key or account (HTTP 401 or 403).
+    AccessRefused {
+        reason: String,
+    },
     Failed {
         reason: String,
     },

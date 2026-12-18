@@ -256,8 +256,9 @@ publication keeps the previous archive even with valid consumer evidence.
 Missing tracking fields from an older writer restore as unconfirmed.
 
 The morning gate checks interruption, withheld runtime-state saving, result-store
-refusal, startup readiness, LLM quota, credit or rate-limit halt, then total
-failure of this run's source intake. A run that passes the gate uses the desktop
+refusal, startup readiness, AI access refusal, LLM quota, credit or rate-limit
+halt, then total failure of this run's source intake. An access refusal blocks
+the run before selection or omission recording. A run that passes the gate uses the desktop
 archive's signal selection and request builder with summaries enabled. The
 saved-results projection supplies in-window articles missing required current
 results, including files the pipeline never loaded. The version 2 result line
@@ -506,19 +507,28 @@ new run clears any model-dispatch halt and the displayed usage, then emits
 `ResetRunQuotas`, which resets both engine counters before the run's first request, so
 neither cap accumulates across runs in a long-lived app.
 
-A run-quota refusal halts article-model dispatch for the rest of the run. Provider
-out-of-credits and three consecutive provider requests that exhaust their rate-limit
-retries also halt the current run. A recovered success resets that consecutive-failure
-counter; the next explicit triage or summaries start clears provider halts, and the
-next run start clears every halt. A run that settles while halted carries the halt's
+A run-quota refusal halts article-model dispatch for the rest of the run.
+Provider credit exhaustion, an access refusal (HTTP 401 or 403) and three
+consecutive requests that exhaust their rate-limit retries also halt dispatch.
+A recovered success resets that consecutive-failure counter. The next interactive
+triage start clears provider halts. Clearing a credit, rate-limit or access
+halt marks the inputs to the unfinished-work count as changed so the count
+can refresh. Starting a new run clears every halt.
+
+The first access refusal for a request that belongs to an article takes
+precedence over any earlier credit, rate-limit or run-quota halt. No later
+result can replace that refusal. A run quota still takes precedence over
+credit and rate-limit halts. Pending work fails without a saved result, so
+the next run can retry it. In-flight requests can finish.
+The access-refusal notice asks the user to check the API key and start another run.
+A run that settles while halted carries the halt's
 explanation in its completion notice (`ai_stopped_message`), which the desktop shows as
 "Run stopped early" in the warning colour instead of a normal completion. Sources that
 fail to poll during a run are kept with their error on the run's progress, and the
 completion notice summarizes them (`source_failure_message`: failed of polled, grouped
 by error, most common first, a few source names per group). Brave HTTP refusals name
-the account action: 402 says to check the plan and billing, 401/403 the API key. Each halt fails
-admitted pending entries across all three stages with its reason; in-flight requests
-can finish. Completions from replaced sessions do not create a scheduler halt.
+the account action: 402 says to check the plan and billing, 401/403 the API key.
+Completions from replaced sessions do not create a scheduler halt.
 
 ### Identity-based completeness
 

@@ -551,3 +551,8 @@ Consequences: Extends 2026-12-18 "Saved history that could not be read shall nev
 Decision: A morning run whose saved history is damaged and could not be kept as a verified copy shall also publish nothing and report `runtime_state_unreadable`. Such a run may still record the portfolio's confirmation of the previous archive, which does not depend on the history. Never publish from a history that could not be read or kept.
 Context: Both cases leave the run without its history, and recording a confirmation the portfolio already gave loses nothing.
 Consequences: Refines 2026-12-13 "A morning run whose saved history cannot be read publishes nothing"; that entry is not edited.
+
+## 2026-12-18 - A refused AI key fails the run as a whole
+Decision: A run whose AI provider refuses the API key shall stop sending model requests and count as failed as a whole; a morning run in that state shall publish nothing and record no article as left out. Never let a refused key mark an article as permanently left out.
+Context: Every article failed one by one, was recorded as left out, and stayed out of the morning feed after the key worked again.
+Consequences: Refines 2026-11-27 "Failed articles never hold back the morning archive"; that entry is not edited.

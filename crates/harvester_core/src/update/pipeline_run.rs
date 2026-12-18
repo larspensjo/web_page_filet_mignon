@@ -621,6 +621,7 @@ fn llm_outcome(result: &LlmResultKind) -> ActivityOutcome {
         LlmResultKind::Success { .. } => ActivityOutcome::Succeeded,
         LlmResultKind::ValidationFailed { reason, .. }
         | LlmResultKind::QuotaExhausted { reason, .. }
+        | LlmResultKind::AccessRefused { reason }
         | LlmResultKind::RateLimited { reason }
         | LlmResultKind::Failed { reason } => ActivityOutcome::Failed {
             reason: bounded_reason(reason),

@@ -124,6 +124,9 @@ pub(super) fn handle(
 fn note_article_model_result(state: &mut AppState, result: &LlmResultKind) {
     match result {
         LlmResultKind::QuotaExhausted { .. } => note_owned_quota(state, result),
+        LlmResultKind::AccessRefused { reason } => {
+            state.halt_model_dispatch(ModelDispatchHalt::AccessRefused(reason.clone()));
+        }
         LlmResultKind::RateLimited { reason } => {
             if state.note_provider_rate_limited() {
                 state.halt_model_dispatch(ModelDispatchHalt::RateLimit(reason.clone()));
@@ -165,14 +168,12 @@ fn record_llm_result(state: &mut AppState, request_id: u64, result: &LlmResultKi
         } => LlmRequestState::Failed {
             reason: format!("validation failed: {reason}; response: {raw_response}"),
         },
-        LlmResultKind::QuotaExhausted { reason, .. } => LlmRequestState::Failed {
+        LlmResultKind::QuotaExhausted { reason, .. }
+        | LlmResultKind::AccessRefused { reason }
+        | LlmResultKind::RateLimited { reason }
+        | LlmResultKind::Failed { reason } => LlmRequestState::Failed {
             reason: reason.clone(),
         },
-        LlmResultKind::RateLimited { reason } | LlmResultKind::Failed { reason } => {
-            LlmRequestState::Failed {
-                reason: reason.clone(),
-            }
-        }
     };
 
     if state.llm_request_state(request_id).is_some() {
@@ -290,7 +291,8 @@ fn handle_summary_completion(state: &mut AppState, article_idx: usize, result: &
                 .briefing_mut()
                 .fail_article(article_idx, reason.clone());
         }
-        LlmResultKind::RateLimited { reason }
+        LlmResultKind::AccessRefused { reason }
+        | LlmResultKind::RateLimited { reason }
         | LlmResultKind::ValidationFailed { reason, .. }
         | LlmResultKind::Failed { reason } => {
             state
@@ -349,7 +351,8 @@ fn handle_triage_completion(state: &mut AppState, article_idx: usize, result: &L
         LlmResultKind::QuotaExhausted { reason, .. } => {
             state.triage_mut().fail_article(article_idx, reason.clone());
         }
-        LlmResultKind::RateLimited { reason }
+        LlmResultKind::AccessRefused { reason }
+        | LlmResultKind::RateLimited { reason }
         | LlmResultKind::ValidationFailed { reason, .. }
         | LlmResultKind::Failed { reason } => {
             state.triage_mut().fail_article(article_idx, reason.clone());

@@ -1533,6 +1533,124 @@ fn scoring_failure_is_left_out_and_other_articles_are_published() {
 }
 
 #[test]
+fn refused_key_morning_gate_commits_no_omissions() {
+    let fixture = Fixture::new(&[
+        ("retry", Some(5), true, None),
+        ("other", Some(5), true, Some((95, "other"))),
+    ]);
+    let mut prior = record(START, Some(LAST), None);
+    prior
+        .left_out
+        .insert("https://example.org/older".into(), None);
+    let state = ready(
+        &fixture,
+        persisted(A, prior.clone()),
+        observation(SidecarObservation::Missing, None),
+        true,
+        START,
+    );
+    let state = fail_article(
+        state,
+        &fixture.articles[0],
+        FailedStage::Scoring,
+        crate::LlmResultKind::AccessRefused {
+            reason: "denied".into(),
+        },
+    );
+    let (state, effects) = request(state, now());
+    assert!(
+        effects.is_empty(),
+        "refused run attempted a save or publication"
+    );
+    let outcome = state.batch_archive_outcome().unwrap();
+    assert_eq!(outcome.status, BatchArchiveStatus::CycleFailed);
+    assert_eq!(outcome.reason, Some(BatchArchiveReason::AiAccessRefused));
+    assert!(outcome.left_out.is_empty());
+    assert_eq!(
+        state
+            .morning_archive
+            .as_ref()
+            .unwrap()
+            .resolved_record()
+            .left_out,
+        prior.left_out
+    );
+}
+
+#[test]
+fn morning_gate_reports_refusal_after_credit_halt() {
+    let fixture = Fixture::new(&[("retry", Some(5), true, None)]);
+    let mut state = normal(&fixture);
+    state.halt_model_dispatch(crate::state::ModelDispatchHalt::ProviderCredits(
+        "credits".into(),
+    ));
+    let state = fail_article(
+        state,
+        &fixture.articles[0],
+        FailedStage::Scoring,
+        crate::LlmResultKind::AccessRefused {
+            reason: "denied".into(),
+        },
+    );
+    assert_cycle_failed(state, BatchArchiveReason::AiAccessRefused);
+}
+
+#[test]
+fn morning_gate_orders_refusal_against_other_run_failures() {
+    use BatchArchiveReason as R;
+    let refusal = GateFacts {
+        interrupted: false,
+        runtime_state_withheld: false,
+        result_store_refused: false,
+        readiness: Readiness::Ready,
+        model_halt: Some(&crate::state::ModelDispatchHalt::AccessRefused(
+            "denied".into(),
+        )),
+        sources_scanned: 1,
+        failed_sources: 0,
+    };
+    for (facts, expected) in [
+        (
+            GateFacts {
+                interrupted: true,
+                ..refusal
+            },
+            R::Interrupted,
+        ),
+        (
+            GateFacts {
+                runtime_state_withheld: true,
+                ..refusal
+            },
+            R::RuntimeStateUnreadable,
+        ),
+        (
+            GateFacts {
+                result_store_refused: true,
+                ..refusal
+            },
+            R::ResultStoreUnavailable,
+        ),
+        (
+            GateFacts {
+                readiness: Readiness::Unavailable,
+                ..refusal
+            },
+            R::SavedResultsUnavailable,
+        ),
+        (
+            GateFacts {
+                failed_sources: 1,
+                ..refusal
+            },
+            R::AiAccessRefused,
+        ),
+    ] {
+        assert_eq!(morning_block_reason(facts), Some(expected), "{facts:?}");
+    }
+}
+
+#[test]
 fn quota_halt_blocks_even_with_a_selection_and_keeps_the_window() {
     use crate::state::ModelDispatchHalt;
     let mut fixture = Fixture::selected();

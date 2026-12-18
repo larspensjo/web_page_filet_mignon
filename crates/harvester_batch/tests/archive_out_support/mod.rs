@@ -76,6 +76,21 @@ impl Fixture {
         fixture
     }
 
+    pub fn with_two_articles() -> Self {
+        let fixture = Self::with_article();
+        fs::write(
+            fixture.output.join("article-1.md"),
+            include_str!("../fixtures/carry_over/article-1.md"),
+        )
+        .unwrap();
+        fs::write(
+            fixture.output.join(".harvester_state.ron"),
+            include_str!("../fixtures/carry_over/.harvester_state.ron"),
+        )
+        .unwrap();
+        fixture
+    }
+
     pub fn with_missing_history_and_article() -> Self {
         let fixture = Self::with_article();
         fs::rename(
@@ -526,6 +541,13 @@ impl ContractFixture for HostServices {
                     canned: routing_canned_provider(URL, 5),
                     fail_scoring: mode == "scoring-failure",
                     quota_halt: mode == "quota-halt",
+                    refuse_key: mode == "refused-key",
+                    invalid_triage: mode == "invalid-triage",
+                    article_one_http_error: match mode.as_str() {
+                        "triage-http-400" => Some(400),
+                        "triage-http-501" => Some(501),
+                        _ => None,
+                    },
                 });
                 let order = paths.output_dir.join("publication-order");
                 let file_observer: Option<FileWriteObserver> =
@@ -782,11 +804,39 @@ struct ContractProvider {
     canned: Arc<dyn LlmProvider>,
     fail_scoring: bool,
     quota_halt: bool,
+    refuse_key: bool,
+    invalid_triage: bool,
+    article_one_http_error: Option<u16>,
 }
 
 #[async_trait::async_trait]
 impl LlmProvider for ContractProvider {
     async fn complete(&self, request: &LlmRequest) -> Result<LlmResponse, LlmError> {
+        if self.refuse_key {
+            return Err(LlmError::AuthenticationFailed);
+        }
+        if let Some(status) = self.article_one_http_error {
+            if canned_prompt_kind(request) == "ArticleTriage"
+                && request
+                    .messages()
+                    .iter()
+                    .any(|m| m.content().contains("for article 1."))
+            {
+                return Err(LlmError::Http {
+                    status,
+                    body: "isolated article failure".into(),
+                });
+            }
+        }
+        if self.invalid_triage && canned_prompt_kind(request) == "ArticleTriage" {
+            let valid = self.canned.complete(request).await?;
+            return Ok(LlmResponse::new(
+                "{}",
+                valid.usage(),
+                valid.model_id().clone(),
+                valid.finish_reason(),
+            ));
+        }
         if self.quota_halt {
             return Err(LlmError::QuotaExhausted {
                 description: "canned quota halt".into(),
