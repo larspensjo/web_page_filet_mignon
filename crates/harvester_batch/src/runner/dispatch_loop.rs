@@ -175,7 +175,10 @@ pub(super) fn wait_for_startup(
     let mut watchdog = NoProgressWatchdog::with_timeout(Instant::now(), watchdog_timeout);
     loop {
         if morning_shutdown.is_some_and(|shutdown| {
-            shutdown.load(Ordering::Relaxed) || state.batch_archive_outcome().is_some()
+            shutdown.load(Ordering::Relaxed)
+                || state.batch_archive_outcome().is_some()
+                || (state.batch_archive_window_ready()
+                    && state.runtime_state_unavailable_notice().is_some())
         }) {
             return Ok(());
         }

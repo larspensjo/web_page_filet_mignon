@@ -245,14 +245,15 @@ tracking, including a completion recovered at startup. Until then, a
 publication keeps the previous archive even with valid consumer evidence.
 Missing tracking fields from an older writer restore as unconfirmed.
 
-The morning gate checks interruption, result-store refusal, startup readiness,
-LLM quota, credit or rate-limit halt, then total failure of this run's source
-intake. A run that passes the gate uses the desktop archive's signal selection
-and request builder with summaries enabled. The saved-results projection
-supplies in-window articles missing required current results, including files
-the pipeline never loaded. The version 2 result line lists their URLs, source
-titles and current-run failed stages, or `not_finished`. An empty selection
-gives `nothing_new` and saves any new omissions in the per-target record.
+The morning gate checks interruption, withheld runtime-state saving, result-store
+refusal, startup readiness, LLM quota, credit or rate-limit halt, then total
+failure of this run's source intake. A run that passes the gate uses the desktop
+archive's signal selection and request builder with summaries enabled. The
+saved-results projection supplies in-window articles missing required current
+results, including files the pipeline never loaded. The version 2 result line
+lists their URLs, source titles and current-run failed stages, or `not_finished`.
+An empty selection gives `nothing_new` and saves any new omissions in the
+per-target record.
 The batch prints and logs each failed source ID and a short reason.
 
 The reducer saves publication intent before issuing the export effect. The host
@@ -723,10 +724,13 @@ unfinished count. A host prints the reducer-recorded notice after initial admiss
   Batch prints the runtime notice to stdout at startup and in the final summary
   when it reaches one. Plain batch and import exit 1 before polling or importing
   if saving is withheld at startup. They also exit 1 if saving is withheld
-  later, and print the notice in the final summary. Until Phase 6, the morning
-  readiness gate and result reasons are unchanged. A no-save morning run still
-  polls and fetches. It can repeat old work by fetching URLs remembered only in
-  the saved history, and its archive can omit earlier articles.
+  later, and print the notice in the final summary. A morning run with saving
+  withheld at startup resolves its archive window and skips polling. Its gate
+  reports `cycle_failed` (exit 20) with `runtime_state_unreadable`, leaving the
+  archive and sidecar untouched. The gate and the intent-save acknowledgement both
+  block publication if the first save has refused a history file that appeared
+  after startup. A refusal that reaches the host after publication has started
+  leaves the published result intact, and batch prints the notice.
 
   A later normal start restores the original jobs and pending URLs. Paid results,
   links, seen sets, checkpoint, overrides and blacklist operate independently.

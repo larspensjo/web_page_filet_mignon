@@ -672,7 +672,76 @@ fn configuring_after_the_checkpoint_reply_reloads_the_durable_record() {
 }
 
 #[test]
-fn no_save_rules_do_not_apply_to_a_configured_morning_run() {
+fn no_save_morning_fails_cycle_with_runtime_state_unreadable() {
+    let fixture = Fixture::selected();
+    let (state, _) = update(
+        metadata_replies(fixture.hydrate()),
+        Msg::RuntimeStateUnavailable {
+            file: ".harvester_state.ron".into(),
+            cause: crate::RuntimeStateFailure::Unreadable {
+                reason: "locked".into(),
+            },
+        },
+    );
+    let (state, startup) = set_up(
+        state,
+        persisted(A, record(START, Some(LAST), None)),
+        observation(sidecar(LAST), Some(windowed(START, LAST))),
+        true,
+    );
+    let (state, effects) = acknowledge(state, &startup);
+    no_load(&effects);
+    assert!(state.batch_archive_window_ready());
+    assert_eq!(state.batch_archive_since_utc(), Some(date(LAST)));
+    let state = load_window(state, &fixture.articles, LAST);
+    let (running, polling) = update(
+        state.clone(),
+        Msg::PipelineRunRequested {
+            scope: crate::PipelineRunScope::Full,
+        },
+    );
+    let (finished, publication) = request(running, now());
+    assert!(
+        polling.iter().chain(&publication).all(|effect| !matches!(
+            effect,
+            Effect::PollAllSources | Effect::ArchiveRequested { .. }
+        )),
+        "no-save morning run polled or published"
+    );
+    assert!(publication.is_empty(), "the gate should not save an intent");
+    let outcome = finished
+        .batch_archive_outcome()
+        .expect("terminal morning outcome");
+    assert_eq!(outcome.status, BatchArchiveStatus::CycleFailed);
+    assert_eq!(
+        outcome.reason.map(BatchArchiveReason::as_str),
+        Some("runtime_state_unreadable")
+    );
+
+    let state = update(
+        state,
+        Msg::ResultStoreUnavailable {
+            reason: "refused".into(),
+        },
+    )
+    .0;
+    assert_cycle_failed(
+        update(state.clone(), Msg::BatchArchiveInterrupted).0,
+        BatchArchiveReason::Interrupted,
+    );
+    let (state, effects) = request(state, now());
+    assert!(effects.is_empty());
+    let outcome = state
+        .batch_archive_outcome()
+        .expect("terminal morning outcome");
+    assert_eq!(
+        outcome.reason.map(BatchArchiveReason::as_str),
+        Some("runtime_state_unreadable")
+    );
+}
+
+#[test]
+fn no_save_session_rules_apply_to_morning() {
     let (state, _) = update(
         normal(&Fixture::selected()),
         Msg::RuntimeStateUnavailable {
@@ -683,21 +752,19 @@ fn no_save_rules_do_not_apply_to_a_configured_morning_run() {
         },
     );
     let view = state.view();
-    assert!(view.run_enabled);
-    assert!(view.archive_enabled);
+    assert!(!view.run_enabled);
+    assert!(!view.archive_enabled);
     let notice = state.runtime_state_notice().unwrap();
-    assert!(!notice.contains("Add URLs"), "{notice}");
-    assert_eq!(
-        view.runtime_state_unavailable_message.as_deref(),
-        Some(notice)
-    );
+    let view_notice = view.runtime_state_unavailable_message.as_deref().unwrap();
+    assert!(view_notice.starts_with(notice));
+    assert!(view_notice.contains("Add URLs"), "{view_notice}");
     let (_, effects) = update(
         state,
         Msg::PipelineRunRequested {
             scope: crate::PipelineRunScope::Full,
         },
     );
-    assert!(effects.contains(&Effect::PollAllSources));
+    assert!(effects.is_empty());
 }
 
 #[test]
@@ -1816,6 +1883,27 @@ fn migration_completes_when_completion_save_failed_and_startup_reconciles() {
             .disposition,
         PreviousArchiveDisposition::Replace { .. }
     ));
+}
+
+#[test]
+fn refusal_between_gate_and_publication_does_not_publish() {
+    let (state, intent) = request(normal(&Fixture::selected()), now());
+    let (state, _) = update(
+        state,
+        Msg::RuntimeStateReappeared {
+            message: "saved history reappeared".into(),
+        },
+    );
+    let (state, effects) = acknowledge(state, &intent);
+    assert!(
+        effects.is_empty(),
+        "the acknowledgement released publication"
+    );
+    assert_outcome(
+        &state,
+        BatchArchiveStatus::CycleFailed,
+        Some(BatchArchiveReason::RuntimeStateUnreadable),
+    );
 }
 
 #[test]

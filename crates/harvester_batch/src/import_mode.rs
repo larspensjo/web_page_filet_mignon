@@ -123,7 +123,7 @@ pub(crate) fn run_import_mode(
     let result_save_error = effect_runner.flush_results().err();
     let state = settle_import(state, &effect_runner);
     drop(effect_runner);
-    let state = apply_pending_persistence_notices(state, &msg_rx, true);
+    let state = apply_pending_persistence_notices(state, &msg_rx);
     crate::runner::print_persistence_notices(&state, true);
     if state.runtime_state_unavailable_notice().is_some() {
         return Ok(1);

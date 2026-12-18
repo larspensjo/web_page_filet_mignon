@@ -58,6 +58,10 @@ pub(super) fn finish_archive(
     timeout: Duration,
 ) -> ArchiveResult {
     let submitted_at = submission_time(state.batch_archive_previous_until_utc(), shutdown);
+    // The last dispatch can settle while a persistence refusal is still queued.
+    for message in rx.try_iter() {
+        reduce_and_dispatch(state, message, sink, observer);
+    }
     let mut interrupted = shutdown.load(Ordering::Relaxed);
     if interrupted {
         reduce_and_dispatch(state, Msg::BatchArchiveInterrupted, sink, observer);

@@ -108,7 +108,7 @@ impl AppState {
     }
 
     pub(crate) fn runtime_state_actions_blocked(&self) -> bool {
-        self.morning_archive.is_none() && self.runtime_state_unavailable_notice().is_some()
+        self.runtime_state_unavailable_notice().is_some()
     }
 
     pub(crate) fn withhold_runtime_saving(

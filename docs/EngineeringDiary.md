@@ -3102,3 +3102,11 @@ Change: A startup read grants the writer shared by the persistence worker and ba
 Lessons Learned: An empty in-memory list can be safe to use while a full-snapshot save from it would erase bytes on disk. A successful read of a blank file carries different evidence from an absent path.
 Prevention: Compare the original bytes after a Windows lock clears and after an injected read failure, exercise both save paths, and require a verified backup before recovery grants a writer.
 Refs: crates/harvester_io/src/blacklist_store.rs, unreadable_blacklist_never_overwritten, unparseable_blacklist_without_verified_backup_reports_recovery_failure, missing_blacklist_never_overwrites_a_file_that_appears
+
+## 2026-12-18 - Gate morning publication when history cannot be saved
+Type: Bug Fix
+Context: A morning run with an unreadable history could poll and publish an archive from an incomplete history.
+Change: The morning host skips polling when startup withholds saving. The publication gate and the intent-save acknowledgement report `runtime_state_unreadable` when they know about a refusal. A refusal after publication starts leaves the result intact.
+Lessons Learned: The work loop can settle while a persistence notice is queued. The pre-gate drain delivers every waiting message, so the gate also sees late facts such as a result-store failure.
+Prevention: `morning_refusal_after_loop_settles_before_gate_fails` exercises the drain, and `refusal_between_gate_and_publication_does_not_publish` exercises the acknowledgement re-check.
+Refs: crates/harvester_batch/src/runner/archive.rs, crates/harvester_core/src/update/morning.rs, no_save_morning_leaves_target_untouched, morning_refusal_before_gate_fails_with_runtime_state_unreadable, morning_refusal_after_loop_settles_before_gate_fails, refusal_between_gate_and_publication_does_not_publish, morning_refusal_after_publication_keeps_the_result

@@ -27,6 +27,7 @@ pub struct HostServices {
     pub(crate) build_runner: Box<RunnerBuilder>,
     pub(crate) install_interrupt: Box<dyn FnOnce(InterruptHandler)>,
     pub(crate) route_effects: Box<EffectRouter>,
+    pub(crate) on_morning_work_settled: Option<Box<dyn FnOnce()>>,
     pub(crate) watchdog_timeout: Duration,
 }
 
@@ -72,6 +73,7 @@ impl HostServices {
             build_runner: Box::new(build_runner),
             install_interrupt: Box::new(install_interrupt),
             route_effects: Box::new(EffectRunner::enqueue),
+            on_morning_work_settled: None,
             watchdog_timeout: NO_PROGRESS_TIMEOUT,
         }
     }
@@ -86,6 +88,13 @@ impl HostServices {
         route_effects: impl Fn(&EffectRunner, Vec<Effect>) + 'static,
     ) -> Self {
         self.route_effects = Box::new(route_effects);
+        self
+    }
+
+    /// Lets the contract host enqueue a reply after the work loop returns.
+    #[doc(hidden)]
+    pub fn with_morning_work_settled(mut self, callback: impl FnOnce() + 'static) -> Self {
+        self.on_morning_work_settled = Some(Box::new(callback));
         self
     }
 }

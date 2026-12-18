@@ -546,3 +546,8 @@ Consequences: The morning run is governed by 2026-12-13 "A morning run whose sav
 Decision: A session that did not read the domain block list at startup shall not save over it, and shall say so; a damaged list shall be kept as a verified copy before a new one replaces it. An unreadable block list shall not stop any work. Never overwrite a block list this session did not read.
 Context: A damaged list was erased without a backup, and a briefly locked one was emptied at the next save.
 Consequences: Extends 2026-12-18 "Saved history that could not be read shall never be overwritten" to the block list; that entry is not edited.
+
+## 2026-12-18 - A morning run also publishes nothing when its damaged history could not be kept safely
+Decision: A morning run whose saved history is damaged and could not be kept as a verified copy shall also publish nothing and report `runtime_state_unreadable`. Such a run may still record the portfolio's confirmation of the previous archive, which does not depend on the history. Never publish from a history that could not be read or kept.
+Context: Both cases leave the run without its history, and recording a confirmation the portfolio already gave loses nothing.
+Consequences: Refines 2026-12-13 "A morning run whose saved history cannot be read publishes nothing"; that entry is not edited.

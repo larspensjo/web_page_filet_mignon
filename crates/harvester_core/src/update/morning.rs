@@ -281,6 +281,7 @@ pub(super) fn record_saved(
     save_id: u64,
     result: Result<(), String>,
 ) -> Vec<Effect> {
+    let runtime_state_withheld = state.runtime_state_unavailable_notice().is_some();
     let Some(morning) = state.morning_archive.as_mut() else {
         return Vec::new();
     };
@@ -324,9 +325,16 @@ pub(super) fn record_saved(
             },
             saved,
         ) => {
-            if morning.interrupted {
+            let blocked = if morning.interrupted {
+                Some(Reason::Interrupted)
+            } else if runtime_state_withheld {
+                Some(Reason::RuntimeStateUnreadable)
+            } else {
+                None
+            };
+            if let Some(reason) = blocked {
                 result.status = Status::CycleFailed;
-                result.reason = Some(Reason::Interrupted);
+                result.reason = Some(reason);
                 result.left_out.clear();
                 morning.outcome = Some(result);
             } else if !saved {
@@ -398,6 +406,7 @@ pub(super) fn request(
     let (sources_scanned, failed_sources) = state.batch_archive_poll_counts();
     let facts = GateFacts {
         interrupted: morning.interrupted,
+        runtime_state_withheld: state.runtime_state_unavailable_notice().is_some(),
         result_store_refused: state.result_store_failure().is_some(),
         readiness: state.startup_readiness(),
         quota_halted: state.model_dispatch_halt_kind().is_some(),

@@ -378,9 +378,9 @@ remain recorded because they have no date by which to age out.
 
 The morning run logs and prints each failed source before the result line.
 The byte-exact [formatter fixtures](../crates/harvester_batch/tests/fixtures/result_line/)
-cover `exported` with two omissions, `cycle_failed` with `quota_halted`,
-and `nothing_new` with an omission. Each file is one UTF-8 line with no
-BOM and a trailing LF.
+cover `exported` with two omissions, `cycle_failed` with `quota_halted`
+or `runtime_state_unreadable`, and `nothing_new` with an omission. Each
+file is one UTF-8 line with no BOM and a trailing LF.
 
 For `exported`, a results flush failure supplies `results_not_saved` only when
 the reason is still null. An earlier `checkpoint_not_saved` or `export_ack_lost`
@@ -390,12 +390,15 @@ reason takes precedence.
 | --- | --- | --- |
 | 0 | `exported` | Archive published. After a failed completion save, the next run reconciles the publication if it can read the saved intent. |
 | 10 | `nothing_new` | No selected documents. The target, sidecar and desktop checkpoint stay in place. The per-target record marks any reported articles as left out. |
-| 20 | `cycle_failed` | A run-level failure held back publication. A failed checkpoint load at startup reports `record_unreadable`. A failed startup or nothing-new record save reports `record_not_saved`. The later gate checks `interrupted`, `result_store_unavailable`, `saved_results_unavailable`, `quota_halted`, then `total_failure` of source polls. |
+| 20 | `cycle_failed` | A run-level failure held back publication. The ordered gate checks `interrupted`, `runtime_state_unreadable`, `result_store_unavailable`, `saved_results_unavailable`, `quota_halted`, then `total_failure` of source polls. |
 | 21 | `export_failed` | The new archive was not published. A failed intent save reports `record_not_saved`. |
 | 22 | `locked` | Another host holds the output folder lock. |
 | 23 | `update_failed` | The morning launcher could not prepare the checkout. Reasons include `no_morning_branch`, `morning_not_on_main`, `clone_failed`, `checkout_foreign`, `checkout_dirty`, `checkout_diverged`, and `fast_forward_failed`. |
 | 24 | `build_failed` | The morning launcher could not build or start the executable. Reasons are `cargo_failed`, `binary_missing`, and `child_start_failed`. |
 | 2 | `usage_error` | The arguments, stored OpenAI key or initial window are unusable. The launcher uses `invalid_arguments` or `invalid_archive_out` for argument refusals. |
+
+A failed checkpoint load at startup reports `record_unreadable`. A failed
+startup or nothing-new record save reports `record_not_saved`.
 
 The morning launcher emits the lines for exit codes 23 and 24, and for its own
 argument refusals. The batch executable keeps its existing exit codes.

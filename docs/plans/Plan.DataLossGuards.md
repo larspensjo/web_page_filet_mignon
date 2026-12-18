@@ -431,6 +431,11 @@ documents and code name the behaviour, never these IDs.
   target and sidecar untouched.
 - **MR2** It ends `cycle_failed` (exit 20) with reason `runtime_state_unreadable`, and the reason
   table lists that reason.
+- **MR3** (follow-up, approved 2026-12-18) If the runtime-state file appears before the first
+  save after a `Missing` start and the host handles the refusal before the gate or before the
+  intent acknowledgement releases publication, the morning run fails with `runtime_state_unreadable`
+  and leaves the target and sidecar untouched. A refusal that reaches the host after publication
+  has started leaves the published result intact, and batch prints the notice.
 
 ### Last-good copies (LG): Phase 7, NEEDS LARS, optional
 
@@ -1506,6 +1511,12 @@ portfolio workflow, other exit-code changes, or the last-good copies. Phase 6 st
 its own go from the Orchestrator, and needs Phase 3 (the typed startup read) and Phase 4 first.
 Until it ships, the morning run behaves as described in "The morning run with unreadable runtime
 state before Phase 6".
+
+**2026-12-18 — Phase 6 verification as committed.** Lars gave the go directly. With the machine
+checked quiet (no other build, CPU 11 %), `cargo test --workspace` (14:00–14:02) passed 1,728
+tests, 0 failed, with all seven timing tests run. `-p harvester_ui` 13 passed; clippy for the root
+and `-p harvester_ui` and fmt are clean. Not tried: a real morning run with an unreadable history
+(agents never run launchers).
 
 ### Phase 7: NEEDS LARS, optional. Last-good runtime-state copies (LG1-LG3; D6)
 

@@ -417,6 +417,7 @@ pub enum BatchArchiveReason {
     RecordUnreadable,
     RecordNotSaved,
     Interrupted,
+    RuntimeStateUnreadable,
     ResultStoreUnavailable,
     SavedResultsUnavailable,
     QuotaHalted,
@@ -432,6 +433,7 @@ impl BatchArchiveReason {
             Self::RecordUnreadable => "record_unreadable",
             Self::RecordNotSaved => "record_not_saved",
             Self::Interrupted => "interrupted",
+            Self::RuntimeStateUnreadable => "runtime_state_unreadable",
             Self::ResultStoreUnavailable => "result_store_unavailable",
             Self::SavedResultsUnavailable => "saved_results_unavailable",
             Self::QuotaHalted => "quota_halted",
@@ -467,6 +469,7 @@ pub struct BatchArchiveOutcome {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct GateFacts {
     pub interrupted: bool,
+    pub runtime_state_withheld: bool,
     pub result_store_refused: bool,
     pub readiness: StartupReadinessStatus,
     pub quota_halted: bool,
@@ -478,6 +481,8 @@ pub(crate) fn morning_block_reason(facts: GateFacts) -> Option<BatchArchiveReaso
     use BatchArchiveReason as R;
     if facts.interrupted {
         Some(R::Interrupted)
+    } else if facts.runtime_state_withheld {
+        Some(R::RuntimeStateUnreadable)
     } else if facts.result_store_refused {
         Some(R::ResultStoreUnavailable)
     } else if facts.readiness != StartupReadinessStatus::Ready {

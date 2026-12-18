@@ -2,14 +2,14 @@ use crate::replay_support::{canned_prompt_kind, routing_canned_provider};
 use harvester_batch::{Args, HostServices, InterruptHandler};
 use harvester_core::{
     morning_archive::{target_key, CheckpointWrite},
-    AiAvailability, Effect, Msg,
+    AiAvailability, AppState, Effect, Msg, PersistenceSnapshot, RuntimeStateFailure,
 };
 use harvester_io::{
     archive_publication::PublishStep,
     credentials::{decode_blob, CredentialEntry, DecodedBlob, KeyReadOutcome, StoredKeyReads},
     host_bootstrap::{build_effect_runner_with_provider, llm_quota_limits_from_engine},
-    load_briefing_checkpoint, save_briefing_checkpoint, FileWriteObserver, NoOpPlatformHandler,
-    PersistenceWorker,
+    load_briefing_checkpoint, load_runtime_state, save_briefing_checkpoint, FileWriteObserver,
+    NoOpPlatformHandler, NoOpRuntimePersistenceSink, PersistenceWorker,
 };
 use openai_provider_kit::{LlmError, LlmProvider, LlmRequest, LlmResponse};
 use serde_json::Value;
@@ -27,6 +27,8 @@ pub const CHILD_MARKER: &str = "HARVESTER_ARCHIVE_CONTRACT_ARGS";
 pub const SINCE: &str = "2026-09-18T00:00:00.123Z";
 const URL: &str = "https://carry-over.synthetic/article-0";
 const CHECKPOINT: &str = ".briefing_checkpoint.ron";
+const HISTORY_SEED: &str = "fixture-history-seed.ron";
+const REAPPEARED_HISTORY: &[u8] = b"(links_in_store: true)\n";
 const PREFIX: &str = "HARVESTER_RESULT ";
 pub const OTHER_TARGET: &str = "other-target-archive.md";
 
@@ -72,6 +74,23 @@ impl Fixture {
             format!(r#"(completed: [(url: "{URL}", tokens: Some(417), bytes: None, fetched_utc: Some("2026-09-20T09:15:00Z"))])"#),
         ).unwrap();
         fixture
+    }
+
+    pub fn with_missing_history_and_article() -> Self {
+        let fixture = Self::with_article();
+        fs::rename(
+            fixture.output.join(".harvester_state.ron"),
+            fixture.output.join(HISTORY_SEED),
+        )
+        .unwrap();
+        fixture
+    }
+
+    pub fn assert_runtime_state_reappearance_untouched(&self) {
+        assert_eq!(
+            fs::read(self.output.join(".harvester_state.ron")).unwrap(),
+            REAPPEARED_HISTORY
+        );
     }
 
     pub fn seed_target(&self, since: &str, until: &str) -> String {
@@ -320,7 +339,7 @@ fn read_stream(mut file: File) -> String {
 
 pub struct Run {
     code: Option<i32>,
-    stdout: String,
+    pub stdout: String,
     stderr: String,
     engine_log: String,
     pub elapsed: Duration,
@@ -440,6 +459,8 @@ impl ContractFixture for HostServices {
         let routing_mode = mode.clone();
         let failing_record_reply = Arc::new(Mutex::new(None::<mpsc::Sender<Msg>>));
         let router_reply = Arc::clone(&failing_record_reply);
+        let settled_refusal = Arc::new(Mutex::new(None));
+        let on_work_settled = Arc::clone(&settled_refusal);
         let services = HostServices::with_adapters(
             move || canned_keys(&key_mode),
             move |paths, args, tx, _keys, defaults, writers| {
@@ -450,11 +471,56 @@ impl ContractFixture for HostServices {
                 if mode.ends_with("-record-failure") {
                     *failing_record_reply.lock().unwrap() = Some(tx.clone());
                 }
+                if mode == "runtime-recovery-failure" {
+                    // The I/O tests cover the failed backup itself. Send its startup outcome
+                    // through the host's normal reducer inbox without filesystem permissions.
+                    tx.send(Msg::RuntimeStateUnavailable {
+                        file: ".harvester_state.ron".into(),
+                        cause: RuntimeStateFailure::RecoveryFailed {
+                            parse_error: "fixture damaged state".into(),
+                            backup_error: "fixture backup refused".into(),
+                        },
+                    })
+                    .unwrap();
+                }
+                let runtime_refusal = mode.starts_with("runtime-refusal-");
+                if runtime_refusal {
+                    let seed =
+                        load_runtime_state(&paths.output_dir.join(HISTORY_SEED), &paths.output_dir)
+                            .unwrap();
+                    // Give the run a publishable article while the real writer starts Missing.
+                    tx.send(Msg::RestoreCompletedJobs(seed.snapshot.jobs))
+                        .unwrap();
+                }
+                let refuse = matches!(
+                    mode.as_str(),
+                    "runtime-refusal-before-gate" | "runtime-refusal-after-loop-settles"
+                )
+                .then(|| {
+                    let writer = writers.runtime.as_ref().unwrap().clone();
+                    let state_path = paths.state_path.clone();
+                    let tx = tx.clone();
+                    move || {
+                        fs::write(&state_path, REAPPEARED_HISTORY).unwrap();
+                        let snapshot = PersistenceSnapshot::capture(&AppState::new());
+                        let result =
+                            writer.publish(&snapshot, |notice| tx.send(notice.into()).unwrap());
+                        assert!(result
+                            .unwrap_err()
+                            .contains("runtime state appeared after startup"));
+                    }
+                });
+                let before_gate = if mode == "runtime-refusal-after-loop-settles" {
+                    *settled_refusal.lock().unwrap() = refuse;
+                    None
+                } else {
+                    refuse
+                };
                 let (io_tx, io_rx) = mpsc::channel();
                 let forward_mode = mode.clone();
                 let forward_interrupt = Arc::clone(&interrupt);
                 thread::spawn(move || {
-                    forward_replies(io_rx, tx, &forward_mode, &forward_interrupt)
+                    forward_replies(io_rx, tx, &forward_mode, &forward_interrupt, before_gate)
                 });
                 let provider = Arc::new(ContractProvider {
                     canned: routing_canned_provider(URL, 5),
@@ -485,7 +551,12 @@ impl ContractFixture for HostServices {
                     defaults,
                     provider,
                     Box::new(NoOpPlatformHandler),
-                    Box::new(PersistenceWorker::new(writers, paths.state_path.clone())),
+                    if runtime_refusal {
+                        // The fixture picks the first save boundary in either order.
+                        Box::new(NoOpRuntimePersistenceSink)
+                    } else {
+                        Box::new(PersistenceWorker::new(writers, paths.state_path.clone()))
+                    },
                     file_observer,
                 );
                 if mode == "cycle-disconnected" || flush_fails {
@@ -495,6 +566,7 @@ impl ContractFixture for HostServices {
                     }));
                 }
                 let checkpoint = paths.briefing_checkpoint_path.clone();
+                let state_path = paths.state_path.clone();
                 runner = runner.with_archive_publication_observer(Arc::new(move |step| {
                     if step == PublishStep::KeptPrevious && mode == "slow-publication" {
                         thread::sleep(Duration::from_millis(2_750));
@@ -531,6 +603,16 @@ impl ContractFixture for HostServices {
                         );
                         append_event(&order, "rename");
                     }
+                    if step == PublishStep::ReplacedTarget
+                        && mode == "runtime-refusal-after-publication"
+                    {
+                        fs::copy(
+                            &target,
+                            state_path.with_file_name("published-archive-bytes"),
+                        )
+                        .unwrap();
+                        fs::write(&state_path, REAPPEARED_HISTORY).unwrap();
+                    }
                 }));
                 Ok((
                     runner,
@@ -542,6 +624,11 @@ impl ContractFixture for HostServices {
         );
         services
             .with_watchdog_timeout(Duration::from_secs(2))
+            .with_morning_work_settled(move || {
+                if let Some(refuse) = on_work_settled.lock().unwrap().take() {
+                    refuse();
+                }
+            })
             .with_effect_router(move |runner, effects| {
                 let effects = effects
                     .into_iter()
@@ -635,6 +722,7 @@ fn forward_replies(
     tx: mpsc::Sender<Msg>,
     mode: &str,
     interrupt: &Mutex<Option<InterruptHandler>>,
+    mut before_gate: Option<impl FnOnce()>,
 ) {
     for msg in rx {
         if mode == "startup-disconnected"
@@ -669,6 +757,11 @@ fn forward_replies(
         };
         if mode == "interrupt-before" && matches!(msg, Msg::PollStarted { .. }) {
             interrupt.lock().unwrap().as_ref().unwrap()();
+        }
+        if matches!(msg, Msg::AllSourcesPollEnded) {
+            if let Some(refuse) = before_gate.take() {
+                refuse();
+            }
         }
         if tx.send(msg).is_err() {
             return;

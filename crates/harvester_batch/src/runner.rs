@@ -330,14 +330,14 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
         };
         if let Some(result) = startup_outcome {
             let _ = drain_and_persist(&paths, &state, effect_runner, &writers, None);
-            state = apply_pending_persistence_notices(state, &msg_rx, false);
+            state = apply_pending_persistence_notices(state, &msg_rx);
             print_persistence_notices(&state, true);
             return Ok(result.into());
         }
     }
     if let Err(error) = startup_result {
         drop(effect_runner);
-        state = apply_pending_persistence_notices(state, &msg_rx, true);
+        state = apply_pending_persistence_notices(state, &msg_rx);
         if state.runtime_state_unavailable_notice().is_some() {
             print_persistence_notices(&state, true);
             return Ok(HostOutcome::Plain(1));
@@ -366,27 +366,33 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
             }
         };
     let (archive_result, plain_cycle_result) = if let Some(target) = args.archive_out.as_deref() {
-        reduce_and_dispatch(
-            &mut state,
-            Msg::PipelineRunRequested {
-                scope: harvester_core::PipelineRunScope::Full,
-            },
-            &mut effect_sink,
-            &mut reducer_observer,
-        );
-        let dispatched = run_dispatch_loop_with_state_observer(
-            &mut state,
-            &msg_rx,
-            &mut effect_sink,
-            &mut reducer_observer,
-            &shutdown_flag,
-            DispatchLoopOptions {
-                drain_on_interrupt: true,
-                watchdog_timeout: services.watchdog_timeout,
-                ..DispatchLoopOptions::default()
-            },
-            Some(&mut progress),
-        );
+        let cycle_started = state.runtime_state_unavailable_notice().is_none();
+        let dispatched = if cycle_started {
+            reduce_and_dispatch(
+                &mut state,
+                Msg::PipelineRunRequested {
+                    scope: harvester_core::PipelineRunScope::Full,
+                },
+                &mut effect_sink,
+                &mut reducer_observer,
+            );
+            run_dispatch_loop_with_state_observer(
+                &mut state,
+                &msg_rx,
+                &mut effect_sink,
+                &mut reducer_observer,
+                &shutdown_flag,
+                DispatchLoopOptions {
+                    drain_on_interrupt: true,
+                    watchdog_timeout: services.watchdog_timeout,
+                    ..DispatchLoopOptions::default()
+                },
+                Some(&mut progress),
+            )
+            .map(Some)
+        } else {
+            Ok(None)
+        };
         let failures = state.batch_archive_source_failures();
         if !failures.is_empty() {
             progress.suspend_for_output();
@@ -394,7 +400,12 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
         }
         let mut result = match dispatched {
             Ok(outcome) => {
-                after_dispatch(outcome, &state, &mut progress);
+                if let Some(outcome) = outcome {
+                    after_dispatch(outcome, &state, &mut progress);
+                    if let Some(on_work_settled) = services.on_morning_work_settled {
+                        on_work_settled();
+                    }
+                }
                 archive::finish_archive(
                     &mut state,
                     target,
@@ -416,7 +427,7 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
                 archive::cycle_failure(&state, reason)
             }
         };
-        result.cost_microdollars = Some(state.llm_quota().usage.cost_microdollars);
+        result.cost_microdollars = cycle_started.then(|| state.llm_quota().usage.cost_microdollars);
         (Some(result), Ok(()))
     } else {
         let cycle_result = execute_cycle_with_sink(
@@ -440,7 +451,7 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
         drop(effect_runner);
         None
     };
-    state = apply_pending_persistence_notices(state, &msg_rx, !morning);
+    state = apply_pending_persistence_notices(state, &msg_rx);
     if state.runtime_state_unavailable_notice().is_none() {
         plain_cycle_result?;
     }
@@ -498,12 +509,13 @@ pub(crate) fn print_persistence_notices(state: &AppState, summary: bool) {
 pub(crate) fn apply_pending_persistence_notices(
     mut state: AppState,
     msg_rx: &mpsc::Receiver<Msg>,
-    include_runtime_refusals: bool,
 ) -> AppState {
     // The writer can report its first refusal after the work loop has settled.
     for msg in msg_rx.try_iter().filter(|msg| {
-        matches!(msg, Msg::BlacklistNotice { .. })
-            || (include_runtime_refusals && matches!(msg, Msg::RuntimeStateReappeared { .. }))
+        matches!(
+            msg,
+            Msg::BlacklistNotice { .. } | Msg::RuntimeStateReappeared { .. }
+        )
     }) {
         state = harvester_core::update(state, msg).0;
     }
