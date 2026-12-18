@@ -164,13 +164,21 @@ impl AppState {
             unfinished_work,
             reprocess_notice,
             runtime_state_unavailable_message,
-            checkpoint_status_message: self
-                .briefing_checkpoint_status_message
-                .clone()
-                .or_else(|| self.briefing_checkpoint_notice.clone())
-                .or_else(|| self.runtime_state_notice.clone()),
+            checkpoint_status_message: self.checkpoint_status_with_blacklist_notice(),
             llm_quota: crate::build_llm_quota_view(self.llm_quota()),
             right_pane: self.build_right_pane_view(),
+        }
+    }
+
+    fn checkpoint_status_with_blacklist_notice(&self) -> Option<String> {
+        let status = self
+            .briefing_checkpoint_status_message
+            .as_deref()
+            .or(self.briefing_checkpoint_notice.as_deref())
+            .or(self.runtime_state_notice.as_deref());
+        match (status, self.blacklist_notice()) {
+            (Some(status), Some(notice)) => Some(format!("{status} {notice}")),
+            (status, notice) => status.or(notice).map(str::to_owned),
         }
     }
 

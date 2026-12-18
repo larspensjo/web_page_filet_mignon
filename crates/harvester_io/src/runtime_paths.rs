@@ -33,6 +33,13 @@ impl RuntimePaths {
         crate::load_runtime_state(&self.state_path, &self.output_dir)
     }
 
+    pub fn read_startup(&self) -> crate::StartupPersistence {
+        crate::StartupPersistence {
+            runtime: self.read_runtime(),
+            blacklist: crate::load_blacklist(&self.blacklist_path),
+        }
+    }
+
     /// Build RuntimePaths from explicit base directories.
     pub fn new(
         output_dir: PathBuf,

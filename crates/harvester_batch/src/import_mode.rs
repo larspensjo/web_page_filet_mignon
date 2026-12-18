@@ -1,7 +1,7 @@
 use crate::cli::Args;
 use crate::no_progress::{pipeline_operation, NoProgressWatchdog};
 use crate::runner::{
-    apply_pending_runtime_refusals, apply_signal_candidate_selection_settings,
+    apply_pending_persistence_notices, apply_signal_candidate_selection_settings,
     batch_host_llm_defaults, exit_code_with_shutdown, should_log_batch_msg, summarize_batch_msg,
     CycleOutcome, CycleStartWorkReporter, DispatchLoopOptions, MAX_DISPATCH_INBOX_BATCH,
 };
@@ -56,16 +56,16 @@ pub(crate) fn run_import_mode(
     build_runner: Box<RunnerBuilder>,
 ) -> Result<i32, String> {
     engine_info!("[import] Starting import mode");
-    let runtime = paths.read_runtime();
-    let writer = runtime.as_ref().ok().map(|s| s.writer.clone());
+    let persistence = paths.read_startup();
+    let writers = persistence.writers();
 
     let (msg_tx, msg_rx) = mpsc::channel::<Msg>();
     let mut state = AppState::new();
     state.set_llm_max_in_flight(args.llm_concurrency);
     apply_signal_candidate_selection_settings(&mut state, args);
 
-    let (state, startup) = hydrate_import_state(state, paths, runtime);
-    crate::runner::print_runtime_notice(&state, false);
+    let (state, startup) = hydrate_import_state(state, paths, persistence);
+    crate::runner::print_persistence_notices(&state, false);
     if state.runtime_state_unavailable_notice().is_some() {
         return Ok(1);
     }
@@ -76,7 +76,7 @@ pub(crate) fn run_import_mode(
         msg_tx,
         keys,
         &batch_host_llm_defaults(),
-        writer,
+        writers,
     )?;
     let mut state = crate::runner::apply_llm_availability(state, availability);
     effect_runner.enqueue(startup);
@@ -123,8 +123,8 @@ pub(crate) fn run_import_mode(
     let result_save_error = effect_runner.flush_results().err();
     let state = settle_import(state, &effect_runner);
     drop(effect_runner);
-    let state = apply_pending_runtime_refusals(state, &msg_rx);
-    crate::runner::print_runtime_notice(&state, true);
+    let state = apply_pending_persistence_notices(state, &msg_rx, true);
+    crate::runner::print_persistence_notices(&state, true);
     if state.runtime_state_unavailable_notice().is_some() {
         return Ok(1);
     }
@@ -416,7 +416,7 @@ mod tests {
     #[test]
     fn import_recovery_save_is_reducer_emitted_before_arrivals() {
         let (_dir, paths) = import_fixture();
-        let (state, effects) = hydrate_import_state(AppState::new(), &paths, paths.read_runtime());
+        let (state, effects) = hydrate_import_state(AppState::new(), &paths, paths.read_startup());
         assert_eq!(state.batch_observation().imports_completed, 0);
         assert!(!effects
             .iter()
@@ -441,19 +441,16 @@ mod tests {
     #[test]
     fn import_merged_save_keeps_pending_intake_view_settings_and_recovery_marker() {
         let (_dir, paths) = import_fixture();
-        let runtime = paths.read_runtime();
-        let worker = PersistenceWorker::new(
-            Some(runtime.as_ref().unwrap().writer.clone()),
-            paths.state_path.clone(),
-            paths.blacklist_path.clone(),
-        );
+        let persistence = paths.read_startup();
+        assert!(persistence.runtime.is_ok());
+        let worker = PersistenceWorker::new(persistence.writers(), paths.state_path.clone());
         let runner = EffectRunner::new(
             paths.clone(),
             mpsc::channel().0,
             Box::new(NoOpPlatformHandler),
             Box::new(worker),
         );
-        let (state, startup) = hydrate_import_state(AppState::new(), &paths, runtime);
+        let (state, startup) = hydrate_import_state(AppState::new(), &paths, persistence);
         runner.enqueue(
             startup
                 .into_iter()
@@ -534,7 +531,7 @@ mod tests {
     #[test]
     fn import_does_not_admit_restored_history_to_processing() {
         let (_dir, paths) = import_fixture();
-        let (state, _) = hydrate_import_state(AppState::new(), &paths, paths.read_runtime());
+        let (state, _) = hydrate_import_state(AppState::new(), &paths, paths.read_startup());
         assert!(
             state.ordered_completed_job_urls_snapshot().is_empty(),
             "restored corpus admitted to import processing"

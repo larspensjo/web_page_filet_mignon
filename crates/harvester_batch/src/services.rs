@@ -6,7 +6,7 @@ use harvester_io::{
         build_effect_runner, read_startup_key_outcomes, EffectRunnerBuild, HostKeys,
         HostLlmDefaults,
     },
-    EffectRunner, NoOpPlatformHandler, PersistenceWorker, RuntimePaths,
+    EffectRunner, NoOpPlatformHandler, PersistenceWorker, PersistenceWriters, RuntimePaths,
 };
 use std::{sync::mpsc, time::Duration};
 
@@ -17,7 +17,7 @@ pub(crate) type RunnerBuilder = dyn FnOnce(
     mpsc::Sender<Msg>,
     HostKeys,
     &HostLlmDefaults,
-    Option<std::sync::Arc<harvester_io::RuntimeStateWriter>>,
+    PersistenceWriters,
 ) -> Result<EffectRunnerBuild, String>;
 type EffectRouter = dyn Fn(&EffectRunner, Vec<Effect>);
 
@@ -38,18 +38,14 @@ impl HostServices {
     pub(crate) fn with_stored_access(access: Option<StoredKeyAccess>) -> Self {
         Self::with_adapters(
             move || read_startup_key_outcomes(access.as_ref(), read_host_keys),
-            |paths, args, tx, keys, defaults, writer| {
+            |paths, args, tx, keys, defaults, writers| {
                 build_effect_runner(
                     paths,
                     tx,
                     args.llm_concurrency,
                     defaults,
                     Box::new(NoOpPlatformHandler),
-                    Box::new(PersistenceWorker::new(
-                        writer,
-                        paths.state_path.clone(),
-                        paths.blacklist_path.clone(),
-                    )),
+                    Box::new(PersistenceWorker::new(writers, paths.state_path.clone())),
                     keys,
                     crate::runner::BATCH_AI_DISABLED_WARNING,
                 )
@@ -66,7 +62,7 @@ impl HostServices {
                 mpsc::Sender<Msg>,
                 HostKeys,
                 &HostLlmDefaults,
-                Option<std::sync::Arc<harvester_io::RuntimeStateWriter>>,
+                PersistenceWriters,
             ) -> Result<EffectRunnerBuild, String>
             + 'static,
         install_interrupt: impl FnOnce(InterruptHandler) + 'static,

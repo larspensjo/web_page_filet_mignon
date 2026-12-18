@@ -838,15 +838,16 @@ fn runtime_refusal_services(timing: RefusalTiming) -> HostServices {
             openai: KeyReadOutcome::NotRequested,
             brave: KeyReadOutcome::NotRequested,
         },
-        move |paths, args, tx, keys, defaults, writer| {
-            assert!(writer.is_some());
+        move |paths, args, tx, keys, defaults, writers| {
+            assert!(writers.runtime.is_some());
             assert!(!paths.state_path.exists());
             std::fs::write(&paths.state_path, RESTORED_HISTORY).unwrap();
             if matches!(timing, RefusalTiming::BeforeRunRequest) {
                 // The startup inbox gets the writer's refusal before the host
                 // can enqueue PipelineRunRequested or start the worker.
                 let snapshot = harvester_core::PersistenceSnapshot::capture(&AppState::new());
-                assert!(writer
+                assert!(writers
+                    .runtime
                     .as_ref()
                     .unwrap()
                     .publish(&snapshot, |notice| tx.send(notice.into()).unwrap())
@@ -854,11 +855,7 @@ fn runtime_refusal_services(timing: RefusalTiming) -> HostServices {
             }
             let sink: Box<dyn RuntimePersistenceSink> =
                 if matches!(timing, RefusalTiming::PersistenceWorker) {
-                    Box::new(PersistenceWorker::new(
-                        writer,
-                        paths.state_path.clone(),
-                        paths.blacklist_path.clone(),
-                    ))
+                    Box::new(PersistenceWorker::new(writers, paths.state_path.clone()))
                 } else {
                     Box::new(NoOpRuntimePersistenceSink)
                 };
@@ -1231,6 +1228,38 @@ fn make_checkpoint_test_paths(temp_dir: &TempDir) -> RuntimePaths {
 }
 
 #[test]
+fn unreadable_blacklist_never_overwritten() {
+    let dir = TempDir::new().unwrap();
+    let paths = make_checkpoint_test_paths(&dir);
+    let before =
+        br#"(domains: {"example.com": (strikes: 3, total_failures: 3, cooldown_streak: 1)})"#;
+    std::fs::write(&paths.blacklist_path, before).unwrap();
+    let read = harvester_io::read_blacklist(
+        &paths.blacklist_path,
+        |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "injected lock",
+            ))
+        },
+        |_| {},
+    );
+    let persistence = StartupPersistence {
+        runtime: paths.read_runtime(),
+        blacklist: read,
+    };
+    persist_final_cycle_state(&persistence.writers(), &paths, &AppState::new(), None);
+    assert!(
+        std::fs::read(&paths.blacklist_path).unwrap() == before,
+        "unreadable start overwrote the domain block list"
+    );
+    assert!(
+        paths.state_path.exists(),
+        "blacklist failure blocked runtime saving"
+    );
+}
+
+#[test]
 fn batch_final_save_after_unreadable_start_keeps_bytes() {
     let dir = TempDir::new().unwrap();
     let paths = make_checkpoint_test_paths(&dir);
@@ -1239,7 +1268,13 @@ fn batch_final_save_after_unreadable_start_keeps_bytes() {
         (url:"https://example.com/b",tokens:None,bytes:None)],
         pending_intake:["https://example.com/pending"],links_in_store:true)"#;
     std::fs::write(&paths.state_path, bytes).unwrap();
-    persist_final_cycle_state(None, &paths, &AppState::new(), None);
+    let writers = PersistenceWriters {
+        runtime: None,
+        blacklist: harvester_io::load_blacklist(&paths.blacklist_path)
+            .unwrap()
+            .writer(),
+    };
+    persist_final_cycle_state(&writers, &paths, &AppState::new(), None);
     assert!(paths.blacklist_path.exists());
     assert!(
         std::fs::read(&paths.state_path).unwrap() == bytes,
@@ -1253,7 +1288,8 @@ fn cycle_persistence_clears_consumed_pending_intake() {
     let paths = make_checkpoint_test_paths(&temp_dir);
     let stale = vec!["https://example.invalid/stale".to_string()];
     for with_observer in [false, true] {
-        let writer = paths.read_runtime().unwrap().writer;
+        let writers = paths.read_startup().writers();
+        let writer = writers.runtime.as_ref().unwrap();
         let mut snapshot = harvester_core::PersistenceSnapshot::capture(&AppState::new());
         snapshot.pending_intake = stale.clone();
         writer
@@ -1261,7 +1297,7 @@ fn cycle_persistence_clears_consumed_pending_intake() {
             .expect("seed pending intake");
         let observer: harvester_io::FileWriteObserver = std::sync::Arc::new(|_, _, _| {});
         persist_final_cycle_state(
-            Some(&writer),
+            &writers,
             &paths,
             &AppState::new(),
             with_observer.then_some(&observer),

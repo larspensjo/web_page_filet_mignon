@@ -375,7 +375,10 @@ fn carry_over_replay_preserves_restored_state_seen_sets_and_paid_results() {
     let (mut state, effects) = harvester_io::host_bootstrap::prepare_desktop_startup_state(
         harvester_core::AppState::new(),
         &paths,
-        Ok(runtime),
+        harvester_io::StartupPersistence {
+            runtime: Ok(runtime),
+            blacklist: harvester_io::load_blacklist(&paths.blacklist_path),
+        },
         3,
         None,
         None,

@@ -251,7 +251,7 @@ fn restart(paths: &RuntimePaths) -> AppState {
     let (mut state, effects) = prepare_desktop_startup_state(
         AppState::new(),
         paths,
-        paths.read_runtime(),
+        paths.read_startup(),
         3,
         Some(harvester_core::AiAvailability::Unavailable {
             reason: harvester_core::AiUnavailableReason::MissingApiKey,
@@ -307,12 +307,8 @@ fn restart(paths: &RuntimePaths) -> AppState {
 fn post_run_and_real_keyless_restart_export_identical_effects_and_archive_bytes() {
     let (_dir, paths) = corpus();
     let (state, records) = canned_run(&paths);
-    let writer = paths.read_runtime().unwrap().writer;
-    let mut worker = PersistenceWorker::new(
-        Some(writer.clone()),
-        paths.state_path.clone(),
-        paths.blacklist_path.clone(),
-    );
+    let writers = paths.read_startup().writers();
+    let mut worker = PersistenceWorker::new(writers, paths.state_path.clone());
     worker.enqueue(harvester_core::PersistenceSnapshot::capture(&state));
     worker.shutdown();
     save_briefing_checkpoint(
@@ -358,12 +354,8 @@ fn post_run_and_real_keyless_restart_export_identical_effects_and_archive_bytes(
 fn startup_keyless_metadata_loads_saved_overlays_and_hashes_before_checkpoint() {
     let (_dir, paths) = corpus();
     let (state, records) = canned_run(&paths);
-    let writer = paths.read_runtime().unwrap().writer;
-    let mut worker = PersistenceWorker::new(
-        Some(writer.clone()),
-        paths.state_path.clone(),
-        paths.blacklist_path.clone(),
-    );
+    let writers = paths.read_startup().writers();
+    let mut worker = PersistenceWorker::new(writers, paths.state_path.clone());
     worker.enqueue(harvester_core::PersistenceSnapshot::capture(&state));
     worker.shutdown();
     save_briefing_checkpoint(
@@ -494,12 +486,9 @@ fn optional_view_fields_load_old_state_and_new_state_is_readable_by_old_reader()
 fn worker_shutdown_flushes_latest_tab_and_selection_and_geometry_save_preserves_them() {
     let dir = tempfile::tempdir().unwrap();
     let paths = RuntimePaths::with_defaults(dir.path().to_path_buf());
-    let writer = paths.read_runtime().unwrap().writer;
-    let mut worker = PersistenceWorker::new(
-        Some(writer.clone()),
-        paths.state_path.clone(),
-        paths.blacklist_path.clone(),
-    );
+    let writers = paths.read_startup().writers();
+    let writer = writers.runtime.as_ref().unwrap().clone();
+    let mut worker = PersistenceWorker::new(writers, paths.state_path.clone());
     let mut state = update(
         AppState::new(),
         Msg::RestoreCompletedJobs(vec![harvester_core::CompletedJobSnapshot {

@@ -41,9 +41,8 @@ fn runner_with_receiver(base: &Path) -> (EffectRunner, mpsc::Receiver<Msg>) {
     let paths = make_test_runtime_paths(base);
     let platform_handler = Box::new(NoOpPlatformHandler);
     let persistence_sink = Box::new(PersistenceWorker::new(
-        Some(paths.read_runtime().unwrap().writer),
+        paths.read_startup().writers(),
         paths.state_path.clone(),
-        paths.blacklist_path.clone(),
     ));
     (
         EffectRunner::new(paths, tx, platform_handler, persistence_sink),
@@ -336,9 +335,8 @@ fn runtime_persistence_effect_is_flushed_when_the_runner_shuts_down() {
     let state_path = paths.state_path.clone();
     let (tx, _rx) = mpsc::channel();
     let persistence_sink = Box::new(PersistenceWorker::new(
-        Some(paths.read_runtime().unwrap().writer),
+        paths.read_startup().writers(),
         paths.state_path.clone(),
-        paths.blacklist_path.clone(),
     ));
     let runner = EffectRunner::new(paths, tx, Box::new(NoOpPlatformHandler), persistence_sink);
     let (state, _) = harvester_core::update(

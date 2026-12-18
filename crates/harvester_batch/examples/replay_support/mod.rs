@@ -268,7 +268,6 @@ pub fn run_benchmark_with_concurrency(
     let mut runtime = paths
         .read_runtime()
         .map_err(|error| format!("benchmark history: {error:?}"))?;
-    let writer = runtime.writer.clone();
     let held_articles = hold_back_newest(&paths, options.hold_back, &mut runtime)?;
     let poll_urls = if held_articles.is_empty() {
         runtime
@@ -322,6 +321,11 @@ pub fn run_benchmark_with_concurrency(
         measurements: Arc::clone(&measurements),
     });
     let provider_trait: Arc<dyn LlmProvider> = provider;
+    let persistence = harvester_io::StartupPersistence {
+        runtime: Ok(runtime),
+        blacklist: harvester_io::load_blacklist(&paths.blacklist_path),
+    };
+    let writers = persistence.writers();
     let (effect_runner, _) = build_effect_runner_with_provider(
         &paths,
         msg_tx.clone(),
@@ -336,9 +340,8 @@ pub fn run_benchmark_with_concurrency(
         provider_trait,
         Box::new(NoOpPlatformHandler),
         Box::new(PersistenceWorker::new_with_file_write_observer(
-            Some(writer.clone()),
+            writers.clone(),
             paths.state_path.clone(),
-            paths.blacklist_path.clone(),
             file_observer,
         )),
         Some(make_file_observer(Arc::clone(&measurements))),
@@ -369,7 +372,7 @@ pub fn run_benchmark_with_concurrency(
     };
     let mut state = match options.host {
         BenchmarkHost::Batch => runner::prepare_cycle_state_with_effect_sink(
-            Ok(runtime),
+            persistence,
             &paths,
             &args,
             &msg_rx,
@@ -380,7 +383,7 @@ pub fn run_benchmark_with_concurrency(
             let (state, startup_effects) = prepare_desktop_startup_state(
                 AppState::new(),
                 &paths,
-                Ok(runtime),
+                persistence,
                 args.llm_concurrency,
                 None,
                 None,
@@ -395,7 +398,7 @@ pub fn run_benchmark_with_concurrency(
     let (completed, wall_time) = match options.host {
         BenchmarkHost::Batch => {
             runner::run_single_cycle_with_effect_sink(
-                Some(&writer),
+                &writers,
                 &mut state,
                 &paths,
                 &msg_tx,
@@ -407,7 +410,7 @@ pub fn run_benchmark_with_concurrency(
             effect_runner.flush_results().map_err(|e| e.to_string())?;
             drop(effect_runner);
             runner::persist_final_cycle_state(
-                Some(&writer),
+                &writers,
                 &paths,
                 &state,
                 Some(&make_file_observer(Arc::clone(&measurements))),

@@ -16,9 +16,9 @@ use crate::credentials::{
     STORED_KEYS_NOT_REQUESTED,
 };
 use crate::{
-    load_blacklist, load_signal_candidate_cache, load_signal_candidate_overrides,
-    load_summary_cache, load_triage_cache, EffectRunner, PlatformEffectHandler, RuntimePaths,
-    RuntimePersistenceSink, RuntimeStartup,
+    load_signal_candidate_cache, load_signal_candidate_overrides, load_summary_cache,
+    load_triage_cache, BlacklistRead, BlacklistRecoveryFailed, EffectRunner, PlatformEffectHandler,
+    RuntimePaths, RuntimePersistenceSink, StartupPersistence,
 };
 
 /// The LLM settings that intentionally differ between executable hosts.
@@ -50,7 +50,7 @@ pub fn llm_max_concurrency_requests_from_env() -> usize {
 pub fn prepare_desktop_startup_state(
     mut state: AppState,
     paths: &RuntimePaths,
-    runtime: RuntimeStartup,
+    persistence: StartupPersistence,
     llm_max_concurrent_requests: usize,
     startup_ai_availability: Option<AiAvailability>,
     llm_quota_limits: Option<LlmQuotaLimits>,
@@ -68,7 +68,7 @@ pub fn prepare_desktop_startup_state(
         state = next;
         startup_effects.extend(effects);
     }
-    let (state, hydration_effects) = hydrate_state_from_disk(state, paths, runtime);
+    let (state, hydration_effects) = hydrate_state_from_disk(state, paths, persistence);
     startup_effects.extend(hydration_effects);
     (state, startup_effects)
 }
@@ -358,23 +358,23 @@ pub fn llm_config_with_provider(
 pub fn hydrate_state_from_disk(
     state: AppState,
     paths: &RuntimePaths,
-    runtime: RuntimeStartup,
+    persistence: StartupPersistence,
 ) -> (AppState, Vec<Effect>) {
-    hydrate(state, paths, runtime, false)
+    hydrate(state, paths, persistence, false)
 }
 
 pub fn hydrate_import_state(
     state: AppState,
     paths: &RuntimePaths,
-    runtime: RuntimeStartup,
+    persistence: StartupPersistence,
 ) -> (AppState, Vec<Effect>) {
-    hydrate(state, paths, runtime, true)
+    hydrate(state, paths, persistence, true)
 }
 
 fn hydrate(
     mut state: AppState,
     paths: &RuntimePaths,
-    runtime: RuntimeStartup,
+    persistence: StartupPersistence,
     import: bool,
 ) -> (AppState, Vec<Effect>) {
     let mut startup_effects = vec![Effect::LoadPromptTemplateFiles];
@@ -382,7 +382,7 @@ fn hydrate(
     state = next;
     startup_effects.extend(effects);
     let mut persist_recovery = false;
-    match runtime {
+    match persistence.runtime {
         Ok(session) => {
             let snapshot = session.snapshot;
             persist_recovery = session.recovery_needs_persist;
@@ -441,9 +441,30 @@ fn hydrate(
         ),
     }
 
-    let blacklist = load_blacklist(&paths.blacklist_path);
-    if !blacklist.is_empty() {
-        (state, _) = update(state, Msg::BlacklistHydrated { state: blacklist });
+    let message = match persistence.blacklist {
+        Ok(BlacklistRead::Missing(session) | BlacklistRead::Loaded(session)) =>
+            (!session.state.is_empty()).then_some(Msg::BlacklistHydrated { state: session.state }),
+        Ok(BlacklistRead::RecoveredAfterVerifiedBackup { backup, .. }) => {
+            let file = backup.file_name().unwrap_or(backup.as_os_str()).to_string_lossy();
+            Some(Msg::BlacklistNotice {
+                message: format!(
+                    "Domain block list could not be read and was kept as {file}. This session starts with an empty list. Blocked sites may be tried again."
+                ),
+            })
+        }
+        Ok(BlacklistRead::Unreadable { file, reason, .. }) => Some(Msg::BlacklistNotice {
+            message: format!(
+                "Domain block list could not be read: {file} ({reason}). This session does not save it; the file was not changed."
+            ),
+        }),
+        Err(BlacklistRecoveryFailed { file, parse_error, backup_error }) => Some(Msg::BlacklistNotice {
+            message: format!(
+                "Domain block list could not be recovered: {file} ({parse_error}; backup: {backup_error}). This session does not save it; the file was not changed."
+            ),
+        }),
+    };
+    if let Some(message) = message {
+        (state, _) = update(state, message);
     }
 
     if persist_recovery {
@@ -523,7 +544,7 @@ mod tests {
         (dir, paths)
     }
 
-    fn trial(paths: &RuntimePaths, min: usize, max: usize) -> (RuntimeStartup, usize) {
+    fn trial(paths: &RuntimePaths, min: usize, max: usize) -> (crate::RuntimeStartup, usize) {
         let mut count = 0;
         let mut waits = vec![];
         let read = crate::read_runtime_state(
@@ -580,8 +601,16 @@ mod tests {
         );
     }
 
-    fn exercise_worker(paths: &RuntimePaths, runtime: RuntimeStartup, before: Vec<u8>) {
-        let writer = runtime.as_ref().ok().map(|s| s.writer.clone());
+    fn with_runtime(paths: &RuntimePaths, runtime: crate::RuntimeStartup) -> StartupPersistence {
+        StartupPersistence {
+            runtime,
+            blacklist: crate::load_blacklist(&paths.blacklist_path),
+        }
+    }
+
+    fn exercise_worker(paths: &RuntimePaths, runtime: crate::RuntimeStartup, before: Vec<u8>) {
+        let persistence = with_runtime(paths, runtime);
+        let writers = persistence.writers();
         // Model a job already in flight so its completion tests the writer guard
         // independently of the reducer's no-save intake guard.
         let (state, _) = update(
@@ -589,16 +618,15 @@ mod tests {
             Msg::InputChanged("https://example.com/new".into()),
         );
         let (state, _) = update(state, Msg::UrlsSubmitted);
-        let (state, effects) = hydrate_state_from_disk(state, paths, runtime);
+        let (state, effects) = hydrate_state_from_disk(state, paths, persistence);
         let (tx, _rx) = mpsc::channel();
         let runner = EffectRunner::new(
             paths.clone(),
             tx,
             Box::new(crate::NoOpPlatformHandler),
             Box::new(crate::PersistenceWorker::new(
-                writer,
+                writers,
                 paths.state_path.clone(),
-                paths.blacklist_path.clone(),
             )),
         );
         runner.enqueue(
@@ -632,7 +660,7 @@ mod tests {
             paths.blacklist_path.exists(),
             "worker skipped independent blacklist"
         );
-        assert_history(&hydrate_state_from_disk(AppState::new(), paths, paths.read_runtime()).0);
+        assert_history(&hydrate_state_from_disk(AppState::new(), paths, paths.read_startup()).0);
     }
 
     #[cfg(windows)]
@@ -669,7 +697,8 @@ mod tests {
             pending_intake:["https://other.example/queued"], links_in_store:true)"#,
         )
         .unwrap();
-        let (state, _) = hydrate_state_from_disk(AppState::new(), &paths, runtime);
+        let (state, _) =
+            hydrate_state_from_disk(AppState::new(), &paths, with_runtime(&paths, runtime));
         assert_eq!(count, 1, "runtime state read more than once at startup");
         assert_history(&state);
     }
@@ -679,7 +708,8 @@ mod tests {
         let (_dir, paths) = saved_history();
         let (runtime, _) = trial(&paths, 0, 1);
         std::fs::remove_file(&paths.state_path).unwrap();
-        let (state, _) = hydrate_state_from_disk(AppState::new(), &paths, runtime);
+        let (state, _) =
+            hydrate_state_from_disk(AppState::new(), &paths, with_runtime(&paths, runtime));
         assert_history(&state);
     }
 
@@ -687,7 +717,8 @@ mod tests {
     fn transient_read_failure_within_retries_loads_normally() {
         let (_dir, paths) = saved_history();
         let (runtime, count) = trial(&paths, 2, 3);
-        let (state, _) = hydrate_state_from_disk(AppState::new(), &paths, runtime);
+        let (state, _) =
+            hydrate_state_from_disk(AppState::new(), &paths, with_runtime(&paths, runtime));
         assert_eq!(
             count, 3,
             "transient lock did not resolve on the third attempt"
@@ -713,6 +744,67 @@ mod tests {
     }
 
     #[test]
+    fn blacklist_unavailable_sets_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = RuntimePaths::with_defaults(dir.path().to_path_buf());
+        let unreadable = crate::read_blacklist(
+            &paths.blacklist_path,
+            |_| Err(std::io::Error::other("locked")),
+            |_| {},
+        );
+        let recovery_failed = Err(BlacklistRecoveryFailed {
+            file: ".domain_blacklist.ron".into(),
+            parse_error: "invalid RON".into(),
+            backup_error: "write denied".into(),
+        });
+        for (blacklist, reason) in [
+            (unreadable, "read: .domain_blacklist.ron (locked)"),
+            (
+                recovery_failed,
+                "recovered: .domain_blacklist.ron (invalid RON; backup: write denied)",
+            ),
+        ] {
+            let persistence = StartupPersistence {
+                runtime: paths.read_runtime(),
+                blacklist,
+            };
+            assert!(persistence.writers().blacklist.is_none());
+            let (state, _) = hydrate_state_from_disk(AppState::new(), &paths, persistence);
+            let notice = format!("Domain block list could not be {reason}. This session does not save it; the file was not changed.");
+            assert_eq!(state.blacklist_notice(), Some(notice.as_str()));
+            let view = state.view();
+            assert_eq!(view.checkpoint_status_message, Some(notice));
+            assert!(view.add_urls_enabled);
+            assert!(state.runtime_state_unavailable_notice().is_none());
+        }
+    }
+
+    #[test]
+    fn recovered_blacklist_sets_notice_naming_the_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = RuntimePaths::with_defaults(dir.path().to_path_buf());
+        std::fs::write(&paths.blacklist_path, b"(domains: invalid").unwrap();
+
+        let persistence = paths.read_startup();
+        let Ok(BlacklistRead::RecoveredAfterVerifiedBackup { backup, .. }) = &persistence.blacklist
+        else {
+            panic!("startup did not recover the damaged block list");
+        };
+        let backup_name = backup.file_name().unwrap().to_str().unwrap();
+        let notice = format!(
+            "Domain block list could not be read and was kept as {backup_name}. This session starts with an empty list. Blocked sites may be tried again."
+        );
+        assert!(persistence.writers().blacklist.is_some());
+        let (state, _) = hydrate_state_from_disk(AppState::new(), &paths, persistence);
+        assert_eq!(state.blacklist_notice(), Some(notice.as_str()));
+        assert!(state.blacklist().is_empty());
+        let view = state.view();
+        assert_eq!(view.checkpoint_status_message, Some(notice));
+        assert!(view.add_urls_enabled);
+        assert!(state.runtime_state_unavailable_notice().is_none());
+    }
+
+    #[test]
     fn unreadable_start_settles_article_window_and_still_hydrates_blacklist() {
         let (_dir, paths) = saved_history();
         let mut blacklist = harvester_core::blacklist::BlacklistState::default();
@@ -724,9 +816,15 @@ mod tests {
                 Utc::now(),
             );
         }
-        crate::save_blacklist(&paths.blacklist_path, &blacklist).unwrap();
+        crate::load_blacklist(&paths.blacklist_path)
+            .unwrap()
+            .writer()
+            .unwrap()
+            .publish(&blacklist, |_| panic!("unexpected refusal"))
+            .unwrap();
         let (runtime, _) = trial(&paths, 0, 0);
-        let (state, effects) = hydrate_state_from_disk(AppState::new(), &paths, runtime);
+        let (state, effects) =
+            hydrate_state_from_disk(AppState::new(), &paths, with_runtime(&paths, runtime));
         assert!(state.blacklist().is_blocked("example.com", Utc::now()));
         assert_eq!(
             state.startup_inputs().initial_article_window,
@@ -767,7 +865,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = RuntimePaths::with_defaults(dir.path().to_path_buf());
         let (state, effects) =
-            hydrate_state_from_disk(AppState::new(), &paths, paths.read_runtime());
+            hydrate_state_from_disk(AppState::new(), &paths, paths.read_startup());
         assert_eq!(
             state.startup_inputs().initial_article_window,
             harvester_core::InitialArticleWindowOutcome::Empty
@@ -845,7 +943,7 @@ mod tests {
         )
         .unwrap();
         let (state, effects) =
-            hydrate_state_from_disk(AppState::new(), &paths, paths.read_runtime());
+            hydrate_state_from_disk(AppState::new(), &paths, paths.read_startup());
         assert_eq!(state.signal_exclusions().excluded(), &overrides);
         let inputs = state.startup_inputs();
         assert_eq!(
@@ -932,7 +1030,7 @@ mod tests {
             2
         );
         write_dated_article(dir.path());
-        let (state, _) = hydrate_state_from_disk(AppState::new(), &paths, paths.read_runtime());
+        let (state, _) = hydrate_state_from_disk(AppState::new(), &paths, paths.read_startup());
         let state = window(state);
         assert_eq!(state.view().desktop_job_list.hidden_without_fetch_time, 1);
         assert_eq!(state.view().desktop_job_list.rows.len(), 1);
@@ -950,18 +1048,18 @@ mod tests {
     fn job_without_article_stays_hidden_survives_restart_and_blocks_redownload() {
         let dir = tempfile::tempdir().unwrap();
         let paths = missing_dates_fixture(dir.path());
-        let runtime = paths.read_runtime();
-        let writer = runtime.as_ref().unwrap().writer.clone();
-        let (state, _) = hydrate_state_from_disk(AppState::new(), &paths, runtime);
+        let persistence = paths.read_startup();
+        assert!(persistence.runtime.is_ok());
+        let writers = persistence.writers();
+        let (state, _) = hydrate_state_from_disk(AppState::new(), &paths, persistence);
         let (tx, _) = mpsc::channel();
         let runner = EffectRunner::new(
             paths.clone(),
             tx,
             Box::new(crate::NoOpPlatformHandler),
             Box::new(crate::PersistenceWorker::new(
-                Some(writer),
+                writers,
                 paths.state_path.clone(),
-                paths.blacklist_path.clone(),
             )),
         );
         // Persistence still travels through the reducer-emitted effect and runner.
@@ -979,7 +1077,7 @@ mod tests {
             .any(|effect| matches!(effect, Effect::PersistRuntimeState { .. })));
         runner.enqueue(effects);
         drop(runner);
-        let (restored, _) = hydrate_state_from_disk(AppState::new(), &paths, paths.read_runtime());
+        let (restored, _) = hydrate_state_from_disk(AppState::new(), &paths, paths.read_startup());
         let restored = window(restored);
         assert_eq!(
             restored.view().desktop_job_list.hidden_without_fetch_time,
@@ -1009,9 +1107,10 @@ mod tests {
     fn recovery_persists_once_and_second_start_does_not_rescan_hidden_jobs() {
         let dir = tempfile::tempdir().unwrap();
         let paths = missing_dates_fixture(dir.path());
-        let runtime = paths.read_runtime();
-        let writer = runtime.as_ref().unwrap().writer.clone();
-        let (state, effects) = hydrate_state_from_disk(AppState::new(), &paths, runtime);
+        let persistence = paths.read_startup();
+        assert!(persistence.runtime.is_ok());
+        let writers = persistence.writers();
+        let (state, effects) = hydrate_state_from_disk(AppState::new(), &paths, persistence);
         let persistence = effects
             .into_iter()
             .filter(|effect| matches!(effect, Effect::PersistRuntimeState { .. }))
@@ -1023,9 +1122,8 @@ mod tests {
             tx,
             Box::new(crate::NoOpPlatformHandler),
             Box::new(crate::PersistenceWorker::new(
-                Some(writer),
+                writers,
                 paths.state_path.clone(),
-                paths.blacklist_path.clone(),
             )),
         );
         runner.enqueue(persistence);
@@ -1041,7 +1139,7 @@ mod tests {
         )
         .unwrap();
         let (restored, effects) =
-            hydrate_state_from_disk(AppState::new(), &paths, paths.read_runtime());
+            hydrate_state_from_disk(AppState::new(), &paths, paths.read_startup());
         assert!(!effects
             .iter()
             .any(|effect| matches!(effect, Effect::PersistRuntimeState { .. })));
@@ -1078,7 +1176,7 @@ mod tests {
                 "owner backup",
             )
             .unwrap();
-            let (state, _) = hydrate_state_from_disk(AppState::new(), &paths, paths.read_runtime());
+            let (state, _) = hydrate_state_from_disk(AppState::new(), &paths, paths.read_startup());
             let notice = state.view().checkpoint_status_message.unwrap();
             assert_eq!(notice.lines().count(), 1);
             let name = notice
@@ -1149,7 +1247,7 @@ mod tests {
         let (state, _) = prepare_desktop_startup_state(
             AppState::new(),
             &paths,
-            paths.read_runtime(),
+            paths.read_startup(),
             llm_concurrency,
             None,
             None,
@@ -1164,7 +1262,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let paths = RuntimePaths::with_defaults(dir.path().to_path_buf());
 
-        let (_, effects) = hydrate_state_from_disk(AppState::new(), &paths, paths.read_runtime());
+        let (_, effects) = hydrate_state_from_disk(AppState::new(), &paths, paths.read_startup());
 
         assert_eq!(
             effects
@@ -1213,7 +1311,7 @@ mod tests {
             let (state, _) = prepare_desktop_startup_state(
                 AppState::new(),
                 &paths,
-                paths.read_runtime(),
+                paths.read_startup(),
                 DEFAULT_LLM_MAX_CONCURRENT_REQUESTS,
                 Some(environment.availability),
                 None,

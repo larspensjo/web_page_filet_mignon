@@ -411,6 +411,7 @@ pub struct AppState {
     pending_intake: Vec<String>,
     pub(crate) fetch_time_recovery_done: bool,
     runtime_state_notice: Option<String>,
+    blacklist_notice: Option<String>,
     pub(crate) runtime_saving: RuntimeSaving,
     // Keep saved jobs out of the import's active jobs and every processing window.
     pub(crate) import_history: Option<Box<crate::RuntimeStateSnapshot>>,
@@ -529,6 +530,7 @@ impl Default for AppState {
             pending_intake: Vec::new(),
             fetch_time_recovery_done: false,
             runtime_state_notice: None,
+            blacklist_notice: None,
             runtime_saving: RuntimeSaving::Enabled,
             import_history: None,
             unfinished_work: UnfinishedWork::Unknown,
@@ -547,6 +549,15 @@ impl AppState {
 
     pub fn blacklist(&self) -> &crate::blacklist::BlacklistState {
         &self.blacklist
+    }
+
+    pub(crate) fn set_blacklist_notice(&mut self, message: String) {
+        self.blacklist_notice = Some(message);
+        self.dirty = true;
+    }
+
+    pub fn blacklist_notice(&self) -> Option<&str> {
+        self.blacklist_notice.as_deref()
     }
 
     pub fn set_blacklist(&mut self, blacklist: crate::blacklist::BlacklistState) {

@@ -26,15 +26,19 @@ mod test_logs;
 mod triage_cache_store;
 
 pub use article_links::{load_article_links, write_article_links};
-pub use blacklist_store::{default_blacklist_path, load_blacklist, save_blacklist};
+pub use blacklist_store::{
+    default_blacklist_path, load_blacklist, read_blacklist, BlacklistRead, BlacklistRecoveryFailed,
+    BlacklistSession, BlacklistStartup, BlacklistWriter,
+};
 pub use effect_runner::{
     EffectRunner, FileWriteObserver, NoOpPlatformHandler, NoOpRuntimePersistenceSink,
     PlatformEffectHandler, RuntimePersistenceSink,
 };
 pub use persistence::{
     load_briefing_checkpoint, load_checkpoint_record, load_runtime_state, read_runtime_state,
-    save_briefing_checkpoint, CheckpointRead, RuntimeSession, RuntimeStartup, RuntimeStateRead,
-    RuntimeStateRecoveryFailed, RuntimeStateWriter, RuntimeUnavailable, RuntimeWriteNotice,
+    save_briefing_checkpoint, CheckpointRead, PersistenceWriters, RuntimeSession, RuntimeStartup,
+    RuntimeStateRead, RuntimeStateRecoveryFailed, RuntimeStateWriter, RuntimeUnavailable,
+    RuntimeWriteNotice, StartupPersistence,
 };
 pub use persistence_worker::PersistenceWorker;
 pub use prompt_template_store::load_prompt_templates;

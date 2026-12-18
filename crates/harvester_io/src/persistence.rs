@@ -257,6 +257,34 @@ pub struct RuntimeUnavailable {
 
 pub type RuntimeStartup = Result<RuntimeSession, RuntimeUnavailable>;
 
+pub struct StartupPersistence {
+    pub runtime: RuntimeStartup,
+    pub blacklist: crate::BlacklistStartup,
+}
+
+#[derive(Clone)]
+pub struct PersistenceWriters {
+    pub runtime: Option<Arc<RuntimeStateWriter>>,
+    pub blacklist: Option<Arc<crate::BlacklistWriter>>,
+}
+
+impl StartupPersistence {
+    pub fn writers(&self) -> PersistenceWriters {
+        PersistenceWriters {
+            runtime: self
+                .runtime
+                .as_ref()
+                .ok()
+                .map(|session| session.writer.clone()),
+            blacklist: self
+                .blacklist
+                .as_ref()
+                .ok()
+                .and_then(crate::BlacklistRead::writer),
+        }
+    }
+}
+
 pub fn load_runtime_state(path: &Path, output: &Path) -> RuntimeStartup {
     startup_result(read_runtime_state(
         path,
@@ -313,8 +341,8 @@ pub fn read_runtime_state(
 fn read_with_checkpoint(
     state_path: &Path,
     output: &Path,
-    mut reader: impl FnMut(&Path) -> std::io::Result<Vec<u8>>,
-    mut wait: impl FnMut(Duration),
+    reader: impl FnMut(&Path) -> std::io::Result<Vec<u8>>,
+    wait: impl FnMut(Duration),
     mut checkpoint: impl FnMut(MigrationPoint) -> Result<(), String>,
     write_links: LinkWriter,
 ) -> Result<RuntimeStateRead, RuntimeStateRecoveryFailed> {
@@ -324,45 +352,14 @@ fn read_with_checkpoint(
         .unwrap_or(state_path)
         .display()
         .to_string();
-    let mut delays = [Duration::from_millis(250), Duration::from_secs(1)].into_iter();
-    let mut attempts = 0;
-    let original = loop {
-        attempts += 1;
-        match reader(state_path) {
-            Ok(bytes) => {
-                engine_info!(
-                    "[runtime-state] operation=read path={} attempt={} bytes={}",
-                    state_path.display(),
-                    attempts,
-                    bytes.len()
-                );
-                break Some(Original::new(bytes));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                engine_info!(
-                    "[runtime-state] operation=read path={} attempt={} result=missing",
-                    state_path.display(),
-                    attempts
-                );
-                break None;
-            }
-            Err(error) => {
-                engine_warn!(
-                    "[runtime-state] operation=read path={} attempt={} error={}",
-                    state_path.display(),
-                    attempts,
-                    error
-                );
-                if let Some(delay) = delays.next() {
-                    wait(delay);
-                    continue;
-                }
-                return Ok(RuntimeStateRead::Unreadable {
-                    file,
-                    reason: error.to_string(),
-                    attempts,
-                });
-            }
+    let original = match read_startup_bytes("runtime-state", state_path, reader, wait) {
+        Ok(bytes) => bytes.map(Original::new),
+        Err((error, attempts)) => {
+            return Ok(RuntimeStateRead::Unreadable {
+                file,
+                reason: error.to_string(),
+                attempts,
+            });
         }
     };
     let mut notices = Vec::new();
@@ -456,6 +453,46 @@ fn read_with_checkpoint(
     } else {
         RuntimeStateRead::Loaded(session)
     })
+}
+
+pub(crate) fn read_startup_bytes(
+    store: &str,
+    path: &Path,
+    mut reader: impl FnMut(&Path) -> std::io::Result<Vec<u8>>,
+    mut wait: impl FnMut(Duration),
+) -> Result<Option<Vec<u8>>, (std::io::Error, usize)> {
+    let mut delays = [Duration::from_millis(250), Duration::from_secs(1)].into_iter();
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        match reader(path) {
+            Ok(bytes) => {
+                engine_info!(
+                    "[{store}] operation=read path={} attempt={attempt} bytes={}",
+                    path.display(),
+                    bytes.len()
+                );
+                return Ok(Some(bytes));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                engine_info!(
+                    "[{store}] operation=read path={} attempt={attempt} result=missing",
+                    path.display()
+                );
+                return Ok(None);
+            }
+            Err(error) => {
+                engine_warn!(
+                    "[{store}] operation=read path={} attempt={attempt} error={error}",
+                    path.display()
+                );
+                let Some(delay) = delays.next() else {
+                    return Err((error, attempt));
+                };
+                wait(delay);
+            }
+        }
+    }
 }
 
 fn hydrate_snapshot(
@@ -837,16 +874,24 @@ impl RuntimeStateWriter {
     }
 }
 fn prepare_runtime_write(path: &Path, content: &str) -> Result<tempfile::NamedTempFile, String> {
+    prepare_synced_ron(path, SLIM_TEMP_PREFIX, content.as_bytes())
+}
+
+pub(crate) fn prepare_synced_ron(
+    path: &Path,
+    prefix: &str,
+    bytes: &[u8],
+) -> Result<tempfile::NamedTempFile, String> {
     let output = path.parent().unwrap_or_else(|| Path::new("."));
     let mut temp = tempfile::Builder::new()
-        .prefix(SLIM_TEMP_PREFIX)
+        .prefix(prefix)
         .suffix(".ron")
         .tempfile_in(output)
-        .map_err(|e| format!("{}: runtime temporary: {e}", path.display()))?;
-    temp.write_all(content.as_bytes())
+        .map_err(|e| format!("{}: create temporary file: {e}", path.display()))?;
+    temp.write_all(bytes)
         .and_then(|_| temp.flush())
         .and_then(|_| temp.as_file().sync_all())
-        .map_err(|e| format!("{}: flush runtime state: {e}", path.display()))?;
+        .map_err(|e| format!("{}: flush temporary file: {e}", path.display()))?;
     Ok(temp)
 }
 
@@ -916,12 +961,8 @@ fn read_checkpoint_record(path: &Path) -> CheckpointRead {
             ))
         }
     };
-    let without_bom = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-    if without_bom
-        .iter()
-        .all(|&byte| matches!(byte, b'\0' | b'\t'..=b'\r' | b' '))
-    {
-        if without_bom.contains(&0) {
+    if let Some(contains_nul) = blank_ron_contains_nul(&bytes) {
+        if contains_nul {
             // NUL bytes usually mean contents were lost outside the Harvester.
             engine_warn!(
                 "[briefing-checkpoint] blank checkpoint {} ({} bytes, NUL-filled) treated as missing; any records it held are lost",
@@ -950,6 +991,14 @@ fn read_checkpoint_record(path: &Path) -> CheckpointRead {
             }
         }
     }
+}
+
+pub(crate) fn blank_ron_contains_nul(bytes: &[u8]) -> Option<bool> {
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    bytes
+        .iter()
+        .all(|&byte| matches!(byte, b'\0' | b'\t'..=b'\r' | b' '))
+        .then(|| bytes.contains(&0))
 }
 
 /// Loads the checkpoint with its read outcome and validates the desktop date.
@@ -1101,6 +1150,14 @@ fn retain_malformed_checkpoint(
     path: &Path,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<PathBuf, String> {
+    retain_unreadable_file(path, path, now)
+}
+
+pub(crate) fn retain_unreadable_file(
+    source: &Path,
+    path: &Path,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<PathBuf, String> {
     let stamp = now.format("%Y%m%dT%H%M%SZ");
     let stem = path
         .file_stem()
@@ -1113,23 +1170,23 @@ fn retain_malformed_checkpoint(
             format!("-{number}")
         };
         let aside = path.with_file_name(format!("{stem}.unreadable-{stamp}{suffix}.ron"));
-        match rename_checkpoint_without_replacing(path, &aside) {
+        match rename_without_replacing(source, &aside) {
             Ok(()) => return Ok(aside),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => {
                 return Err(format!(
                     "could not move {} to {}: {error}",
-                    path.display(),
+                    source.display(),
                     aside.display()
                 ))
             }
         }
     }
-    unreachable!("ran out of checkpoint backup names")
+    unreachable!("ran out of backup names")
 }
 
 #[cfg(windows)]
-fn rename_checkpoint_without_replacing(source: &Path, target: &Path) -> std::io::Result<()> {
+fn rename_without_replacing(source: &Path, target: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::MoveFileW;
 
@@ -1151,7 +1208,7 @@ fn rename_checkpoint_without_replacing(source: &Path, target: &Path) -> std::io:
 }
 
 #[cfg(not(windows))]
-fn rename_checkpoint_without_replacing(source: &Path, target: &Path) -> std::io::Result<()> {
+fn rename_without_replacing(source: &Path, target: &Path) -> std::io::Result<()> {
     let mut original = tempfile::TempPath::try_from_path(source)?;
     original.disable_cleanup(true);
     original
@@ -2088,9 +2145,11 @@ mod migration_tests {
         let (flushed, flushes) = std::sync::mpsc::channel();
         let blacklist = dir.path().join(".domain_blacklist.ron");
         let mut worker = crate::PersistenceWorker::new_with_file_write_observer(
-            Some(session.writer),
+            PersistenceWriters {
+                runtime: Some(session.writer),
+                blacklist: crate::load_blacklist(&blacklist).unwrap().writer(),
+            },
             path.clone(),
-            blacklist.clone(),
             Arc::new(move |written, _, _| {
                 // Blacklist publication follows each runtime attempt, even a refusal.
                 if written == blacklist {
@@ -2142,9 +2201,11 @@ mod migration_tests {
         let (flushed, flushes) = std::sync::mpsc::channel();
         let blacklist = dir.path().join(".domain_blacklist.ron");
         let mut worker = crate::PersistenceWorker::new_with_file_write_observer(
-            Some(runtime.writer),
+            PersistenceWriters {
+                runtime: Some(runtime.writer),
+                blacklist: crate::load_blacklist(&blacklist).unwrap().writer(),
+            },
             path.clone(),
-            blacklist.clone(),
             Arc::new(move |written, _, _| {
                 if written == blacklist {
                     flushed.send(()).unwrap();
@@ -2178,9 +2239,13 @@ mod migration_tests {
         let (path, blocker, hydration) = blocked_migration(dir.path());
         let jobs = slim(&hydration.snapshot.jobs);
         let mut worker = crate::PersistenceWorker::new(
-            Some(hydration.writer.clone()),
+            PersistenceWriters {
+                runtime: Some(hydration.writer.clone()),
+                blacklist: crate::load_blacklist(&crate::default_blacklist_path(dir.path()))
+                    .unwrap()
+                    .writer(),
+            },
             path.clone(),
-            dir.path().join(".domain_blacklist.ron"),
         );
         let mut snapshot =
             harvester_core::PersistenceSnapshot::capture(&harvester_core::AppState::new());
@@ -2257,9 +2322,12 @@ mod migration_tests {
         ));
         let paths = crate::RuntimePaths::with_defaults(dir.path().to_owned());
         let worker = crate::PersistenceWorker::new(
-            runtime.ok().map(|s| s.writer),
+            StartupPersistence {
+                runtime,
+                blacklist: crate::load_blacklist(&paths.blacklist_path),
+            }
+            .writers(),
             path.clone(),
-            paths.blacklist_path.clone(),
         );
         let runner = crate::EffectRunner::new(
             paths,

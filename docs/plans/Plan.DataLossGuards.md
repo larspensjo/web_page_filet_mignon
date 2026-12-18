@@ -413,8 +413,17 @@ documents and code name the behaviour, never these IDs.
   `Unreadable` and a recovery failure withhold its writer.
 - **BL2** After an unreadable or unrecoverable blacklist start, nothing writes
   `.domain_blacklist.ron`, and its bytes stay unchanged.
-- **BL3** An unparseable blacklist is kept as a dated verified backup before the empty list
-  replaces it, and saving continues.
+- **BL3** Startup keeps an unparseable blacklist as a dated verified backup, then uses the
+  granted writer to replace the damaged file with an empty list. If the replacement fails,
+  startup logs the failure and the first later save can replace the damaged file. An advisory
+  names the backup and says the session starts with an empty list without gating any actions.
+- **BL4** (follow-up, approved 2026-12-18) If the block list was absent at startup, the first save
+  creates it only if the path is still free. If a file appeared there, keep its bytes unchanged
+  and refuse block-list saves for the session. Log a warning and send at most one advisory notice.
+- **BL5** (follow-up, approved 2026-12-18) A blank block list reads as `Missing`. Blank means no
+  bytes or only ASCII whitespace and NUL bytes after an optional UTF-8 BOM. A NUL-filled file
+  logs a warning with its length. The first save can replace the blank bytes read at startup.
+  A changed file triggers the BL4 refusal.
 
 ### Morning run in a no-save session (MR): Phase 6, NEEDS LARS
 
@@ -800,7 +809,9 @@ silent partial archive.
   same retry policy.
 - A parse error keeps a verified dated backup as
   `.domain_blacklist.unreadable-<YYYYMMDDTHHMMSSZ>[-n].ron`, using the same move-without-replacing
-  primitive as the checkpoint, and continues with an empty list.
+  primitive as the checkpoint. Startup then publishes an empty list through the granted writer
+  using the normal atomic replacement. If publication fails, startup logs the failure and the
+  writer can replace the damaged file on the first later save. The backup stays in place.
 - `BlacklistWriter` has a private constructor. The worker and the batch final save take
   `Option<Arc<BlacklistWriter>>`.
 - An unavailable blacklist adds a short notice:
@@ -808,8 +819,9 @@ silent partial archive.
   > Domain block list could not be read: `.domain_blacklist.ron` (`<reason>`). This session does
   > not save it; the file was not changed.
 
-  A recovery failure gets the matching wording. Neither gates anything: an empty block list only
-  means some blocked domains are tried again.
+  A recovery failure gets matching wording. After a successful backup, the advisory names the
+  kept copy and explains that the session starts with an empty list, so blocked sites may be tried
+  again. These notices leave actions available.
 
 ### Last-good copies (D6; NEEDS LARS; optional)
 
@@ -1368,7 +1380,7 @@ window (11:08–11:10) passed 1,710 tests, 0 failed, with all seven timing tests
 passed. The frontend `npm run check` (192 tests) and `npm run build` passed. Not tried: a real
 desktop start with the state file locked (the external human test above).
 
-### Phase 5: the blacklist joins the guard (BL1-BL3; S2)
+### Phase 5: the blacklist joins the guard (BL1-BL5; S2)
 
 Independent of Lars's word. Needs Phase 3's writer infrastructure.
 
@@ -1380,6 +1392,8 @@ Independent of Lars's word. Needs Phase 3's writer infrastructure.
 - `unparseable_blacklist_without_verified_backup_reports_recovery_failure`.
 - `missing_blacklist_grants_writer`.
 - `blacklist_unavailable_sets_notice`.
+- `missing_blacklist_never_overwrites_a_file_that_appears`.
+- `blank_blacklist_reads_as_missing`.
 - Rewrite `round_trips_through_disk` and `missing_file_yields_default` onto the typed read.
 - Rewrite `blacklist_entry_survives_worker_shutdown` onto the writer.
 
@@ -1406,6 +1420,11 @@ Independent of Lars's word. Needs Phase 3's writer infrastructure.
 - `cargo test --workspace` only if none has run since Phase 4 on the same day (quiet window).
 
 Estimate: 20-30 min.
+
+**2026-12-18 — Phase 5 verification as committed.** `cargo test --workspace` (13:22–13:24)
+passed 1,714 tests, 0 failed, with the seven timing tests skipped; the review found Phase 5 outside
+their paths. In a quiet window granted by the Orchestrator, `cargo test -p harvester_ui_bridge`
+(13:25) then passed all seven. Not tried: a real desktop start with a damaged or locked block list.
 
 ### Phase 6: NEEDS LARS. The morning run in a no-save session fails the cycle with `runtime_state_unreadable` (MR1-MR2; D10, Q5)
 

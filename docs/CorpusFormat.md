@@ -120,6 +120,10 @@ pending intake, desktop geometry and legacy window dimensions. The original
 internal-state pattern. Adding `.article_links/` cannot change article classification
 and does not bump `CORPUS_SCHEMA_VERSION` (still 1).
 
+Before saving over an unparseable domain block list, Harvester keeps a verified
+`.domain_blacklist.unreadable-<YYYYMMDDTHHMMSSZ>[-n].ron` backup. The existing
+`.*.ron` internal-state pattern covers these backups and the corpus schema remains 1.
+
 Restored or unparseable active runtime state is preserved in an additional verified
 `.harvester_state.pre-slim-<UTC timestamp>-<collision counter>.ron` backup when needed.
 An unreadable runtime state or one that cannot be recovered with a verified backup is left unchanged for the session.

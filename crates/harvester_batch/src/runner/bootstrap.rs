@@ -9,7 +9,7 @@ use harvester_io::{credentials::StoredKeyAccess, host_bootstrap::read_startup_ke
 use harvester_io::{
     credentials::{CredentialEntry, StoredKeyReads},
     host_bootstrap::{hydrate_state_from_disk, HostKeys},
-    EffectRunner, RuntimePaths,
+    EffectRunner, RuntimePaths, StartupPersistence,
 };
 use std::sync::mpsc;
 
@@ -48,13 +48,13 @@ pub(crate) fn prepare_runtime(
     msg_tx: mpsc::Sender<Msg>,
     keys: HostKeys,
     build_runner: Box<RunnerBuilder>,
-    runtime: harvester_io::RuntimeStartup,
+    persistence: StartupPersistence,
 ) -> Result<(AppState, EffectRunner, Vec<Effect>), String> {
     // Hydrate state
     engine_info!("[batch] Hydrating state from disk");
-    let writer = runtime.as_ref().ok().map(|s| s.writer.clone());
-    let (mut state, mut startup_effects) = hydrate_batch_state(paths, args, runtime);
-    super::print_runtime_notice(&state, false);
+    let writers = persistence.writers();
+    let (mut state, mut startup_effects) = hydrate_batch_state(paths, args, persistence);
+    super::print_persistence_notices(&state, false);
     if let Some(target) = &args.archive_out {
         let (configured, effects) = update(
             state,
@@ -77,7 +77,7 @@ pub(crate) fn prepare_runtime(
         msg_tx,
         keys,
         &batch_host_llm_defaults(),
-        writer,
+        writers,
     )?;
     state = apply_llm_availability(state, availability);
     Ok((state, effect_runner, startup_effects))
@@ -86,12 +86,12 @@ pub(crate) fn prepare_runtime(
 pub(crate) fn hydrate_batch_state(
     paths: &RuntimePaths,
     args: &Args,
-    runtime: harvester_io::RuntimeStartup,
+    persistence: StartupPersistence,
 ) -> (AppState, Vec<Effect>) {
     let mut state = AppState::new();
     apply_model_budget(&mut state, args);
     apply_signal_candidate_selection_settings(&mut state, args);
-    hydrate_state_from_disk(state, paths, runtime)
+    hydrate_state_from_disk(state, paths, persistence)
 }
 
 #[cfg(test)]

@@ -442,7 +442,7 @@ impl ContractFixture for HostServices {
         let router_reply = Arc::clone(&failing_record_reply);
         let services = HostServices::with_adapters(
             move || canned_keys(&key_mode),
-            move |paths, args, tx, _keys, defaults, writer| {
+            move |paths, args, tx, _keys, defaults, writers| {
                 if mode == "runtime-failure" {
                     return Err("fixture effect runner setup failure".to_string());
                 }
@@ -485,11 +485,7 @@ impl ContractFixture for HostServices {
                     defaults,
                     provider,
                     Box::new(NoOpPlatformHandler),
-                    Box::new(PersistenceWorker::new(
-                        writer,
-                        paths.state_path.clone(),
-                        paths.blacklist_path.clone(),
-                    )),
+                    Box::new(PersistenceWorker::new(writers, paths.state_path.clone())),
                     file_observer,
                 );
                 if mode == "cycle-disconnected" || flush_fails {

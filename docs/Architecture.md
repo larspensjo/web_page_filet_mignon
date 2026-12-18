@@ -733,6 +733,22 @@ unfinished count. A host prints the reducer-recorded notice after initial admiss
   The reducer continues to emit persistence effects so the worker can save the
   blacklist.
 
+  **Domain block list.** Desktop, batch and import hydrate `.domain_blacklist.ron`
+  once, sharing the runtime state's read retry schedule. Each host passes the same
+  startup-granted block-list writer to its persistence paths. An unreadable file or
+  a failed backup withholds that writer for the session. If the contents fail to
+  parse, Harvester verifies a dated copy of the bytes it read, shows an advisory
+  naming the copy, and uses the startup-granted writer to replace the damaged file
+  with an empty list. If the replacement fails, Harvester logs the error and the
+  first later save can replace the damaged file. A blank file also starts an empty
+  list. The first save can replace the blank bytes observed at startup. If the path
+  was absent at startup, the first save uses an atomic create that preserves any
+  file that has appeared there.
+  A changed blank file or a file that appears before creation triggers a single
+  advisory and withholds further block-list saves for the session. The desktop
+  shows these advisories in the existing checkpoint status field and batch prints
+  them. Block-list notices leave run, intake and export eligibility unchanged.
+
   `PersistenceSnapshot` captures slim records without cloning job links.
   The writer serializes publications and keeps the last hydrated or successfully
   published state. If the file was missing at startup, the first save creates

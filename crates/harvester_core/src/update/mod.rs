@@ -274,6 +274,10 @@ pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
             state.set_runtime_state_notice(message);
             Vec::new()
         }
+        Msg::BlacklistNotice { message } => {
+            state.set_blacklist_notice(message);
+            Vec::new()
+        }
         Msg::RuntimeRecoveryMarkerRestored | Msg::FetchTimeRecoveryCompleted => {
             state.fetch_time_recovery_done = true;
             Vec::new()

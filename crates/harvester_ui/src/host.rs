@@ -20,7 +20,7 @@ use harvester_io::{
         read_startup_key_outcomes, HostKeys, HostLlmDefaults,
     },
     EffectRunner, PersistenceWorker, PlatformEffectHandler, RuntimePaths, RuntimeStartup,
-    DESKTOP_LOCK_IDENTITY,
+    StartupPersistence, DESKTOP_LOCK_IDENTITY,
 };
 use harvester_ui_bridge::{
     decode_intent, fetch_body as bridge_fetch_body, BodyKey, BodyResponse, BodyTable,
@@ -238,8 +238,8 @@ pub fn run(probe: bool, stored_keys: Option<StoredKeyAccess>) -> Result<(), Stri
                 .show();
         })?;
 
-    let runtime = paths.read_runtime();
-    let (width, height) = startup_window_size(&runtime);
+    let persistence = paths.read_startup();
+    let (width, height) = startup_window_size(&persistence.runtime);
     let (sender, receiver) = mpsc::channel();
     let state = HostState {
         sender: sender.clone(),
@@ -255,7 +255,7 @@ pub fn run(probe: bool, stored_keys: Option<StoredKeyAccess>) -> Result<(), Stri
     sender
         .send(key_status)
         .map_err(|_| "desktop startup message channel disconnected".to_owned())?;
-    let (app_state, effect_runner) = prepare_state(&paths, runtime, &sender, keys)?;
+    let (app_state, effect_runner) = prepare_state(&paths, persistence, &sender, keys)?;
     let run_state = state.clone();
     let builder = tauri::Builder::default()
         .manage(state.clone())
@@ -795,7 +795,7 @@ fn startup_window_size(runtime: &RuntimeStartup) -> (i32, i32) {
 
 fn prepare_state(
     paths: &RuntimePaths,
-    runtime: RuntimeStartup,
+    persistence: StartupPersistence,
     sender: &mpsc::Sender<Msg>,
     keys: HostKeys,
 ) -> Result<(AppState, EffectRunner), String> {
@@ -812,9 +812,8 @@ fn prepare_state(
         &defaults,
         Box::new(PlatformHandler),
         Box::new(PersistenceWorker::new(
-            runtime.as_ref().ok().map(|s| s.writer.clone()),
+            persistence.writers(),
             paths.state_path.clone(),
-            paths.blacklist_path.clone(),
         )),
         keys,
         "LLM features disabled",
@@ -822,7 +821,7 @@ fn prepare_state(
     let (state, effects) = prepare_desktop_startup_state(
         state,
         paths,
-        runtime,
+        persistence,
         llm_concurrency,
         Some(availability),
         limits,
@@ -999,13 +998,13 @@ mod tests {
         links_in_store:true,fetch_time_recovery_done:true,
         desktop_window_width:Some(1512),desktop_window_height:Some(982))"#;
 
-    fn prepare_and_flush(paths: &RuntimePaths, runtime: RuntimeStartup) -> AppState {
+    fn prepare_and_flush(paths: &RuntimePaths, persistence: StartupPersistence) -> AppState {
         let (sender, _receiver) = mpsc::channel();
         let keys = HostKeys {
             openai: KeyReadOutcome::NotRequested,
             brave: None,
         };
-        let (state, runner) = prepare_state(paths, runtime, &sender, keys).unwrap();
+        let (state, runner) = prepare_state(paths, persistence, &sender, keys).unwrap();
         let (state, effects) = update(state, Msg::FetchTimeRecoveryCompleted);
         runner.enqueue(effects);
         drop(runner);
@@ -1018,11 +1017,11 @@ mod tests {
         let folder = StartupFolder::new();
         let paths = folder.paths();
         fs::create_dir(&paths.state_path).unwrap();
-        let runtime = paths.read_runtime();
-        assert!(runtime.is_err());
+        let persistence = paths.read_startup();
+        assert!(persistence.runtime.is_err());
         fs::remove_dir(&paths.state_path).unwrap();
         fs::write(&paths.state_path, HISTORY).unwrap();
-        let state = prepare_and_flush(&paths, runtime);
+        let state = prepare_and_flush(&paths, persistence);
         assert_eq!(
             state.startup_inputs().initial_article_window,
             harvester_core::InitialArticleWindowOutcome::Withheld
@@ -1043,9 +1042,9 @@ mod tests {
         let folder = StartupFolder::new();
         let paths = folder.paths();
         fs::write(&paths.state_path, HISTORY).unwrap();
-        let runtime = paths.read_runtime();
+        let persistence = paths.read_startup();
         fs::write(&paths.state_path, "(completed:[],links_in_store:true)").unwrap();
-        let state = prepare_and_flush(&paths, runtime);
+        let state = prepare_and_flush(&paths, persistence);
         let jobs = state.completed_jobs_snapshot();
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].url, "https://example.com/saved");

@@ -105,6 +105,16 @@ mod tests {
     }
 
     #[test]
+    fn blacklist_backup_names_match_declared_internal_state_pattern() {
+        for name in [
+            ".domain_blacklist.unreadable-20261218T120000Z.ron",
+            ".domain_blacklist.unreadable-20261218T120000Z-2.ron",
+        ] {
+            assert!(internal_state_matches(name), "{name}");
+        }
+    }
+
+    #[test]
     fn migration_temp_names_match_declared_internal_state_pattern() {
         for name in [
             ".harvester_state.pre-slim-20261001T120000.000000001-0.ron",

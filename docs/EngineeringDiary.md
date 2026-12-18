@@ -3094,3 +3094,11 @@ Change: The desktop reducer gates new work when saving is withheld, and the desk
 Lessons Learned: A restart-only write refusal and a migration that retries have different effects on which actions the user can take. Carry the distinction from the writer to the reducer in the notification type. A settled work loop can still receive a refusal during shutdown.
 Prevention: Reducer tests exercise the guarded intents and the two writer outcomes. CLI tests cover unreadable history at startup, and batch host tests exercise a first-save refusal before dispatch and during final persistence.
 Refs: crates/harvester_core/src/state/startup_readiness.rs, crates/harvester_io/src/persistence.rs, crates/harvester_batch/tests/result_store_refusal.rs, crates/harvester_batch/src/runner/tests.rs
+
+## 2026-12-18 - Protect the domain block list at startup
+Type: Bug Fix
+Context: A parse error discarded the list with no backup. A temporary read error could also clear the list when the next flush ran after the lock released.
+Change: A startup read grants the writer shared by the persistence worker and batch final save. A damaged list requires a verified dated backup. Read and backup failures leave the original intact and show an advisory. The first save also preserves a file restored since an absent start, and a blank file counts as missing (BL5).
+Lessons Learned: An empty in-memory list can be safe to use while a full-snapshot save from it would erase bytes on disk. A successful read of a blank file carries different evidence from an absent path.
+Prevention: Compare the original bytes after a Windows lock clears and after an injected read failure, exercise both save paths, and require a verified backup before recovery grants a writer.
+Refs: crates/harvester_io/src/blacklist_store.rs, unreadable_blacklist_never_overwritten, unparseable_blacklist_without_verified_backup_reports_recovery_failure, missing_blacklist_never_overwrites_a_file_that_appears

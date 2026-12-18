@@ -541,3 +541,8 @@ Consequences: Refines 2026-10-01 "Runtime-state recovery keeps additional verifi
 Decision: A desktop session that cannot save its history shall not fetch, queue URLs or export, and shall say why on each control; a plain batch or import in that state shall exit with an error before working. Never let such a session fetch or export.
 Context: Whatever such a session fetches is lost, and an export from its empty history writes a misleading archive.
 Consequences: The morning run is governed by 2026-12-13 "A morning run whose saved history cannot be read publishes nothing".
+
+## 2026-12-18 - A domain block list that could not be read shall never be overwritten
+Decision: A session that did not read the domain block list at startup shall not save over it, and shall say so; a damaged list shall be kept as a verified copy before a new one replaces it. An unreadable block list shall not stop any work. Never overwrite a block list this session did not read.
+Context: A damaged list was erased without a backup, and a briefly locked one was emptied at the next save.
+Consequences: Extends 2026-12-18 "Saved history that could not be read shall never be overwritten" to the block list; that entry is not edited.
