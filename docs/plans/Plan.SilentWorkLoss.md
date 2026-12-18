@@ -1,6 +1,6 @@
 # Plan: work that silently disappears (source review findings 3, 4 and 6)
 
-**Status: Phase 1 done (2026-12-18); Phases 2 and 3 not started.** Revision 2, written 2026-12-18 from `main` at `acabc34`. The source
+**Status: Phase 1 done and fully green (2026-12-18); Phases 2 and 3 not started.** Revision 2, written 2026-12-18 from `main` at `acabc34`. The source
 is `docs/SourceReview.md` (12 December, `3b6f79b`), findings 3, 4 and 6. Each loss path was
 re-traced against `acabc34`; none was changed by Plan.DataLossGuards. Revision 2 applies all seven
 findings of the same-day plan review (see "Revision log" at the end).
@@ -306,6 +306,12 @@ tests (the six in `harvester_ui_bridge/tests/host_drain_cost.rs` and
 `driver_flushes_the_trailing_snapshot_without_another_message`) were left out because another
 project was compiling; the review found this change does not touch what they measure. **Phase 1
 is not fully green until they pass in a quiet window.**
+
+**2026-12-18 timing-test note.** The seven timing tests ran once on `0eea06d` in a quiet moment
+(no other build, CPU 3 %, 10.3 GB free), 20:14:00-20:14:54: `cargo test -p harvester_ui_bridge`
+passed, all six `host_drain_cost` tests and
+`driver_flushes_the_trailing_snapshot_without_another_message` included, no budget changed, no
+rerun. **Phase 1 is fully green.**
 
 Regression tests, each seen failing first:
 
