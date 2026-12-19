@@ -1,6 +1,6 @@
 # Plan: runs that report success when they shouldn't (source review findings 5, 7, 8 and 11)
 
-**Status: revision 2, reviewed draft (2026-12-19). Phase 1 fully green (2026-12-19). Decisions 1 and 2 settled (a); decision 3 open. Phase 2 implemented and verified (2026-12-19; timing tests pending). Phase 3 blocked on decision 3.** Written from `main` at `52bc94a`. The source
+**Status: revision 2, reviewed draft (2026-12-19). Phase 1 fully green (2026-12-19). Decisions 1 and 2 settled (a); decision 3 open. Phase 2 fully green (2026-12-19). Phase 3 blocked on decision 3.** Written from `main` at `52bc94a`. The source
 is `docs/SourceReview.md` (12 December, `3b6f79b`), findings 5, 7, 8 and 11. Each path was re-traced
 against `52bc94a`; none was changed by Plan.DataLossGuards or Plan.SilentWorkLoss. Revision 2
 applies all eleven findings of the same-day plan review (see "Revision log").
@@ -404,6 +404,10 @@ ignored; both clippy checks, `cargo fmt --check` and `git diff --check` clean. N
 change: the six `host_drain_cost` tests and
 `driver_flushes_the_trailing_snapshot_without_another_message` (the review found this change off
 their path). Phase 2 is not fully green until they pass. No desktop format change, so no IPC probe.
+Timing tests on `0169ef6`, run once when the machine had been quiet for a minute (22:00:54,
+CPU 3 %): `cargo test -p harvester_ui_bridge` 22:00-22:02, all six `host_drain_cost` tests and
+`driver_flushes_the_trailing_snapshot_without_another_message` passed; no budget changed, no rerun.
+**Phase 2 is fully green.**
 
 ### Phase 3: every completed model call is counted and kept; the limit stops new calls (MU1-MU7)
 
