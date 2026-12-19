@@ -3126,3 +3126,19 @@ Change: HTTP 401 and 403 stop new model requests. The morning gate fails before 
 Lessons Learned: Successful processing on retry can hide a permanent selection failure. Verify what the retry actually publishes.
 Prevention: Compare the target, sidecar and checkpoint bytes after the refusal, then require the retry to export the article. Keep isolated validation failures in the omission list.
 Refs: crates/harvester_io/src/effect_helpers.rs, crates/harvester_core/src/update/llm_completed.rs, crates/harvester_core/src/morning_archive.rs, refused_key_keeps_the_article_for_export_on_the_next_run, isolated_validation_failure_is_left_out_and_named
+
+## 2026-12-19 - Keep downloads held by the run limit
+Type: Bug Fix
+Context: The download engine refused queued URLs after the run allowance was used. Sources had already marked them seen, so recording the refusals as failures lost those URLs.
+Change: A typed deferral settles each refused job and puts its URL into pending intake. The next Full run takes pending URLs before polling. Batch output, run logs and the desktop notice report the held count.
+Lessons Learned: A refusal before a fetch can settle a run without producing a fetch outcome. Only live job history exercises the typed re-admission filter because runtime snapshots keep successful history.
+Prevention: Drive two one-download batch runs through a restart, check the same-session retry separately, and check both completion orders between source polling and the last deferred job.
+Refs: crates/harvester_core/src/update/pipeline_run.rs, crates/harvester_io/src/effect_runner/mod.rs, two_full_runs_download_distinct_urls_across_restart, held_url_is_retried_before_polling_again_in_the_same_session
+
+## 2026-12-19 - Distinguish held and stopped downloads
+Type: Bug Fix
+Context: Cancelled and deferred downloads looked like queued jobs on the desktop, and an unexpected deferral after progress left the run waiting.
+Change: Rows and selected job details show Stopped or Held. The desktop and batch explain that held URLs wait for the next Full run. A deferral after progress settles the job and warns with its ID and URL, while keeping it out of pending intake.
+Lessons Learned: Share the wording for retry across hosts and count only URLs actually held by the cap in that message. An already-started job may have written a file before reporting a terminal outcome.
+Prevention: Type-check the deferral fixture used by the desktop test, assert both marker variants, and check both arrival orders for cancellations and deferrals while stopping.
+Refs: frontend/src/App.test.tsx, stop_settles_mixed_cancellation_and_deferral_in_either_order, deferral_after_download_started_settles_without_retrying

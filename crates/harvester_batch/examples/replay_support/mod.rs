@@ -1001,6 +1001,7 @@ fn record_write_from_path(measurements: &Arc<Mutex<Measurements>>, path: &Path, 
 
 fn effect_kind(effect: &Effect) -> &'static str {
     match effect {
+        Effect::LogUnexpectedDownloadDeferral { .. } => "LogUnexpectedDownloadDeferral",
         Effect::EnqueueUrl { .. } => "EnqueueUrl",
         Effect::LoadArticleLinks { .. } => "LoadArticleLinks",
         Effect::StoreArticleLinks { .. } => "StoreArticleLinks",

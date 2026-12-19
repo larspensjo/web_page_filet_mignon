@@ -23,6 +23,12 @@ export function isFailureOutcome(
 	return typeof outcome !== "string";
 }
 
+export function retryOutcomeMarker(outcome: JobResultKind | null) {
+	if (outcome === "Cancelled") return "Stopped";
+	if (outcome === "Deferred") return "Held";
+	return null;
+}
+
 export function formatLocalDateTime(
 	timestamp: string,
 	timeZone?: string,

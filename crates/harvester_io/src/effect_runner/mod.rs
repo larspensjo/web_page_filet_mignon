@@ -40,7 +40,6 @@ fn is_actionable_job_failure(kind: &FailureKind) -> bool {
             | FailureKind::ProcessingError
             | FailureKind::ProcessingTimeout { .. }
             | FailureKind::UrlPolicyViolation { .. }
-            | FailureKind::QuotaExceeded { .. }
             | FailureKind::PathPolicyViolation { .. }
             | FailureKind::LlmError { .. }
             | FailureKind::LlmValidationFailed { .. }
@@ -295,8 +294,9 @@ impl EffectRunner {
     /// Test-only constructor that accepts a pre-built [`EngineConfig`] so tests
     /// can override URL policy (e.g. `block_private_ips: false`) to reach a
     /// local mock server without going through the full public constructors.
-    #[cfg(test)]
-    fn with_engine_config(
+    #[cfg(any(test, feature = "test-engine-config"))]
+    #[doc(hidden)]
+    pub fn with_engine_config(
         paths: RuntimePaths,
         msg_tx: mpsc::Sender<Msg>,
         engine_config: EngineConfig,
@@ -457,22 +457,23 @@ impl EffectRunner {
                         timing,
                         sent_at,
                     } => {
-                        let class = harvester_engine::classify_fetch_outcome(&result);
-                        let failure_label = result.as_ref().err().map(|k| k.to_string());
-                        // Stamp the time here, at the side-effect→action boundary,
-                        // so the reducer that records it stays pure/deterministic.
-                        let recorded_at = Utc::now();
-                        // Emit the blacklist classification first so the job's URL
-                        // is still resolvable when the reducer handles it.
                         timeline
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .download_completed(job_id, &timing, &result, sent_at, Instant::now());
+                        if let Err(FailureKind::QuotaExceeded { description }) = &result {
+                            engine_info!(
+                                "[download-quota] job_id={job_id} deferred: {description}"
+                            );
+                            let _ = engine_tx.send(Msg::JobDeferred { job_id });
+                            continue;
+                        }
+                        // Record the fetch classification before the terminal job message.
                         let _ = engine_tx.send(Msg::FetchOutcomeClassified {
                             job_id,
-                            class,
-                            failure_label,
-                            recorded_at,
+                            class: harvester_engine::classify_fetch_outcome(&result),
+                            failure_label: result.as_ref().err().map(|kind| kind.to_string()),
+                            recorded_at: Utc::now(),
                         });
                         let msg = match result {
                             Ok(outcome) => Msg::JobDone {
@@ -491,7 +492,11 @@ impl EffectRunner {
                                 }
                                 Msg::JobDone {
                                     job_id,
-                                    result: JobResultKind::Failed { reason },
+                                    result: if matches!(failure_kind, FailureKind::Cancelled) {
+                                        JobResultKind::Cancelled
+                                    } else {
+                                        JobResultKind::Failed { reason }
+                                    },
                                     extracted_links: Vec::new(),
                                     final_url: None,
                                     fetched_utc: None,

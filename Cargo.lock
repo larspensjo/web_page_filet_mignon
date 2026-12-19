@@ -1721,6 +1721,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "unicode-width",
+ "wiremock",
 ]
 
 [[package]]

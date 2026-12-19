@@ -31,6 +31,7 @@ fn stage_status(row: Option<&StageProgress>, stopping: bool) -> &'static str {
                     .saturating_sub(row.reused)
                     .saturating_sub(row.completed.saturating_sub(row.reused))
                     .saturating_sub(row.failed)
+                    .saturating_sub(row.deferred)
                     == 0 =>
         {
             "Waiting for articles"
@@ -65,14 +66,18 @@ pub(crate) fn format_progress_block(
     )];
     for (stage, label) in BLOCK_STAGES {
         let row = stages.iter().find(|row| row.stage == stage);
-        let (total, done, failed) = row.map_or((0, 0, 0), |row| {
+        let (total, done, failed, deferred) = row.map_or((0, 0, 0, 0), |row| {
             (
                 row.total.saturating_sub(row.reused),
                 row.completed.saturating_sub(row.reused),
                 row.failed,
+                row.deferred,
             )
         });
-        let remaining = total.saturating_sub(done).saturating_sub(failed);
+        let remaining = total
+            .saturating_sub(done)
+            .saturating_sub(failed)
+            .saturating_sub(deferred);
         let count = if stopping {
             format!("{done} done")
         } else if total == 0 {
@@ -126,6 +131,7 @@ pub(crate) fn test_stages() -> Vec<StageProgress> {
                 0
             },
             failed: 1,
+            deferred: 0,
             total_is_final: true,
             started_at_utc: None,
             ended_at_utc: None,

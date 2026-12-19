@@ -1,6 +1,6 @@
 {
   "generation": 1,
-  "schema_version": 21,
+  "schema_version": 22,
   "view": {
     "add_urls_enabled": true,
     "ai_unavailable_message": null,
@@ -152,6 +152,7 @@
       "stages": [
         {
           "completed": 0,
+          "deferred": 0,
           "ended_at_utc": null,
           "failed": 0,
           "reused": 0,
@@ -163,6 +164,7 @@
         },
         {
           "completed": 0,
+          "deferred": 0,
           "ended_at_utc": null,
           "failed": 0,
           "reused": 0,
@@ -174,6 +176,7 @@
         },
         {
           "completed": 5,
+          "deferred": 0,
           "ended_at_utc": null,
           "failed": 0,
           "reused": 0,
@@ -185,6 +188,7 @@
         },
         {
           "completed": 1,
+          "deferred": 0,
           "ended_at_utc": null,
           "failed": 0,
           "reused": 1,
@@ -196,6 +200,7 @@
         },
         {
           "completed": 1,
+          "deferred": 0,
           "ended_at_utc": null,
           "failed": 0,
           "reused": 1,
@@ -207,6 +212,7 @@
         },
         {
           "completed": 1,
+          "deferred": 0,
           "ended_at_utc": null,
           "failed": 0,
           "reused": 1,

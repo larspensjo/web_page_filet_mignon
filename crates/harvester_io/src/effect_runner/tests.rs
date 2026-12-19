@@ -1314,3 +1314,73 @@ async fn run_timeline_observes_real_poll_engine_handoff_and_terminal_without_new
     assert!(!summary.contains("last_download_completion_ms=none"));
     assert!(observe(&state, "Tick").is_empty());
 }
+
+#[tokio::test]
+async fn second_download_at_run_cap_emits_job_deferred_without_a_fetch_signal() {
+    use std::time::Instant;
+
+    use wiremock::matchers::path;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(path("/first"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let base_url = server.uri();
+    tokio::task::spawn_blocking(move || {
+        let dir = tempdir().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut config = harvester_engine::EngineConfig::default_with_output(dir.path().to_owned());
+        config.run_quotas.max_urls_per_run = Some(1);
+        config.url_policy.block_private_ips = false;
+        let runner = EffectRunner::with_engine_config(
+            make_test_runtime_paths(dir.path()),
+            tx,
+            config,
+            Box::new(NoOpPlatformHandler),
+            Box::new(NoOpRuntimePersistenceSink),
+        );
+        runner.enqueue(vec![
+            Effect::EnqueueUrl {
+                job_id: 1,
+                url: format!("{base_url}/first"),
+            },
+            Effect::EnqueueUrl {
+                job_id: 2,
+                url: format!("{base_url}/second"),
+            },
+        ]);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut second_fetch_signal = false;
+        loop {
+            let message = rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("engine completion");
+            match message {
+                Msg::JobDeferred { job_id: 2 } => break,
+                Msg::JobDone { job_id: 2, .. } => {
+                    panic!("second job sent JobDone instead of JobDeferred")
+                }
+                Msg::JobProgress { job_id: 2, .. }
+                | Msg::FetchOutcomeClassified { job_id: 2, .. } => {
+                    second_fetch_signal = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(!second_fetch_signal, "a refused job has no fetch activity");
+    })
+    .await
+    .unwrap();
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .map(|request| request.url.path())
+            .collect::<Vec<_>>(),
+        ["/first"]
+    );
+}

@@ -1,6 +1,6 @@
 {
   "generation": 1,
-  "schema_version": 21,
+  "schema_version": 22,
   "view": {
     "add_urls_enabled": true,
     "ai_unavailable_message": null,
@@ -64,6 +64,7 @@
     "run_completion_notice": {
       "ai_stopped_message": "AI budget for this run used up (too many LLM input tokens this run). Start another run to process the rest.",
       "completed_at_utc": "2023-11-14T22:13:21Z",
+      "deferred_message": null,
       "new_result_count": 0,
       "source_failure_message": null
     },
@@ -101,6 +102,7 @@
       "stages": [
         {
           "completed": 1,
+          "deferred": 0,
           "ended_at_utc": "2023-11-14T22:13:20Z",
           "failed": 0,
           "reused": 0,
@@ -112,6 +114,7 @@
         },
         {
           "completed": 1,
+          "deferred": 0,
           "ended_at_utc": "2023-11-14T22:13:20Z",
           "failed": 0,
           "reused": 0,
@@ -123,6 +126,7 @@
         },
         {
           "completed": 1,
+          "deferred": 0,
           "ended_at_utc": "2023-11-14T22:13:21Z",
           "failed": 0,
           "reused": 0,
@@ -134,6 +138,7 @@
         },
         {
           "completed": 0,
+          "deferred": 0,
           "ended_at_utc": "2023-11-14T22:13:21Z",
           "failed": 1,
           "reused": 0,
@@ -145,6 +150,7 @@
         },
         {
           "completed": 0,
+          "deferred": 0,
           "ended_at_utc": "2023-11-14T22:13:21Z",
           "failed": 0,
           "reused": 0,
@@ -156,6 +162,7 @@
         },
         {
           "completed": 0,
+          "deferred": 0,
           "ended_at_utc": "2023-11-14T22:13:21Z",
           "failed": 0,
           "reused": 0,

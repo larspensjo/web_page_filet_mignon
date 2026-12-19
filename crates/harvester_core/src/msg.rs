@@ -146,6 +146,8 @@ pub enum Msg {
         tokens: Option<u32>,
         bytes: Option<u64>,
     },
+    /// The run cap held this queued download for the next Full run.
+    JobDeferred { job_id: crate::JobId },
     /// Engine completion for a job.
     JobDone {
         job_id: crate::JobId,
@@ -332,6 +334,7 @@ impl Msg {
             Self::ExtractedLinkOpenRequested { .. } => "ExtractedLinkOpenRequested",
             Self::JobProgress { .. } => "JobProgress",
             Self::JobDone { .. } => "JobDone",
+            Self::JobDeferred { .. } => "JobDeferred",
             Self::FetchOutcomeClassified { .. } => "FetchOutcomeClassified",
             Self::BlacklistHydrated { .. } => "BlacklistHydrated",
             Self::JobSelected { .. } => "JobSelected",

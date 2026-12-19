@@ -50,7 +50,8 @@ pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
     let run_was_active = state.run_progress_is_active();
     let stop_requested = matches!(&msg, Msg::StopFinishClicked)
         && state.stop_finish_button_state().policy().is_some();
-    let pending_before_stop = stop_requested.then(|| state.pending_intake_urls().len());
+    let pending_before_preserve = (stop_requested || matches!(msg, Msg::JobDeferred { .. }))
+        .then(|| state.pending_intake_urls().len());
     let progress_before = pipeline_run::progress_before(&state, &msg);
     let unfinished_revisions = state.unfinished_revisions();
     let completed_identity = match &msg {
@@ -205,6 +206,7 @@ pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
             state.apply_progress(job_id, stage, tokens, bytes);
             Vec::new()
         }
+        Msg::JobDeferred { job_id } => state.apply_download_deferral(job_id).into_iter().collect(),
         Msg::JobDone {
             job_id,
             result,
@@ -754,7 +756,7 @@ pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
             .any(|effect| matches!(effect, Effect::EnqueueUrl { .. }))
         || (view_change_requested
             && previous_view_selection != (state.job_list_mode(), state.selected_job_id()))
-        || pending_before_stop.is_some_and(|before| state.pending_intake_urls().len() != before)
+        || pending_before_preserve.is_some_and(|before| state.pending_intake_urls().len() != before)
     {
         effects.push(Effect::PersistRuntimeState {
             snapshot: crate::PersistenceSnapshot::capture(&state),
@@ -880,9 +882,7 @@ mod desktop_contract_tests {
                 state,
                 Msg::JobDone {
                     job_id,
-                    result: crate::JobResultKind::Failed {
-                        reason: harvester_engine::FailureKind::Cancelled.to_string(),
-                    },
+                    result: crate::JobResultKind::Cancelled,
                     extracted_links: vec![],
                     fetched_utc: None,
                     final_url: None,

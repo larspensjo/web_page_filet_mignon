@@ -1,0 +1,166 @@
+{
+  "generation": 1,
+  "schema_version": 22,
+  "view": {
+    "add_urls_enabled": true,
+    "ai_unavailable_message": "AI features unavailable: OpenAI key is unavailable (Harvester/OpenAI)",
+    "archive_disabled_reason": null,
+    "archive_enabled": true,
+    "archive_export_notice": null,
+    "archive_meter": {
+      "selected_count": 0,
+      "status": "Loading",
+      "target": 150,
+      "token_estimate": 0,
+      "unsettled_count": 0
+    },
+    "archive_partial_coverage": null,
+    "checkpoint_status_message": null,
+    "desktop_job_list": {
+      "hidden_without_fetch_time": 0,
+      "mode": "SinceCheckpoint",
+      "query": "",
+      "rows": [
+        {
+          "bytes": null,
+          "fetched_utc": null,
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 1,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Deferred",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://fixture.invalid/held"
+        }
+      ],
+      "scoped_count": 1,
+      "selected_job": null,
+      "truncated": false,
+      "visible_count": 1
+    },
+    "job_count": 1,
+    "key_status_line": null,
+    "last_paste_stats": null,
+    "llm_quota": {
+      "label": "LLM calls unavailable",
+      "limit": null,
+      "percent": null,
+      "severity": "Unavailable",
+      "used": 0
+    },
+    "reprocess_notice": null,
+    "resume_disabled_reason": "AI features unavailable: OpenAI key is unavailable (Harvester/OpenAI)",
+    "resume_enabled": false,
+    "right_pane": {
+      "summary_markdown": null
+    },
+    "run_completion_notice": {
+      "ai_stopped_message": null,
+      "completed_at_utc": "2023-11-14T22:13:20Z",
+      "deferred_message": "1 URL held for the next Full run because the download limit was reached.",
+      "new_result_count": 0,
+      "source_failure_message": null
+    },
+    "run_disabled_reason": null,
+    "run_enabled": true,
+    "run_progress": {
+      "activity": [
+        {
+          "outcome": "Deferred",
+          "seq": 0,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://fixture.invalid/held"
+        }
+      ],
+      "run_active": false,
+      "stages": [
+        {
+          "completed": 1,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:20Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "ScanningSources",
+          "started_at_utc": "2023-11-14T22:13:20Z",
+          "status": "Done",
+          "total": 1,
+          "total_is_final": true
+        },
+        {
+          "completed": 0,
+          "deferred": 1,
+          "ended_at_utc": "2023-11-14T22:13:20Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "DownloadingArticles",
+          "started_at_utc": "2023-11-14T22:13:20Z",
+          "status": "Done",
+          "total": 1,
+          "total_is_final": true
+        },
+        {
+          "completed": 0,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:20Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "LoadingArticles",
+          "started_at_utc": null,
+          "status": "Done",
+          "total": 0,
+          "total_is_final": true
+        },
+        {
+          "completed": 0,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:20Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "Triaging",
+          "started_at_utc": null,
+          "status": "Done",
+          "total": 0,
+          "total_is_final": true
+        },
+        {
+          "completed": 0,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:20Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "Summarizing",
+          "started_at_utc": null,
+          "status": "Done",
+          "total": 0,
+          "total_is_final": true
+        },
+        {
+          "completed": 0,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:20Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "ScoringSignals",
+          "started_at_utc": null,
+          "status": "Done",
+          "total": 0,
+          "total_is_final": true
+        }
+      ]
+    },
+    "run_state": "Idle",
+    "runtime_state_unavailable_message": null,
+    "signal_candidate_rows": [],
+    "stop_finish_button": "Disabled",
+    "unfinished_work": "Unknown"
+  },
+  "fatal_message": null
+}

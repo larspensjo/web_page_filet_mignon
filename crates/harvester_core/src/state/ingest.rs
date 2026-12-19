@@ -72,22 +72,17 @@ impl AppState {
         urls.into_iter()
             .filter(|url| {
                 let normalized = normalize_url_for_dedupe(url);
-                let jobs = self
+                let retryable = self
                     .jobs
                     .values()
-                    .filter(|job| normalize_url_for_dedupe(&job.url) == normalized);
-                let mut has_job = false;
-                let mut all_cancelled = true;
-                let cancelled_reason = harvester_engine::FailureKind::Cancelled.to_string();
-                for job in jobs {
-                    has_job = true;
-                    if !matches!(job.outcome.as_ref(),
-                        Some(JobResultKind::Failed { reason }) if reason == &cancelled_reason)
-                    {
-                        all_cancelled = false;
-                    }
-                }
-                if !has_job || all_cancelled {
+                    .filter(|job| normalize_url_for_dedupe(&job.url) == normalized)
+                    .all(|job| {
+                        matches!(
+                            job.outcome,
+                            Some(JobResultKind::Cancelled | JobResultKind::Deferred)
+                        )
+                    });
+                if retryable {
                     self.seen_urls.remove(&normalized);
                     true
                 } else {
@@ -97,13 +92,43 @@ impl AppState {
             .collect()
     }
 
+    pub(crate) fn queued_job_url(&self, job_id: JobId) -> Option<&str> {
+        self.jobs
+            .get(&job_id)
+            .filter(|job| job.never_started())
+            .map(|job| job.url.as_str())
+    }
+
+    fn unsettled_job(&self, job_id: JobId) -> Option<&JobState> {
+        self.jobs.get(&job_id).filter(|job| job.outcome.is_none())
+    }
+
+    pub(crate) fn can_retry_deferred_job(&self, job_id: JobId) -> Option<bool> {
+        self.unsettled_job(job_id).map(JobState::never_started)
+    }
+
+    pub(crate) fn apply_download_deferral(&mut self, job_id: JobId) -> Option<Effect> {
+        let job = self.unsettled_job(job_id)?;
+        let can_retry = job.never_started();
+        let url = job.url.clone();
+        self.apply_done(job_id, JobResultKind::Deferred, Vec::new(), None, None);
+        if can_retry {
+            self.add_pending_intake_urls([url]);
+            None
+        } else {
+            // Stop may have preserved the URL before its first progress message arrived.
+            self.remove_pending_intake_url(&url);
+            Some(Effect::LogUnexpectedDownloadDeferral { job_id, url })
+        }
+    }
+
     /// Leaving the queue changes the saved retry list only if Stop has not
     /// already preserved this URL in live intake.
     pub(crate) fn queue_removal_changes_saved_intake(&self, job_id: JobId) -> bool {
-        let Some(job) = self.jobs.get(&job_id).filter(|job| job.never_started()) else {
+        let Some(url) = self.queued_job_url(job_id) else {
             return false;
         };
-        let url = normalize_url_for_dedupe(&job.url);
+        let url = normalize_url_for_dedupe(url);
         !self
             .pending_intake
             .iter()

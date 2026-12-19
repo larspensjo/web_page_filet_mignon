@@ -294,3 +294,32 @@ mod desktop_shape_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[test]
+fn desktop_snapshot_pins_run_completion_notice_fields() {
+    let (_, snapshot) = crate::fixtures::named_snapshots()
+        .into_iter()
+        .find(|(name, _)| *name == "run_finished_with_download_deferral")
+        .expect("finished run fixture");
+    let notice = snapshot.view["run_completion_notice"].as_object().unwrap();
+    assert_eq!(
+        notice["deferred_message"],
+        "1 URL held for the next Full run because the download limit was reached."
+    );
+    assert_eq!(
+        notice
+            .keys()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>(),
+        [
+            "ai_stopped_message",
+            "completed_at_utc",
+            "deferred_message",
+            "new_result_count",
+            "source_failure_message"
+        ]
+        .into_iter()
+        .collect(),
+    );
+}

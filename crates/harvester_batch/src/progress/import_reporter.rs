@@ -127,6 +127,7 @@ mod tests {
             jobs_total: 0,
             jobs_done: 0,
             jobs_failed: 0,
+            jobs_deferred: 0,
             jobs_in_flight: 0,
             pre_triage_phase: PreTriagePhase::Idle,
             pre_triage_total: 0,

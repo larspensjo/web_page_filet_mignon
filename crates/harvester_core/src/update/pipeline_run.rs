@@ -28,8 +28,9 @@ enum ProgressEvent {
     },
     JobDone {
         job_id: crate::JobId,
-        snapshot: PollPipelineJobSnapshot,
+        snapshot: Option<PollPipelineJobSnapshot>,
         outcome: ActivityOutcome,
+        held_for_retry: bool,
     },
     Loading,
     LoadingFailed,
@@ -80,9 +81,23 @@ pub(super) fn progress_before(state: &AppState, msg: &Msg) -> ProgressBefore {
             .poll_pipeline_job_snapshot(*job_id, true)
             .map_or(ProgressEvent::None, |snapshot| ProgressEvent::JobDone {
                 job_id: *job_id,
-                snapshot,
+                snapshot: Some(snapshot),
                 outcome: job_outcome(result),
+                held_for_retry: false,
             }),
+        Msg::JobDeferred { job_id } => {
+            let Some(held_for_retry) = state.can_retry_deferred_job(*job_id) else {
+                return ProgressBefore {
+                    event: ProgressEvent::None,
+                };
+            };
+            ProgressEvent::JobDone {
+                job_id: *job_id,
+                snapshot: state.poll_pipeline_job_snapshot(*job_id, true),
+                outcome: ActivityOutcome::Deferred,
+                held_for_retry,
+            }
+        }
         Msg::TriageArticlesLoadProgress { .. } | Msg::TriageArticlesLoaded { .. } => {
             ProgressEvent::Loading
         }
@@ -167,6 +182,7 @@ pub(super) fn handle_pipeline_requested(
         previous,
     ));
     state.set_pipeline_run_phase(PipelineRunPhase::Requested);
+    let mut pending_job_ids = Vec::new();
     if scope == crate::PipelineRunScope::Full {
         let pending_urls = state.take_pending_intake_urls();
         if !pending_urls.is_empty() {
@@ -178,12 +194,14 @@ pub(super) fn handle_pipeline_requested(
                 intake.enqueued,
                 intake.skipped
             );
+            pending_job_ids = intake.enqueued_job_ids;
             effects.extend(intake.effects);
         }
     }
     if scope == crate::PipelineRunScope::Full && !polling {
         effects.extend(super::polling::handle_poll_sources_clicked(state));
     }
+    state.record_poll_pipeline_jobs(&pending_job_ids);
     if state.pipeline_run_armed() {
         effects.extend(super::processing::begin(state));
     }
@@ -252,6 +270,8 @@ fn settle_run(state: &mut AppState) {
         .saturating_sub(reused_count);
     run.settle(now);
     let source_failure_message = run.source_failure_message();
+    let deferred = run.downloads_deferred;
+    let deferred_message = run.download_deferral_message();
     if let Some(admission) = state.pipeline_admission.as_mut() {
         admission.armed = false;
     }
@@ -262,14 +282,17 @@ fn settle_run(state: &mut AppState) {
         completed_at_utc,
         ai_stopped_message,
         source_failure_message,
+        deferred_message,
     });
     state.set_pipeline_run_phase(PipelineRunPhase::Idle);
     clear_export_unavailable_status(state);
     match state.model_dispatch_halt_kind() {
         Some(halt) => engine_logging::engine_warn!(
-            "[run-terminal] run_id={run_id} outcome=ai_halted halt={halt}"
+            "[run-terminal] run_id={run_id} outcome=ai_halted halt={halt} downloads_deferred={deferred}"
         ),
-        None => engine_logging::engine_info!("[run-terminal] run_id={run_id} outcome=completed"),
+        None => engine_logging::engine_info!(
+            "[run-terminal] run_id={run_id} outcome=completed downloads_deferred={deferred}"
+        ),
     }
     state.mark_dirty();
 }
@@ -277,7 +300,9 @@ fn settle_run(state: &mut AppState) {
 fn settle_stopped_run(state: &mut AppState) {
     log_scoring_reuse(state);
     let now = state.last_observed_utc();
-    let run_id = state.run_progress().map(|run| run.run_id);
+    let run_summary = state
+        .run_progress()
+        .map(|run| (run.run_id, run.downloads_deferred));
     if let Some(run) = state.run_progress_mut() {
         if !run.terminal {
             run.settle(now);
@@ -291,8 +316,10 @@ fn settle_stopped_run(state: &mut AppState) {
     state.reset_session_to_idle();
     state.set_pipeline_run_phase(PipelineRunPhase::Idle);
     clear_export_unavailable_status(state);
-    if let Some(run_id) = run_id {
-        engine_logging::engine_info!("[run-terminal] run_id={run_id} outcome=stopped");
+    if let Some((run_id, deferred)) = run_summary {
+        engine_logging::engine_info!(
+            "[run-terminal] run_id={run_id} outcome=stopped downloads_deferred={deferred}"
+        );
     }
     state.mark_dirty();
 }
@@ -417,7 +444,7 @@ pub(super) fn record_progress_after(state: &mut AppState, before: ProgressBefore
             run.finish(PipelineStage::ScanningSources, now);
             let downloads = run.stage_mut(PipelineStage::DownloadingArticles);
             if matches!(downloads.status, StageStatus::Active)
-                && downloads.completed.saturating_add(downloads.failed) == downloads.total
+                && downloads.settled_count() == downloads.total
             {
                 run.finish(PipelineStage::DownloadingArticles, now);
             }
@@ -440,11 +467,20 @@ pub(super) fn record_progress_after(state: &mut AppState, before: ProgressBefore
             job_id,
             snapshot,
             outcome,
+            held_for_retry,
         } => {
             let run = state.run_progress_mut().expect("active run");
             if !run.download_finished_job_ids.insert(job_id) {
                 return;
             }
+            if held_for_retry {
+                run.downloads_deferred = run.downloads_deferred.saturating_add(1);
+            }
+            let Some(snapshot) = snapshot else {
+                // A manual download outside the poll tracker still contributes
+                // to the run notice, without changing the tracked stage total.
+                return;
+            };
             run.activate(PipelineStage::DownloadingArticles, snapshot.total, now);
             let record = run.stage_mut(PipelineStage::DownloadingArticles);
             match outcome {
@@ -454,10 +490,12 @@ pub(super) fn record_progress_after(state: &mut AppState, before: ProgressBefore
                 ActivityOutcome::Failed { .. } => {
                     record.failed = record.failed.saturating_add(1);
                 }
+                ActivityOutcome::Deferred => {
+                    record.deferred = record.deferred.saturating_add(1);
+                }
                 ActivityOutcome::Started | ActivityOutcome::Skipped { .. } => {}
             }
-            let settled = record.completed.saturating_add(record.failed);
-            if snapshot.source_scan_done && settled == snapshot.total {
+            if snapshot.source_scan_done && record.settled_count() == snapshot.total {
                 run.finish(PipelineStage::DownloadingArticles, now);
             }
             if let Some(url) = snapshot.url {
@@ -610,6 +648,10 @@ fn activity_outcome_after(
 fn job_outcome(result: &JobResultKind) -> ActivityOutcome {
     match result {
         JobResultKind::Success => ActivityOutcome::Succeeded,
+        JobResultKind::Deferred => ActivityOutcome::Deferred,
+        JobResultKind::Cancelled => ActivityOutcome::Failed {
+            reason: harvester_engine::FailureKind::Cancelled.to_string(),
+        },
         JobResultKind::Failed { reason } => ActivityOutcome::Failed {
             reason: bounded_reason(reason),
         },

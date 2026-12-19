@@ -193,6 +193,7 @@ fn synthetic_run_progress(generation: u64) -> RunProgressView {
             completed: (24 + index * 7) as u32,
             reused: 0,
             failed: u32::from(index == 1),
+            deferred: 0,
             total: (30 + index * 8) as u32,
             started_at_utc: Some(probe_time(index as i64)),
             ended_at_utc: (index < 4).then(|| probe_time(index as i64 + 8)),

@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+test-engine-config = []
+
 [dependencies]
 harvester_core = { path = "../harvester_core" }
 harvester_engine = { path = "../harvester_engine" }

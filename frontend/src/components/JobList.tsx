@@ -10,6 +10,7 @@ import {
 	isFailureOutcome,
 	jobTitle,
 	priorityClass,
+	retryOutcomeMarker,
 } from "./jobPresentation";
 
 type JobListProps = {
@@ -26,7 +27,8 @@ type JobListProps = {
 
 function JobRowMetadata({ job }: { job: JobListRowView }) {
 	const failed = job.outcome ? isFailureOutcome(job.outcome) : false;
-	if (!job.fetched_utc && !failed) return null;
+	const retryMarker = retryOutcomeMarker(job.outcome);
+	if (!job.fetched_utc && !failed && !retryMarker) return null;
 
 	return (
 		<div className="row-metadata job-row-metadata">
@@ -36,6 +38,7 @@ function JobRowMetadata({ job }: { job: JobListRowView }) {
 				</span>
 			)}
 			{failed && <span className="pill failure-marker">Failed</span>}
+			{retryMarker && <span className="retry-marker">{retryMarker}</span>}
 		</div>
 	);
 }

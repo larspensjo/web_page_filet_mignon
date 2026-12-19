@@ -2,6 +2,7 @@ import aiUnavailable from "@fixtures/snapshots/ai_unavailable.json";
 import exportUnavailable from "@fixtures/snapshots/export_unavailable_during_run.json";
 import overlappingActiveStages from "@fixtures/snapshots/overlapping_active_stages.json";
 import reprocessNotice from "@fixtures/snapshots/reprocess_notice.json";
+import runFinishedWithDownloadDeferral from "@fixtures/snapshots/run_finished_with_download_deferral.json";
 import runFinishedWithNotice from "@fixtures/snapshots/run_finished_with_notice.json";
 import runFinishedWithSourceFailures from "@fixtures/snapshots/run_finished_with_source_failures.json";
 import runInProgressWithFailures from "@fixtures/snapshots/run_in_progress_with_failures.json";
@@ -58,6 +59,7 @@ function makeStages(
 		completed: 0,
 		reused: 0,
 		failed: 0,
+		deferred: 0,
 		total: 0,
 		total_is_final: false,
 		started_at_utc: null,
@@ -1051,6 +1053,19 @@ describe("RunSurface", () => {
 		);
 	});
 
+	it("reports URLs held for the next Full run in the finished notice", () => {
+		const held = runFinishedWithDownloadDeferral as unknown as SnapshotEnvelope;
+		render(<RunSurface view={held.view} />);
+
+		const notice = screen
+			.getByText("Run finished - 0 articles scored")
+			.closest(".run-notice");
+		expect(notice).toHaveTextContent(
+			"1 URL held for the next Full run because the download limit was reached.",
+		);
+		expect(notice).not.toHaveClass("run-notice--warning");
+	});
+
 	it("keeps an ordinary finished run notice free of warnings", () => {
 		render(<RunSurface view={finished.view} />);
 
@@ -1264,6 +1279,7 @@ describe("RunSurface", () => {
 				completed: 100,
 				reused: 0,
 				failed: 0,
+				deferred: 0,
 				total: 100,
 				total_is_final: true,
 				started_at_utc: "2023-11-14T22:10:00Z",
@@ -1275,6 +1291,7 @@ describe("RunSurface", () => {
 				completed: 2,
 				reused: 0,
 				failed: 0,
+				deferred: 0,
 				total: 4,
 				total_is_final: true,
 				started_at_utc: "2023-11-14T22:13:20Z",
@@ -1297,6 +1314,7 @@ describe("RunSurface", () => {
 				completed: 2,
 				reused: 0,
 				failed: 0,
+				deferred: 0,
 				total: 4,
 				total_is_final: true,
 				started_at_utc: "2023-11-14T22:13:20Z",
@@ -1326,6 +1344,7 @@ describe("RunSurface", () => {
 				stage.stage === "Triaging" ? ("Active" as const) : ("Done" as const),
 			completed: stage.stage === "Triaging" ? 0 : stage.total,
 			failed: 0,
+			deferred: 0,
 			total: stage.stage === "Triaging" ? 0 : stage.total,
 			total_is_final: stage.stage === "Triaging" ? false : stage.total_is_final,
 		}));

@@ -120,9 +120,12 @@ pub(crate) fn summarize_batch_msg(msg: &Msg) -> String {
             "JobProgress {{ job_id: {}, stage: {:?}, bytes: {:?}, tokens: {:?} }}",
             job_id, stage, bytes, tokens
         ),
+        Msg::JobDeferred { job_id } => format!("JobDeferred {{ job_id: {job_id} }}"),
         Msg::JobDone { job_id, result, .. } => {
             let result_label = match result {
                 harvester_core::JobResultKind::Success => "Success".to_string(),
+                harvester_core::JobResultKind::Cancelled => "Cancelled".to_string(),
+                harvester_core::JobResultKind::Deferred => "Deferred".to_string(),
                 harvester_core::JobResultKind::Failed { reason } => {
                     format!("Failed({})", truncate_for_log(reason, 80))
                 }

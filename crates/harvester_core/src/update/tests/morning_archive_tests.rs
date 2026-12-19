@@ -1769,6 +1769,28 @@ fn gate_ignores_failed_downloads_with_no_download_successes() {
 }
 
 #[test]
+fn morning_gate_ignores_deferrals_when_no_download_succeeds() {
+    let mut state = normal(&Fixture::selected());
+    crate::update::pipeline_run::begin_run_if_needed(&mut state);
+    let run = state.run_progress_mut().unwrap();
+    run.stage_mut(crate::PipelineStage::ScanningSources).total = 1;
+    run.stage_mut(crate::PipelineStage::ScanningSources)
+        .completed = 1;
+    let id = state
+        .ingest_urls(vec!["https://example.com/held".into()], now())
+        .enqueued_job_ids[0];
+    let (state, _) = update(state, Msg::JobDeferred { job_id: id });
+    let (_, effect) = export(state, now());
+    assert!(matches!(
+        effect,
+        Effect::ArchiveRequested {
+            use_summaries: true,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn gate_ignores_whole_state_source_failures_from_earlier_runs() {
     let mut state = normal(&Fixture::selected());
     state.record_source_error(

@@ -36,6 +36,11 @@ pub(crate) fn ordered_context_pairs(ctx_file: &PromptContextFile) -> Vec<(String
 impl EffectRunner {
     pub(super) fn execute_effect(&self, effect: Effect) {
         match effect {
+            Effect::LogUnexpectedDownloadDeferral { job_id, url } => engine_warn!(
+                "[download-deferral] received after download started job_id={} url={}",
+                job_id,
+                url
+            ),
             Effect::LoadArticleLinks { job_id, url } => {
                 let output = self.paths.output_dir.clone();
                 let tx = self.msg_tx.clone();

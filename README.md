@@ -158,6 +158,10 @@ Downloads already marked as started are excluded from retry, so a forced
 exit can lose them. If a download started just after the saved state, a
 retry can leave a second file.
 
+Once a run starts 500 downloads, any remaining URLs wait for the next Full run.
+Harvester queues those URLs before new discoveries and reports the count in the
+batch summary and desktop run-finished notice. Held URLs do not count as failures.
+
 Checkpoint commands are `--set-checkpoint <RFC3339>`, `--set-checkpoint-now`,
 `--clear-checkpoint` and `--show-checkpoint`. The old `--set-briefing-since`,
 `--set-briefing-since-now`, `--clear-briefing-since` and `--show-briefing-since`

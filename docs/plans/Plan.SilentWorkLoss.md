@@ -1,6 +1,6 @@
 # Plan: work that silently disappears (source review findings 3, 4 and 6)
 
-**Status: Phase 1 fully green; Phase 2 fully green; Phase 3 not started (2026-12-18).** Revision 2, written 2026-12-18 from `main` at `acabc34`. The source
+**Status: Phase 1 fully green; Phase 2 fully green; Phase 3 fully green (2026-12-19).** Revision 2, written 2026-12-18 from `main` at `acabc34`. The source
 is `docs/SourceReview.md` (12 December, `3b6f79b`), findings 3, 4 and 6. Each loss path was
 re-traced against `acabc34`; none was changed by Plan.DataLossGuards. Revision 2 applies all seven
 findings of the same-day plan review (see "Revision log" at the end).
@@ -288,7 +288,7 @@ None of these changes what happens to a genuinely failed article or download.
 
 ## Phases
 
-Phase 1 needs no decision. Phase 2's decision 1 and entry 1 were approved by Lars 2026-12-18 20:33. Phase 3 waits for entry 2.
+Phase 1 needs no decision. Phase 2's decision 1 and entry 1 were approved by Lars 2026-12-18 20:33. Entry 2 was approved by Lars 2026-12-19 08:48 ("yes") and added to the DecisionLog; Phase 3 started then.
 
 ### Phase 1: never-started downloads survive any exit; the first Ctrl+C drains (RX1-RX6, PI1-PI5)
 
@@ -395,6 +395,14 @@ Docs: ArchiveExportFormat, Architecture (model halts), EngineeringDiary, Decisio
 
 ### Phase 3: a URL turned away by the run limit waits for the next run (DL1-DL8)
 
+**2026-12-19 implementation note.** The effect runner reports download cap refusals as typed
+deferrals. The reducer settles deferred jobs and saves their URLs in pending intake. The next Full
+run queues them before polling and includes them in the download stage. Runtime snapshots persist
+only successful job history, so a fresh process tests durable intake and queue order. The
+same-session retry tests the cancellation and deferral outcome filter. The morning gate uses
+source-poll failure counts and continues to allow publication after download deferrals. The
+desktop notice and stage progress are covered by IPC 22 fixtures.
+
 Regression tests:
 
 - I/O: with a one-URL cap, the second job reaches the reducer as `JobDeferred`.
@@ -413,9 +421,31 @@ Regression tests:
 - Frontend and bridge: the deferred sentence on the run-finished notice; the IPC 22 pin and
   fixtures.
 
+**2026-12-19 review note.** An independent review approved Phase 3: no held URL is lost, fetched
+twice or saved twice, the cap still holds, and the test-only `test-engine-config` feature is absent
+from normal builds. Its corrections were applied: the desktop job list shows quiet "Stopped" and
+"Held" markers (neither is a failure; IPC 22 also carries both outcome values); a test for a
+deferral after Stop mixed with a cancellation; a deferral for a download that already started
+settles the job, logs a warning and is not retried (a started fetch may have written a file); the
+notice and batch summary say "next Full run". Unlike Phases 1 and 2, this change touches what the
+`host_drain_cost` tests measure (every snapshot gains small fields), so the seven timing tests must
+pass in a quiet window before Phase 3 is fully green.
+
+**2026-12-19 verification note.** On the final Phase 3 tree: `cargo test --workspace` on one core,
+09:38-09:41, 1,783 passed, 0 failed, 1 ignored, with exactly the seven timing tests left out
+(another project was compiling); `harvester_ui` tests, both clippy checks, `cargo fmt --check`, and
+the frontend check, build and 195 tests all passed. The seven timing tests (`cargo test -p
+harvester_ui_bridge`, all six `host_drain_cost` tests and
+`driver_flushes_the_trailing_snapshot_without_another_message`) passed once in a quiet moment,
+10:19-10:20, on the same tree, no budget changed, no rerun. The desktop connection check (`cargo run
+-p harvester_ui -- --probe-ipc`) ran once on Lars's word, with his Harvester closed, 11:19-11:21:
+exit 0, report `passed: true`, all four cases passed. **Phase 3 is fully green.**
+
 Planted faults: (1) send the deferral as `Failed` again: the two-run and exit-code tests fail;
 (2) leave the deferred outcome out of the settled sum: the settle test fails; (3) drop "deferred"
-from the re-admission filter: the restart case fails.
+from the re-admission filter: the same-session retry test
+(`held_url_is_retried_before_polling_again_in_the_same_session`) fails. A restart cannot catch
+this fault, because snapshots keep only successful jobs, so no outcome survives a restart.
 
 Docs: Architecture (download cap), README (held for the next run), EngineeringDiary,
 VisualDesignSpec if the notice needs a style note, DecisionLog entry 2.

@@ -1,6 +1,6 @@
 use super::*;
 use harvester_core::{update, Effect, JobResultKind, PipelineRunScope, Stage};
-use harvester_engine::{FailureKind, SourceId, SourceKind};
+use harvester_engine::{SourceId, SourceKind};
 use harvester_io::{
     credentials::StoredKeyReads,
     host_bootstrap::{build_effect_runner, hydrate_state_from_disk},
@@ -133,9 +133,7 @@ fn run_interrupted(output: &Path, when: Interrupt) -> i32 {
                             let result = if downloading && job_id == 1 {
                                 JobResultKind::Success
                             } else {
-                                JobResultKind::Failed {
-                                    reason: FailureKind::Cancelled.to_string(),
-                                }
+                                JobResultKind::Cancelled
                             };
                             tx.send(Msg::JobDone {
                                 job_id,

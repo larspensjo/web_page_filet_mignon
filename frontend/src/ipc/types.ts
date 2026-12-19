@@ -7,7 +7,11 @@ export type Stage =
 	| "Tokenizing"
 	| "Writing"
 	| "Done";
-export type JobResultKind = "Success" | { Failed: { reason: string } };
+export type JobResultKind =
+	| "Success"
+	| "Cancelled"
+	| "Deferred"
+	| { Failed: { reason: string } };
 export type JobOrigin = "Direct";
 export type SelectedJobVisibility =
 	| "Visible"
@@ -132,6 +136,7 @@ export type StageProgress = {
 	completed: number;
 	reused: number;
 	failed: number;
+	deferred: number;
 	total: number;
 	total_is_final: boolean;
 	started_at_utc: string | null;
@@ -146,6 +151,7 @@ export type ActivityEntry = {
 	outcome:
 		| "Started"
 		| "Succeeded"
+		| "Deferred"
 		| { Failed: { reason: string } }
 		| { Skipped: { reason: string } };
 };
@@ -180,6 +186,7 @@ export type RunCompletionNotice = {
 	new_result_count: number;
 	ai_stopped_message: string | null;
 	source_failure_message: string | null;
+	deferred_message: string | null;
 	completed_at_utc: string;
 };
 

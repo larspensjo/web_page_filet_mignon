@@ -47,6 +47,7 @@ struct RunMeasurements {
     successes: usize,
     failures: usize,
     cancelled: usize,
+    deferred: usize,
     download_jobs: HashSet<JobId>,
     last_download_completion: Option<Instant>,
     download_intervals: Vec<(Instant, Instant)>,
@@ -144,6 +145,7 @@ impl RunTimeline {
                 successes: 0,
                 failures: 0,
                 cancelled: 0,
+                deferred: 0,
                 download_jobs: HashSet::new(),
                 last_download_completion: None,
                 download_intervals: Vec::new(),
@@ -250,6 +252,7 @@ impl RunTimeline {
         match result {
             Ok(_) => run.successes += 1,
             Err(FailureKind::Cancelled) => run.cancelled += 1,
+            Err(FailureKind::QuotaExceeded { .. }) => run.deferred += 1,
             Err(_) => run.failures += 1,
         }
         // The completion payload identifies actual execution, including header waits,
@@ -355,12 +358,12 @@ impl RunMeasurements {
             max_downloads = max_downloads.max(in_flight);
         }
         let mut summary = format!(
-            "[run-timing] run_id={} host={} outcome={} wall_ms={} poll_start_ms={} poll_end_ms={} first_download_start_ms={} last_download_completion_ms={} downloads={} download_successes={} download_failures={} download_cancelled={} max_downloads_in_flight={} enqueue_hand_off_ms={} max_forwarding_delay_ms={} max_model_in_flight={} rate_limited={} min_remaining_requests={} min_remaining_tokens={} stop_ms={} drain_ms={}",
+            "[run-timing] run_id={} host={} outcome={} wall_ms={} poll_start_ms={} poll_end_ms={} first_download_start_ms={} last_download_completion_ms={} downloads={} download_successes={} download_failures={} download_cancelled={} download_deferred={} max_downloads_in_flight={} enqueue_hand_off_ms={} max_forwarding_delay_ms={} max_model_in_flight={} rate_limited={} min_remaining_requests={} min_remaining_tokens={} stop_ms={} drain_ms={}",
             self.id, self.host, if self.halted { "halted" } else if self.stop.is_some() { "stopped" } else { "completed" },
             terminal.saturating_duration_since(self.start).as_millis(), self.offset(self.poll_start), self.offset(self.poll_end),
             self.offset(self.download_intervals.iter().map(|(s, _)| *s).min()),
             self.offset(self.last_download_completion),
-            self.downloads, self.successes, self.failures, self.cancelled, max_downloads,
+            self.downloads, self.successes, self.failures, self.cancelled, self.deferred, max_downloads,
             self.enqueue_hand_off.as_millis(), self.forwarding_delay.as_millis(), self.max_model_in_flight,
             self.rate_limited, optional(self.remaining_requests.map(u128::from)), optional(self.remaining_tokens.map(u128::from)),
             self.offset(self.stop), optional(self.stop.map(|s| terminal.saturating_duration_since(s).as_millis())),

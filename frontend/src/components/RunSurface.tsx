@@ -73,7 +73,10 @@ export function estimateActiveStageEtas(
 			return [];
 		const startedAt = Date.parse(stage.started_at_utc);
 		const { total, done } = newWork(stage);
-		const settled = Math.min(done + Math.max(stage.failed, 0), total);
+		const settled = Math.min(
+			done + Math.max(stage.failed, 0) + stage.deferred,
+			total,
+		);
 		const elapsedMs = nowMs - startedAt;
 		if (
 			!Number.isFinite(startedAt) ||
@@ -107,7 +110,10 @@ export function presentStageRows(
 	return stages.map((stage) => {
 		const loading = stage.stage === "LoadingArticles";
 		const { total: newTotal, done: newDone } = newWork(stage);
-		const remaining = Math.max(0, newTotal - newDone - stage.failed);
+		const remaining = Math.max(
+			0,
+			newTotal - newDone - stage.failed - stage.deferred,
+		);
 		const count = loading
 			? `${stage.completed} done`
 			: stopping
@@ -183,6 +189,7 @@ function stopEnabled(state: StopFinishButtonState): boolean {
 }
 
 function activityOutcome(entry: ActivityEntry): string {
+	if (entry.outcome === "Deferred") return "Held";
 	if (typeof entry.outcome === "string") return entry.outcome;
 	if ("Failed" in entry.outcome)
 		return `Failed: ${entry.outcome.Failed.reason}`;
@@ -214,12 +221,12 @@ function stageStatus(
 ): string {
 	if (stopping || stage.status !== "Active") return statusLabel(stage.status);
 	if (!stage.total_is_final)
-		return stage.completed + stage.failed >= stage.total
+		return stage.completed + stage.failed + stage.deferred >= stage.total
 			? "Waiting for articles"
 			: "In progress";
 	if (eta) return formatStageEta(eta);
 	if (stage.total === 0) return statusLabel(stage.status);
-	return stage.completed + stage.failed < stage.total
+	return stage.completed + stage.failed + stage.deferred < stage.total
 		? "Estimating…"
 		: "Finishing…";
 }
@@ -422,13 +429,18 @@ export function RunSurface({
 							notice.new_result_count === 1 ? "" : "s"
 						} scored`}</span>
 						{notice.ai_stopped_message && (
-							<span className="run-notice-detail">
+							<span className="run-notice-detail run-notice-detail--warning">
 								{notice.ai_stopped_message}
 							</span>
 						)}
 						{notice.source_failure_message && (
-							<span className="run-notice-detail">
+							<span className="run-notice-detail run-notice-detail--warning">
 								{notice.source_failure_message}
+							</span>
+						)}
+						{notice.deferred_message && (
+							<span className="run-notice-detail">
+								{notice.deferred_message}
 							</span>
 						)}
 					</div>

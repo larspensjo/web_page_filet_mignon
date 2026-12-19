@@ -1,4 +1,4 @@
-use harvester_core::{BatchObservation, UnfinishedWork};
+use harvester_core::{BatchObservation, RunProgress, UnfinishedWork};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -97,6 +97,7 @@ pub(super) fn print_final_summary(
     total_triaged: usize,
     total_summarized: usize,
     elapsed: Duration,
+    run_progress: Option<&RunProgress>,
 ) {
     println!(
         "{}",
@@ -107,11 +108,11 @@ pub(super) fn print_final_summary(
             total_triaged,
             total_summarized,
             elapsed,
+            run_progress,
         )
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn format_final_summary(
     total_cycles: usize,
     observation: &BatchObservation,
@@ -119,12 +120,14 @@ fn format_final_summary(
     total_triaged: usize,
     total_summarized: usize,
     elapsed: Duration,
+    run_progress: Option<&RunProgress>,
 ) -> String {
     let elapsed = format_summary_elapsed(elapsed);
     let stages = format!(
-        "intake_success={} intake_failed={} triage_success={} triage_failed={} summaries_success={} summaries_failed={} signals_success={} signals_failed={} elapsed={}",
+        "intake_success={} intake_failed={} intake_deferred={} triage_success={} triage_failed={} summaries_success={} summaries_failed={} signals_success={} signals_failed={} elapsed={}",
         observation.jobs_done,
         observation.jobs_failed,
+        observation.jobs_deferred,
         observation.triage_completed,
         observation.triage_failed,
         observation.summary_completed,
@@ -133,10 +136,15 @@ fn format_final_summary(
         observation.signal_failed,
         elapsed,
     );
-    format!(
+    let mut summary = format!(
         "\n-- Batch complete: {} cycles, {} new articles, {} triaged, {} summarized --\n{}",
         total_cycles, total_new_articles, total_triaged, total_summarized, stages
-    )
+    );
+    if let Some(message) = run_progress.and_then(RunProgress::download_deferral_message) {
+        summary.push('\n');
+        summary.push_str(&message);
+    }
+    summary
 }
 
 fn format_summary_elapsed(elapsed: Duration) -> String {
@@ -274,6 +282,7 @@ mod tests {
             jobs_total,
             jobs_done,
             jobs_failed,
+            jobs_deferred: 0,
             jobs_in_flight: 0,
             pre_triage_phase: harvester_core::PreTriagePhase::Idle,
             pre_triage_total: 0,
@@ -444,6 +453,39 @@ mod tests {
     }
 
     #[test]
+    fn final_summary_reports_the_deferred_count() {
+        let (state, _) = harvester_core::update(
+            harvester_core::AppState::new(),
+            harvester_core::Msg::PipelineRunRequested {
+                scope: harvester_core::PipelineRunScope::Full,
+            },
+        );
+        let (state, _) = harvester_core::update(
+            state,
+            harvester_core::Msg::InputChanged("https://example.com/held".into()),
+        );
+        let (state, _) = harvester_core::update(state, harvester_core::Msg::UrlsSubmitted);
+        let (state, _) =
+            harvester_core::update(state, harvester_core::Msg::JobDeferred { job_id: 1 });
+        let summary = format_final_summary(
+            1,
+            &state.batch_observation(),
+            1,
+            0,
+            0,
+            Duration::ZERO,
+            state.run_progress(),
+        );
+        assert!(summary.contains("intake_deferred=1"), "{summary}");
+        assert!(
+            summary.contains(
+                "1 URL held for the next Full run because the download limit was reached."
+            ),
+            "{summary}"
+        );
+    }
+
+    #[test]
     fn ordinary_final_summary_retains_cycle_wording() {
         let summary = format_final_summary(
             7,
@@ -452,6 +494,7 @@ mod tests {
             1,
             1,
             Duration::from_secs(136),
+            None,
         );
 
         assert!(summary.contains("Batch complete: 7 cycles"));

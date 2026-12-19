@@ -52,6 +52,8 @@ pub struct StageRecord {
     /// work even if it later settles from a result produced earlier in this run.
     pub reused: u32,
     pub failed: u32,
+    /// Settled by the download limit and held for the next Full run.
+    pub deferred: u32,
     pub total: u32,
     pub total_is_final: bool,
     pub started_at_utc: Option<DateTime<Utc>>,
@@ -65,6 +67,7 @@ impl Default for StageRecord {
             completed: 0,
             reused: 0,
             failed: 0,
+            deferred: 0,
             total: 0,
             total_is_final: false,
             started_at_utc: None,
@@ -73,10 +76,19 @@ impl Default for StageRecord {
     }
 }
 
+impl StageRecord {
+    pub(crate) fn settled_count(&self) -> u32 {
+        self.completed
+            .saturating_add(self.failed)
+            .saturating_add(self.deferred)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ActivityOutcome {
     Started,
     Succeeded,
+    Deferred,
     Failed { reason: String },
     Skipped { reason: String },
 }
@@ -108,6 +120,8 @@ pub struct RunProgress {
     pub(crate) signal_enqueued_at_reset: u32,
     pub(crate) download_started_job_ids: BTreeSet<crate::JobId>,
     pub(crate) download_finished_job_ids: BTreeSet<crate::JobId>,
+    /// URLs held for retry by the cap, including manual jobs outside the poll tracker.
+    pub(crate) downloads_deferred: u32,
     /// Sources that failed to poll this run, with their error, in arrival order.
     pub(crate) source_failures: Vec<(String, String)>,
     pub(crate) terminal: bool,
@@ -134,6 +148,16 @@ impl RunProgress {
         self.terminal
     }
 
+    pub fn download_deferral_message(&self) -> Option<String> {
+        let count = self.downloads_deferred;
+        (count > 0).then(|| {
+            let noun = if count == 1 { "URL" } else { "URLs" };
+            format!(
+                "{count} {noun} held for the next Full run because the download limit was reached."
+            )
+        })
+    }
+
     pub(crate) fn new(
         run_id: u64,
         started_at_utc: Option<DateTime<Utc>>,
@@ -152,6 +176,7 @@ impl RunProgress {
             signal_enqueued_at_reset,
             download_started_job_ids: BTreeSet::new(),
             download_finished_job_ids: BTreeSet::new(),
+            downloads_deferred: 0,
             source_failures: Vec::new(),
             terminal: false,
         }
@@ -230,8 +255,7 @@ impl RunProgress {
             record.total_is_final = true;
             if record.status == StageStatus::Active
                 && record.total == 0
-                && record.completed == 0
-                && record.failed == 0
+                && record.settled_count() == 0
             {
                 record.status = StageStatus::Pending;
             }
@@ -334,6 +358,8 @@ pub struct StageProgress {
     /// work even if it later settles from a result produced earlier in this run.
     pub reused: u32,
     pub failed: u32,
+    /// Settled by the download limit and held for the next Full run.
+    pub deferred: u32,
     pub total: u32,
     pub total_is_final: bool,
     pub started_at_utc: Option<DateTime<Utc>>,
@@ -353,6 +379,7 @@ impl RunProgress {
                         completed: r.completed,
                         reused: r.reused,
                         failed: r.failed,
+                        deferred: r.deferred,
                         total: r.total,
                         total_is_final: r.total_is_final,
                         started_at_utc: r.started_at_utc,
@@ -390,6 +417,8 @@ pub struct RunCompletionNotice {
     pub ai_stopped_message: Option<String>,
     /// Set when sources failed to poll during the run, grouped by error.
     pub source_failure_message: Option<String>,
+    /// Set when downloads were held for the next Full run.
+    pub deferred_message: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

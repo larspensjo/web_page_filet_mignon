@@ -556,3 +556,8 @@ Consequences: Refines 2026-12-13 "A morning run whose saved history cannot be re
 Decision: A run whose AI provider refuses the API key shall stop sending model requests and count as failed as a whole; a morning run in that state shall publish nothing and record no article as left out. Never let a refused key mark an article as permanently left out.
 Context: Every article failed one by one, was recorded as left out, and stayed out of the morning feed after the key worked again.
 Consequences: Refines 2026-11-27 "Failed articles never hold back the morning archive"; that entry is not edited.
+
+## 2026-12-19 - URLs held back by the per-run download limit wait for the next run
+Decision: A URL that the per-run download limit refuses before fetching shall be kept for the next run, ahead of new discoveries, and shall not count as a failure. The limit itself is unchanged. Never drop a URL because a run's allowance was used up.
+Context: Refused URLs were recorded as failed downloads, which are not saved, while their sources already counted them as seen, so they were never offered again.
+Consequences: Refines 2026-10-24 "The download URL cap applies per pipeline run"; that entry is not edited.

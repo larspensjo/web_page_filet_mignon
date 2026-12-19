@@ -24,6 +24,8 @@ ctrlc = "3.4"
 unicode-width = "0.2"
 
 [dev-dependencies]
+harvester_io = { path = "../harvester_io", features = ["test-engine-config"] }
+wiremock = "0.6"
 tempfile = "3"
 harvester_core = { path = "../harvester_core", features = ["host-drain-fixture"] }
 harvester_ui_bridge = { path = "../harvester_ui_bridge" }

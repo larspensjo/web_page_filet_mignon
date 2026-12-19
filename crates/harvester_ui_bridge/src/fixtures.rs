@@ -30,6 +30,7 @@ pub fn named_snapshots() -> Vec<(&'static str, SnapshotEnvelope)> {
     let with_selection = selected_fixture_state(&empty);
     let run_in_progress = run_in_progress_with_failures();
     let run_finished = completed_run_state();
+    let run_with_deferral = run_finished_with_download_deferral();
     let run_budget_stopped = run_stopped_by_ai_budget_state();
     let run_source_failures = completed_run_state_with_source_failure(true);
     assert!(run_source_failures
@@ -87,6 +88,7 @@ pub fn named_snapshots() -> Vec<(&'static str, SnapshotEnvelope)> {
             run_in_progress_with_reused_results(),
         ),
         ("run_finished_with_notice", run_finished),
+        ("run_finished_with_download_deferral", run_with_deferral),
         ("run_stopped_by_ai_budget", run_budget_stopped),
         ("run_finished_with_source_failures", run_source_failures),
         ("ai_unavailable", ai_unavailable),
@@ -115,7 +117,8 @@ pub fn named_snapshots() -> Vec<(&'static str, SnapshotEnvelope)> {
                 | "idle_last_24_hours"
                 | "idle_with_selection"
                 | "idle_with_stored_key_status"
-                | "ai_unavailable" => Status::Loading,
+                | "ai_unavailable"
+                | "run_finished_with_download_deferral" => Status::Loading,
                 "run_finished_with_notice"
                 | "run_finished_with_source_failures"
                 | "run_in_progress_with_reused_results" => Status::Scored,
@@ -574,6 +577,49 @@ fn reprocess_notice_state() -> AppState {
         .iter()
         .any(|effect| matches!(effect, Effect::RequestLlmCompletion { .. })));
     assert!(state.reprocess_notice().is_some());
+    state
+}
+
+fn run_finished_with_download_deferral() -> AppState {
+    let state = reduce(AppState::new(), Msg::tick_at(time(0)));
+    let state = reduce(
+        state,
+        Msg::AiAvailabilityDetected {
+            availability: AiAvailability::Unavailable {
+                reason: AiUnavailableReason::MissingApiKey,
+            },
+        },
+    );
+    let state = reduce(
+        state,
+        Msg::PipelineRunRequested {
+            scope: harvester_core::PipelineRunScope::Full,
+        },
+    );
+    let state = reduce(state, Msg::PollStarted { total: 1 });
+    let (state, effects) = update(
+        state,
+        Msg::SourcePollCompleted {
+            source_id: SourceId::new("cap-fixture").unwrap(),
+            urls: vec!["https://fixture.invalid/held".into()],
+            kind: SourceKind::Rss,
+            parsed: 1,
+            dedup_filtered: 0,
+        },
+    );
+    let job_id = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::EnqueueUrl { job_id, .. } => Some(*job_id),
+            _ => None,
+        })
+        .expect("fixture URL is enqueued");
+    let state = reduce(state, Msg::AllSourcesPollEnded);
+    let state = reduce(state, Msg::JobDeferred { job_id });
+    assert!(
+        state.run_completion_notice().is_some(),
+        "keyless fixture must settle"
+    );
     state
 }
 

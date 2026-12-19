@@ -200,6 +200,8 @@ Buttons should clearly express priority and intent.
   and adds the reason and next step as a warning-coloured detail line.
 - Failed sources also give the notice the Accent Warning border and a warning-coloured
   detail line summarizing them; the headline stays "Run finished".
+- When the download limit holds URLs for the next Full run, the notice adds a secondary-text
+  detail line with the count and keeps its usual headline and border treatment.
 - The existing `ai_unavailable_message` is visible below the Run controls. API-key and ordinary AI-unavailable notices use muted status text. A saved-result store refusal uses the reserved warning red, names its file, explains the reason and recovery action, and leaves intake available.
 - A session with runtime saving withheld shows a reserved warning-red line below the Run
   controls. The notice names the saved history file and gives the reason and recovery action.
@@ -265,8 +267,9 @@ Recommended row structure:
 - Priority badge with semantic color, followed by the title in the common title
   column.
 - Title on its own line, wrapping to at most two lines.
-- Fetched time on one quiet, muted line beneath the title, with a failure-only
-  marker when needed.
+- Fetched time on one quiet, muted line beneath the title, with a warning pill
+  for failures.
+- Show Stopped for cancelled downloads and Held for deferred downloads in Text Secondary on job rows and in selected job details.
 - Secondary metadata or tags only if they do not overwhelm scanning.
 
 Guidance:

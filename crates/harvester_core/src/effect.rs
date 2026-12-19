@@ -81,6 +81,10 @@ impl PersistenceSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
+    LogUnexpectedDownloadDeferral {
+        job_id: crate::JobId,
+        url: String,
+    },
     LoadArticleLinks {
         job_id: crate::JobId,
         url: String,

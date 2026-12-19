@@ -205,9 +205,13 @@
 }
 
 .run-notice-detail {
-	color: var(--accent-warning);
+	color: var(--text-secondary);
 	font-size: var(--metadata-size);
 	line-height: var(--metadata-line-height);
+}
+
+.run-notice-detail--warning {
+	color: var(--accent-warning);
 }
 
 .run-reprocess-notice {
@@ -550,12 +554,20 @@
 	padding: var(--space-tight) var(--space-compact);
 }
 
-.fetched-time {
+.fetched-time,
+.retry-marker {
 	flex: 0 0 auto;
-	color: var(--text-tertiary);
 	font-size: var(--metadata-size);
 	line-height: var(--metadata-line-height);
 	white-space: nowrap;
+}
+
+.fetched-time {
+	color: var(--text-tertiary);
+}
+
+.retry-marker {
+	color: var(--text-secondary);
 }
 
 .job-row-metadata > .pill {

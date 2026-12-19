@@ -11,6 +11,7 @@ import {
 	formatLocalDateTime,
 	jobTitle,
 	priorityClass,
+	retryOutcomeMarker,
 	visibilityExplanation,
 } from "./jobPresentation";
 
@@ -151,6 +152,7 @@ export function ReadingPane({
 		);
 
 	const sourceDomain = domain(selected.url);
+	const retryMarker = retryOutcomeMarker(selected.outcome);
 	return (
 		<section className="reading-pane" aria-labelledby="reading-title">
 			<header className="document-header">
@@ -173,6 +175,7 @@ export function ReadingPane({
 					)}
 				</div>
 				<div className="document-meta">
+					{retryMarker && <span className="retry-marker">{retryMarker}</span>}
 					{candidate && (
 						<ExclusionToggle
 							candidate={candidate}

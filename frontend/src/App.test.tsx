@@ -11,6 +11,7 @@ import withSelection from "@fixtures/snapshots/idle_with_selection.json";
 import withStoredKeyStatus from "@fixtures/snapshots/idle_with_stored_key_status.json";
 import overlappingActiveStages from "@fixtures/snapshots/overlapping_active_stages.json";
 import reprocessNotice from "@fixtures/snapshots/reprocess_notice.json";
+import runFinishedWithDownloadDeferral from "@fixtures/snapshots/run_finished_with_download_deferral.json";
 import runFinishedWithNotice from "@fixtures/snapshots/run_finished_with_notice.json";
 import runInProgressWithFailures from "@fixtures/snapshots/run_in_progress_with_failures.json";
 import runInProgressWithReusedResults from "@fixtures/snapshots/run_in_progress_with_reused_results.json";
@@ -33,6 +34,7 @@ import { App } from "./App";
 import { JOBS_SEARCH_DEBOUNCE_MS } from "./constants";
 import type {
 	BodyResponse,
+	JobListRowView,
 	SelectedJobVisibility,
 	SignalCandidateRow,
 	SnapshotEnvelope,
@@ -166,7 +168,7 @@ describe("job list", () => {
 		expect(fields).toHaveLength(26);
 		for (const [, fixture] of reviewFixtures) {
 			expect(Object.keys(fixture.view).sort()).toEqual(fields);
-			expect(fixture.schema_version).toBe(21);
+			expect(fixture.schema_version).toBe(22);
 			expect(Object.keys(fixture.view.archive_meter).sort()).toEqual(
 				[
 					"selected_count",
@@ -724,6 +726,53 @@ describe("job list", () => {
 		expect(within(row).queryByText("42 tokens")).not.toBeInTheDocument();
 		expect(screen.queryByText("Summary")).not.toBeInTheDocument();
 		expect(screen.queryByText("Success")).not.toBeInTheDocument();
+	});
+
+	it.each([
+		["Cancelled", "Stopped"],
+		["Deferred", "Held"],
+	] as const)("shows %s as quiet job metadata", async (outcome, marker) => {
+		const [fixtureRow] =
+			runFinishedWithDownloadDeferral.view.desktop_job_list.rows;
+		if (
+			fixtureRow.outcome !== "Deferred" ||
+			fixtureRow.stage !== "Done" ||
+			fixtureRow.origin !== "Direct"
+		) {
+			throw new Error("expected a settled deferral in the bridge fixture");
+		}
+		const deferredRow: JobListRowView = {
+			...fixtureRow,
+			outcome: fixtureRow.outcome,
+			stage: fixtureRow.stage,
+			origin: fixtureRow.origin,
+		};
+		const row =
+			outcome === "Deferred" ? deferredRow : { ...deferredRow, outcome };
+		snapshot = {
+			...corpus,
+			view: {
+				...corpus.view,
+				desktop_job_list: {
+					...runFinishedWithDownloadDeferral.view.desktop_job_list,
+					mode: "SinceCheckpoint",
+					rows: [row],
+					selected_job: { ...row, links: [], list_visibility: "Visible" },
+				},
+			},
+		};
+
+		await renderLoaded();
+
+		const job = within(
+			screen.getByRole("button", { name: new RegExp(row.url) }),
+		);
+		expect(job.queryByText(marker)).toBeInTheDocument();
+		expect(job.queryByText("Failed")).not.toBeInTheDocument();
+
+		const detail = within(screen.getByRole("region", { name: row.url }));
+		expect(detail.queryByText(marker)).toBeInTheDocument();
+		expect(detail.queryByText("Failed")).not.toBeInTheDocument();
 	});
 
 	it("keeps a long row title available for the two-line CSS clamp", async () => {

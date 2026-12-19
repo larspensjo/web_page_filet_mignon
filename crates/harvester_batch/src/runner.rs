@@ -26,6 +26,8 @@ mod archive;
 mod bootstrap;
 mod dispatch_loop;
 #[cfg(test)]
+mod download_limit_tests;
+#[cfg(test)]
 mod interrupt_tests;
 mod live_progress;
 mod reporting;
@@ -481,6 +483,7 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
         cycle_counts.triage_completed,
         cycle_counts.summary_completed,
         run_started_at.elapsed(),
+        state.run_progress(),
     );
     progress.finish();
     print_persistence_notices(&state, true);
@@ -627,6 +630,7 @@ pub fn run_single_cycle_with_effect_sink(
         obs.triage_completed,
         obs.summary_completed,
         started.elapsed(),
+        state.run_progress(),
     );
     print_poll_stats(&obs.source_poll_stats);
     progress.finish();

@@ -507,7 +507,16 @@ new run clears any model-dispatch halt and the displayed usage, then emits
 `ResetRunQuotas`, which resets both engine counters before the run's first request, so
 neither cap accumulates across runs in a long-lived app.
 
-A run-quota refusal halts article-model dispatch for the rest of the run.
+The download cap settles the refused job as deferred before fetching. The reducer
+saves its URL in pending intake and queues it before new discoveries on the next
+Full run. Only cancelled or deferred job history permits re-admission of a URL
+that already has jobs. Deferrals count toward download-stage settlement and are
+reported separately from failures in batch output, run logs, and the desktop notice.
+An unexpected deferral after a job starts settles the job and emits a warning
+effect with its ID and URL. The reducer keeps the URL out of pending intake
+because the fetch may have written a file.
+
+A model run-quota refusal halts article-model dispatch for the rest of the run.
 Provider credit exhaustion, an access refusal (HTTP 401 or 403) and three
 consecutive requests that exhaust their rate-limit retries also halt dispatch.
 A recovered success resets that consecutive-failure counter. The next interactive
@@ -866,14 +875,16 @@ unfinished count. A host prints the reducer-recorded notice after initial admiss
   in-flight job is excluded once progress reaches the reducer and the new
   snapshot is saved. An earlier snapshot may still show it queued, so a retry
   may produce a second article file. The next Full run ingests pending URLs
-  before polling. A pending URL with a successful
-  or non-cancelled failed job is discarded; only URLs with no job or solely
-  cancelled jobs are released from URL deduplication. Resume processes unfinished
-  window work without fetching pending-intake URLs.
+  before polling. Pending URLs are released from deduplication when they have no
+  job history or every prior job ended as Cancelled or Deferred. Resume processes
+  unfinished window work without fetching pending-intake URLs.
 - **harvester_ui_bridge:** Tauri-free IPC projection, intent decoding, asset
   confinement, and the core-thread boundary for the desktop host. Its snapshot
   IPC 15 projection carries only fields and rows the page consumes; removed
-  intents and body keys fail decoding. The driver does not capture
+  intents and body keys fail decoding. IPC 22 adds download deferral counts and
+  the run-finished notice for URLs held by the limit. It also carries the
+  `Cancelled` and `Deferred` outcomes in desktop job rows and the selected job.
+  The driver does not capture
   state for I/O. `ShowArchiveDialog` is intercepted for the host and never
   reaches the effect runner.
 - **harvester_ui:** non-default Tauri desktop host. It serves only the built frontend bundle through the confined `harvester://` scheme, sends restricted `UiIntent` values to the core-thread driver, and services effects only through `harvester_io::EffectRunner`. The bridge's snapshot projection and host-serviced `ShowArchiveDialog` boundary keep Tauri out of core/reducer logic.

@@ -14,16 +14,18 @@ impl AppState {
         // Count jobs by outcome visibility for batch settling:
         // - in-flight includes queued and actively processing jobs (no final outcome yet)
         // - done counts successful completions
-        // - failed counts terminal failures
+        // - failed and deferred count distinct terminal outcomes
         let jobs_total = self.jobs.len();
         let mut jobs_done = 0;
         let mut jobs_failed = 0;
+        let mut jobs_deferred = 0;
         let mut jobs_in_flight = 0;
 
         for job in self.jobs.values() {
             match job.outcome.as_ref() {
                 Some(JobResultKind::Success) => jobs_done += 1,
-                Some(JobResultKind::Failed { .. }) => jobs_failed += 1,
+                Some(JobResultKind::Cancelled | JobResultKind::Failed { .. }) => jobs_failed += 1,
+                Some(JobResultKind::Deferred) => jobs_deferred += 1,
                 None => jobs_in_flight += 1,
             }
         }
@@ -63,6 +65,7 @@ impl AppState {
             jobs_total,
             jobs_done,
             jobs_failed,
+            jobs_deferred,
             jobs_in_flight,
             pre_triage_phase: self.pre_triage.phase().clone(),
             pre_triage_total,

@@ -363,6 +363,7 @@ mod tests {
             jobs_total,
             jobs_done,
             jobs_failed,
+            jobs_deferred: 0,
             jobs_in_flight: 0,
             pre_triage_phase: harvester_core::PreTriagePhase::Idle,
             pre_triage_total: 0,

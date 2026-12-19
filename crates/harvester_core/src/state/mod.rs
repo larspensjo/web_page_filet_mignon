@@ -187,11 +187,13 @@ pub struct BatchObservation {
     pub session_state: SessionState,
     /// Total number of jobs.
     pub jobs_total: usize,
-    /// Number of jobs in Done stage.
+    /// Number of successful downloads.
     pub jobs_done: usize,
     /// Number of jobs that failed.
     pub jobs_failed: usize,
-    /// Number of jobs with in-flight LLM requests.
+    /// Number of downloads held for a later run by the download limit.
+    pub jobs_deferred: usize,
+    /// Number of queued or in-flight downloads.
     pub jobs_in_flight: usize,
     /// Pre-triage phase status.
     pub pre_triage_phase: PreTriagePhase,
@@ -613,5 +615,7 @@ pub enum Stage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum JobResultKind {
     Success,
+    Cancelled,
+    Deferred,
     Failed { reason: String },
 }
