@@ -55,7 +55,7 @@ pub use signal_candidate_cache_store::load as load_signal_candidate_cache;
 pub use signal_candidate_overrides_store::{
     load as load_signal_candidate_overrides, save as save_signal_candidate_overrides,
 };
-pub use source_loader::{load_sources, LoadedSources};
+pub use source_loader::{load_sources, LoadedSources, SourceRegistryLoad};
 pub use summary_cache_store::load_summary_cache;
 #[cfg(test)]
 pub(crate) use summary_cache_store::persist_summary_cache;

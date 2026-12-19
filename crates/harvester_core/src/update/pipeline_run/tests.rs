@@ -944,6 +944,91 @@ fn poll_only_run_becomes_terminal_when_source_poll_settles() {
 }
 
 #[test]
+fn desktop_notice_names_the_unreadable_source_list() {
+    let state = tick(AppState::new(), 0);
+    let (state, _) = crate::update(
+        state,
+        Msg::AiAvailabilityDetected {
+            availability: crate::AiAvailability::Unavailable {
+                reason: crate::AiUnavailableReason::MissingApiKey,
+            },
+        },
+    );
+    let (state, _) = crate::update(
+        state,
+        Msg::PipelineRunRequested {
+            scope: crate::PipelineRunScope::Full,
+        },
+    );
+    let state = crate::update::test_support::update(
+        state,
+        Msg::SourceRegistryProblem {
+            path: ".sources.ron".into(),
+            problem: crate::SourceRegistryProblem::Unreadable {
+                error: "parse error".into(),
+            },
+        },
+    )
+    .0;
+    let state = crate::update::test_support::update(state, Msg::PollStarted { total: 0 }).0;
+    let state = crate::update::test_support::update(state, Msg::AllSourcesPollEnded).0;
+    let notice = state
+        .view()
+        .run_completion_notice
+        .expect("completion notice");
+    assert_eq!(
+        notice.source_failure_message.as_deref(),
+        Some("Source list .sources.ron could not be read: parse error. No sources were polled."),
+    );
+}
+
+#[test]
+fn source_list_problem_from_a_manual_poll_is_not_repeated_by_a_run_without_a_poll() {
+    let state = tick(AppState::new(), 0);
+    let (mut state, _) = crate::update(
+        state,
+        Msg::AiAvailabilityDetected {
+            availability: crate::AiAvailability::Unavailable {
+                reason: crate::AiUnavailableReason::MissingApiKey,
+            },
+        },
+    );
+    let effects = crate::update::polling::handle_poll_sources_clicked(&mut state);
+    assert_eq!(effects, [Effect::PollAllSources]);
+    let state = crate::update::test_support::update(
+        state,
+        Msg::SourceRegistryProblem {
+            path: ".sources.ron".into(),
+            problem: crate::SourceRegistryProblem::Unreadable {
+                error: "parse error".into(),
+            },
+        },
+    )
+    .0;
+    let state = crate::update::test_support::update(state, Msg::PollStarted { total: 0 }).0;
+    let state = crate::update::test_support::update(state, Msg::AllSourcesPollEnded).0;
+    assert!(
+        state.source_registry_failure_message().is_some(),
+        "the manual poll must keep its problem"
+    );
+    let (state, _) = crate::update(
+        state,
+        Msg::PipelineRunRequested {
+            scope: crate::PipelineRunScope::Resume,
+        },
+    );
+    let state = crate::update::test_support::update(state, Msg::PipelineRunAdvance).0;
+    let notice = state
+        .view()
+        .run_completion_notice
+        .expect("completion notice");
+    assert_eq!(
+        notice.source_failure_message, None,
+        "a run that did not poll repeated an old source-list problem"
+    );
+}
+
+#[test]
 fn failed_sources_are_summarized_on_the_run_notice() {
     let state = tick(AppState::new(), 0);
     let (state, _) = crate::update(

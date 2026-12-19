@@ -64,7 +64,9 @@ pub use signal_candidate_cache::{
     SignalCandidateCache, SignalCandidateCacheEntry, SignalCandidateCacheKey,
     SignalCandidateCacheKeyError, SignalCandidateInputBundle,
 };
-pub use source_state::{SourceInstanceState, SourcePollStat, SourceStateIndex};
+pub use source_state::{
+    SourceInstanceState, SourcePollStat, SourceRegistryProblem, SourceStateIndex,
+};
 pub use state::{
     evaluate_reprocess_notice, normalize_url_for_dedupe, AiAvailability, AiUnavailableReason,
     AppState, ArchiveTokenEstimates, BatchObservation, BatchStatus, CompletedJobSnapshot, JobId,

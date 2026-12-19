@@ -561,3 +561,8 @@ Consequences: Refines 2026-11-27 "Failed articles never hold back the morning ar
 Decision: A URL that the per-run download limit refuses before fetching shall be kept for the next run, ahead of new discoveries, and shall not count as a failure. The limit itself is unchanged. Never drop a URL because a run's allowance was used up.
 Context: Refused URLs were recorded as failed downloads, which are not saved, while their sources already counted them as seen, so they were never offered again.
 Consequences: Refines 2026-10-24 "The download URL cap applies per pipeline run"; that entry is not edited.
+
+## 2026-12-19 - An unreadable source list shall never be read as an empty one
+Decision: A run whose source list could not be read shall say so; a morning run in that state, or one whose source list is missing, shall publish nothing and report `source_registry_unreadable`. A source list that reads correctly but names no sources stays usable. Never treat an unreadable source list as an empty one.
+Context: A damaged source list polled nothing, the morning run exported carried-over articles and advanced its checkpoint, and the result looked clean.
+Consequences: Refines 2026-09-29 "Source registry entries of unknown or removed type are skipped with a warning; the rest load", which still governs single entries; that entry is not edited.

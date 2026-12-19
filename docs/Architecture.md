@@ -58,6 +58,24 @@ Limits (approved by the Orchestrator, 2026-11-27): all Brave sources share the o
 entry. A legacy `api_key_env` never fails the sources file or drops another source; a
 per-source key could only return as a new optional field.
 
+### Source registry loading
+
+Each poll reads the configured source list using the startup reader, which
+allows three attempts on read errors and returns immediately when the file is
+missing. Loading distinguishes a usable registry, a missing file and a read,
+parse or whole-registry validation failure. Unsupported individual source types
+are skipped with a warning. A usable registry can contain zero sources.
+
+On a loading problem the worker reports the raw path and problem to the reducer
+before announcing a zero-source scan. Source poll state retains the problem
+until the next poll starts. When the morning publication gate, desktop run
+notice or plain-batch summary reads the state, an unreadable list counts as a
+failure. A missing list counts only for a morning archive or a plain batch
+given `--sources`. Plain batch reports the failure after completing and saving
+work from pending intake. The desktop run notice shows the problem only for a
+run whose own scan started; a Resume run, or one that skipped the poll, does not
+repeat a problem left by an earlier poll.
+
 ### Run timing
 
 Both hosts observe each reducer result through a shared `RunTimeline` in

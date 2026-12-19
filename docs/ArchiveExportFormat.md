@@ -390,12 +390,18 @@ reason takes precedence.
 | --- | --- | --- |
 | 0 | `exported` | Archive published. After a failed completion save, the next run reconciles the publication if it can read the saved intent. |
 | 10 | `nothing_new` | No selected documents. The target, sidecar and desktop checkpoint stay in place. The per-target record marks any reported articles as left out. |
-| 20 | `cycle_failed` | A run-level failure held back publication. The ordered gate checks `interrupted`, `runtime_state_unreadable`, `result_store_unavailable`, `saved_results_unavailable`, `ai_access_refused`, `quota_halted`, then `total_failure` of source polls. |
+| 20 | `cycle_failed` | A run-level failure held back publication. The ordered gate checks `interrupted`, `runtime_state_unreadable`, `result_store_unavailable`, `saved_results_unavailable`, `source_registry_unreadable`, `ai_access_refused`, `quota_halted`, then `total_failure` of source polls. |
 | 21 | `export_failed` | The new archive was not published. A failed intent save reports `record_not_saved`. |
 | 22 | `locked` | Another host holds the output folder lock. |
 | 23 | `update_failed` | The morning launcher could not prepare the checkout. Reasons include `no_morning_branch`, `morning_not_on_main`, `clone_failed`, `checkout_foreign`, `checkout_dirty`, `checkout_diverged`, and `fast_forward_failed`. |
 | 24 | `build_failed` | The morning launcher could not build or start the executable. Reasons are `cargo_failed`, `binary_missing`, and `child_start_failed`. |
 | 2 | `usage_error` | The arguments, stored OpenAI key or initial window are unusable. The launcher uses `invalid_arguments` or `invalid_archive_out` for argument refusals. |
+
+A missing or unreadable source list yields `source_registry_unreadable`.
+Publication and omission recording are skipped. The archive, processed sidecar
+and checkpoint, including the per-target record, stay as they stood after
+startup reconciliation. A valid list with zero sources can still publish
+articles already in the corpus.
 
 When the gate reaches the model halt check, a refused AI key (HTTP 401 or
 403) gives `ai_access_refused` even if a run quota, provider credit limit

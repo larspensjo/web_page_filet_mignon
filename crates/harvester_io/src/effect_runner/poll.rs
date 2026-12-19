@@ -2,14 +2,16 @@ use std::thread;
 use std::time::Instant;
 
 use engine_logging::{engine_info, engine_warn};
-use harvester_core::Msg;
+use harvester_core::{Msg, SourceRegistryProblem};
 use harvester_engine::{poll_curated_source, poll_file_source, SourceKind, SourceType};
 
 use crate::effect_helpers::{
     force_brave_search_from_env, handle_brave_source_poll, handle_rss_source_poll,
     BravePollContext, PollGuard, RssPollContext, FORCE_BRAVE_SEARCH_ENV,
 };
-use crate::{load_brave_search_log, load_brave_seen_set, load_seen_set, load_sources};
+use crate::{
+    load_brave_search_log, load_brave_seen_set, load_seen_set, load_sources, SourceRegistryLoad,
+};
 
 use super::EffectRunner;
 
@@ -36,7 +38,24 @@ impl EffectRunner {
             let _guard = PollGuard::with_timeline(msg_tx.clone(), timeline);
 
             engine_info!("[source-config] loading {}", sources_path.display());
-            let loaded = load_sources(&sources_path);
+            let problem = match load_sources(&sources_path) {
+                SourceRegistryLoad::Loaded(loaded) => Ok(loaded),
+                SourceRegistryLoad::Missing => Err(SourceRegistryProblem::Missing),
+                SourceRegistryLoad::Unreadable { error } => {
+                    Err(SourceRegistryProblem::Unreadable { error })
+                }
+            };
+            let loaded = match problem {
+                Ok(loaded) => loaded,
+                Err(problem) => {
+                    let _ = msg_tx.send(Msg::SourceRegistryProblem {
+                        path: sources_path,
+                        problem,
+                    });
+                    let _ = msg_tx.send(Msg::PollStarted { total: 0 });
+                    return;
+                }
+            };
             if !loaded.legacy_key_sources.is_empty() {
                 let ids = loaded
                     .legacy_key_sources

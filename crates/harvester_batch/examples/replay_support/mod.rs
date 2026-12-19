@@ -898,7 +898,20 @@ fn dispatch_canned_poll(
             .or_default()
             .push(guid.to_owned());
     }
-    let current_rss_ids = load_sources(&paths.sources_path)
+    let path = &paths.sources_path;
+    let loaded = match load_sources(path) {
+        harvester_io::SourceRegistryLoad::Loaded(loaded) => loaded,
+        harvester_io::SourceRegistryLoad::Missing => {
+            panic!("Replay source list {} is missing", path.display());
+        }
+        harvester_io::SourceRegistryLoad::Unreadable { error } => {
+            panic!(
+                "Could not read replay source list {}: {error}",
+                path.display()
+            );
+        }
+    };
+    let current_rss_ids = loaded
         .registry
         .sources
         .into_iter()

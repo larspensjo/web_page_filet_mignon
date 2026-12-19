@@ -268,8 +268,11 @@ fn settle_run(state: &mut AppState) {
     let new_result_count = completed_count
         .saturating_sub(run.signal_completed_at_reset)
         .saturating_sub(reused_count);
+    // Only a run that polled reports a source-list problem; a Resume run, or one
+    // that skipped the poll, must not repeat a problem from an earlier poll.
+    let run_polled = run.stage(PipelineStage::ScanningSources).status != StageStatus::Pending;
     run.settle(now);
-    let source_failure_message = run.source_failure_message();
+    let source_poll_failure_message = run.source_failure_message();
     let deferred = run.downloads_deferred;
     let deferred_message = run.download_deferral_message();
     if let Some(admission) = state.pipeline_admission.as_mut() {
@@ -277,6 +280,10 @@ fn settle_run(state: &mut AppState) {
     }
     state.finalize_summary_cache_run();
     let ai_stopped_message = state.model_dispatch_halt_notice();
+    let source_failure_message = state
+        .source_registry_failure_message()
+        .filter(|_| run_polled)
+        .or(source_poll_failure_message);
     state.set_run_completion_notice(RunCompletionNotice {
         new_result_count,
         completed_at_utc,

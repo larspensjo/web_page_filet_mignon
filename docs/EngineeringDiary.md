@@ -3142,3 +3142,11 @@ Change: Rows and selected job details show Stopped or Held. The desktop and batc
 Lessons Learned: Share the wording for retry across hosts and count only URLs actually held by the cap in that message. An already-started job may have written a file before reporting a terminal outcome.
 Prevention: Type-check the deferral fixture used by the desktop test, assert both marker variants, and check both arrival orders for cancellations and deferrals while stopping.
 Refs: frontend/src/App.test.tsx, stop_settles_mixed_cancellation_and_deferral_in_either_order, deferral_after_download_started_settles_without_retrying
+
+## 2026-12-19 - Report a missing or unreadable source list when it blocks a run
+Type: Bug Fix
+Context: A damaged source list produced a zero-source scan that could publish an archive and advance the morning checkpoint.
+Change: Polling retries read errors and reports a typed registry outcome. The morning gate blocks publication for an unreadable or missing list. Desktop and plain batch report the problem in their completion output when it counts as a failure.
+Lessons Learned: A zero-source scan can be intentional. The poll state needs the original loading outcome so each host can interpret a missing file using the configuration in effect at completion.
+Prevention: Tests cover both message orders, registry retries, the desktop warning, and a byte-exact morning result with the target, sidecar and checkpoint preserved.
+Refs: crates/harvester_io/src/source_loader.rs, crates/harvester_core/src/morning_archive.rs, crates/harvester_batch/tests/archive_out_contract.rs

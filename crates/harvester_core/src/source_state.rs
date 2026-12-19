@@ -1,6 +1,14 @@
 use chrono::{DateTime, Utc};
 use harvester_engine::{SourceId, SourceKind};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SourceRegistryProblem {
+    Missing,
+    Unreadable { error: String },
+}
 
 /// Per-source poll statistics for a single poll cycle.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +38,8 @@ pub struct SourceStateIndex {
     poll_in_progress: bool,
     poll_total: Option<usize>,
     poll_completed: usize,
+    pub(crate) registry_problem: Option<(PathBuf, SourceRegistryProblem)>,
+    pub(crate) registry_path_explicit: bool,
     /// Stats accumulated for the current poll cycle; cleared when a new poll starts.
     poll_stats: Vec<SourcePollStat>,
     /// Snapshot of stats from the last *completed* poll cycle. Persists across poll starts.
@@ -74,6 +84,7 @@ impl SourceStateIndex {
             self.poll_total = None;
             self.poll_completed = 0;
             self.poll_stats.clear();
+            self.registry_problem = None;
             true
         }
     }

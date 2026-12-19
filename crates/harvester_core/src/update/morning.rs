@@ -414,6 +414,7 @@ pub(super) fn request(
         runtime_state_withheld: state.runtime_state_unavailable_notice().is_some(),
         result_store_refused: state.result_store_failure().is_some(),
         readiness: state.startup_readiness(),
+        source_registry_failed: state.source_registry_failure().is_some(),
         model_halt: state.model_dispatch_halt(),
         sources_scanned,
         failed_sources,

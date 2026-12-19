@@ -10,6 +10,74 @@ use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use tempfile::TempDir;
 
+#[test]
+fn plain_batch_with_explicit_missing_source_list_keeps_completed_pending_intake() {
+    engine_logging::initialize_for_tests();
+    let dir = TempDir::new().unwrap();
+    let paths = RuntimePaths::with_defaults(dir.path().to_owned());
+    let url = "https://example.invalid/pending";
+    std::fs::write(
+        &paths.state_path,
+        format!(r#"(completed: [], pending_intake: ["{url}"], links_in_store: true)"#),
+    )
+    .unwrap();
+    let mut args = Args::parse_from(&["harvester_batch"]);
+    args.output_dir = paths.output_dir.clone();
+    args.sources = Some(dir.path().join("requested.ron"));
+    let replies = Rc::new(OnceCell::new());
+    let connect = replies.clone();
+    let services = HostServices::with_adapters(
+        || StoredKeyReads {
+            openai: KeyReadOutcome::NotRequested,
+            brave: KeyReadOutcome::NotRequested,
+        },
+        move |paths, args, tx, keys, defaults, writers| {
+            connect.set(tx.clone()).unwrap();
+            build_effect_runner(
+                paths,
+                tx,
+                args.llm_concurrency,
+                defaults,
+                Box::new(NoOpPlatformHandler),
+                Box::new(PersistenceWorker::new(writers, paths.state_path.clone())),
+                keys,
+                BATCH_AI_DISABLED_WARNING,
+            )
+        },
+        |_| {},
+    )
+    .with_effect_router(move |runner, effects| {
+        for effect in effects {
+            match effect {
+                Effect::EnqueueUrl {
+                    job_id,
+                    url: actual_url,
+                } => {
+                    assert_eq!(actual_url, url);
+                    replies
+                        .get()
+                        .unwrap()
+                        .send(Msg::JobDone {
+                            job_id,
+                            result: JobResultKind::Success,
+                            extracted_links: vec![],
+                            fetched_utc: Some("2026-09-20T09:15:00Z".into()),
+                            final_url: None,
+                        })
+                        .unwrap();
+                }
+                other => runner.enqueue(vec![other]),
+            }
+        }
+    });
+    let exit_code = run_with_services(args, services).unwrap();
+    let saved = paths.read_runtime().unwrap().snapshot;
+    assert!(saved.pending_intake.is_empty());
+    assert_eq!(saved.jobs.len(), 1);
+    assert_eq!(saved.jobs[0].url, url);
+    assert_eq!(exit_code, 1);
+}
+
 const URLS: [&str; 2] = ["https://example.com/a", "https://example.com/b"];
 
 #[derive(Clone, Copy, PartialEq)]

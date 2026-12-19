@@ -6,26 +6,48 @@ use serde::Deserialize;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
+pub enum SourceRegistryLoad {
+    Loaded(LoadedSources),
+    Missing,
+    Unreadable { error: String },
+}
+
+#[derive(Debug)]
 pub struct LoadedSources {
     pub registry: SourceRegistry,
     pub legacy_key_sources: Vec<SourceId>,
 }
 
 /// Load the source registry and identify Brave sources that still name a key.
-/// Returns an empty registry when the file is missing or invalid.
-pub fn load_sources(path: &Path) -> LoadedSources {
+pub fn load_sources(path: &Path) -> SourceRegistryLoad {
+    load_sources_with_reader(path, |path| fs::read(path), std::thread::sleep)
+}
+
+fn load_sources_with_reader(
+    path: &Path,
+    reader: impl FnMut(&Path) -> io::Result<Vec<u8>>,
+    wait: impl FnMut(Duration),
+) -> SourceRegistryLoad {
+    let unreadable = |error| {
+        engine_warn!("[source-config] failed to load {}: {error}", path.display());
+        SourceRegistryLoad::Unreadable { error }
+    };
+    let bytes = match crate::persistence::read_startup_bytes("source-config", path, reader, wait) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return SourceRegistryLoad::Missing,
+        Err((error, _)) => return unreadable(error.to_string()),
+    };
+    let contents = match std::str::from_utf8(&bytes) {
+        Ok(contents) => contents,
+        Err(error) => return unreadable(format!("invalid UTF-8: {error}")),
+    };
     let config_dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let registry = match load_sources_from_path(path, config_dir) {
+    let registry = match load_sources_from_str(contents, config_dir, path) {
         Ok(registry) => registry,
-        Err(SourceLoaderError::Io(err)) if err.kind() == io::ErrorKind::NotFound => {
-            return LoadedSources::default();
-        }
-        Err(err) => {
-            engine_warn!("[source-config] failed to load {}: {}", path.display(), err);
-            return LoadedSources::default();
-        }
+        Err(error) => return unreadable(error.to_string()),
     };
     let legacy_key_sources = registry
         .sources
@@ -36,18 +58,10 @@ pub fn load_sources(path: &Path) -> LoadedSources {
         })
         .map(|source| source.id.clone())
         .collect();
-    LoadedSources {
+    SourceRegistryLoad::Loaded(LoadedSources {
         registry,
         legacy_key_sources,
-    }
-}
-
-fn load_sources_from_path(
-    path: &Path,
-    config_dir: &Path,
-) -> Result<SourceRegistry, SourceLoaderError> {
-    let contents = fs::read_to_string(path)?;
-    load_sources_from_str(&contents, config_dir, path)
+    })
 }
 
 fn load_sources_from_str(
@@ -144,8 +158,6 @@ fn is_supported_source_type_name(name: &str) -> bool {
 
 #[derive(Debug, thiserror::Error)]
 enum SourceLoaderError {
-    #[error("io error: {0}")]
-    Io(#[from] io::Error),
     #[error("parse error: {0}")]
     Parse(#[from] SpannedError),
     #[error(transparent)]
@@ -185,12 +197,127 @@ SourceRegistry(
         )
     }
 
+    fn expect_loaded(outcome: SourceRegistryLoad) -> LoadedSources {
+        match outcome {
+            SourceRegistryLoad::Loaded(loaded) => loaded,
+            other => panic!("expected a usable source registry, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn source_list_read_is_typed() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(".sources.ron");
+        fs::write(&path, "(sources: [").unwrap();
+        let outcome = load_sources(&path);
+        assert!(
+            matches!(outcome, SourceRegistryLoad::Unreadable { ref error } if error.starts_with("parse error:")),
+            "{outcome:?}"
+        );
+        fs::remove_file(&path).unwrap();
+        assert!(matches!(load_sources(&path), SourceRegistryLoad::Missing));
+        fs::write(&path, "(sources: [])").unwrap();
+        assert!(expect_loaded(load_sources(&path))
+            .registry
+            .sources
+            .is_empty());
+    }
+
+    #[test]
+    fn transient_source_list_error_within_retries_loads() {
+        let mut attempts = 0;
+        let mut delays = Vec::new();
+        let list = make_registry_ron("incoming.txt", None);
+        let path = Path::new("source-registry-from-injected-reader.ron");
+        let loaded = load_sources_with_reader(
+            path,
+            |actual_path| {
+                assert_eq!(actual_path, path);
+                attempts += 1;
+                if attempts < 3 {
+                    Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "temporary read refusal",
+                    ))
+                } else {
+                    Ok(list.as_bytes().to_vec())
+                }
+            },
+            |delay| delays.push(delay),
+        );
+        assert_eq!(attempts, 3);
+        assert_eq!(
+            delays,
+            [
+                std::time::Duration::from_millis(250),
+                std::time::Duration::from_secs(1)
+            ]
+        );
+        assert_eq!(expect_loaded(loaded).registry.sources.len(), 1);
+    }
+
+    #[test]
+    fn persistent_source_list_error_is_unreadable_after_three_attempts() {
+        let mut attempts = 0;
+        let path = Path::new("source-registry-from-injected-reader.ron");
+        let loaded = load_sources_with_reader(
+            path,
+            |_| {
+                attempts += 1;
+                Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "persistent read refusal",
+                ))
+            },
+            |_| {},
+        );
+        assert_eq!(
+            attempts, 3,
+            "a persistent error must use all three attempts"
+        );
+        assert!(
+            matches!(
+                loaded,
+                SourceRegistryLoad::Unreadable { ref error } if error.contains("persistent read refusal")
+            ),
+            "a persistent read error must be unreadable, never an empty list: {loaded:?}"
+        );
+    }
+
+    #[test]
+    fn unsupported_single_entry_still_skips_and_loads_the_rest() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(".sources.ron");
+        let unsupported = r#"(id: "old", source_type: RemovedSource())"#;
+        fs::write(&path, format!("(sources: [{unsupported}])")).unwrap();
+        assert!(expect_loaded(load_sources(&path))
+            .registry
+            .sources
+            .is_empty());
+
+        fs::write(
+            &path,
+            format!(r#"(sources: [{unsupported},
+                (id: "current", source_type: CuratedList(urls: []), enabled: true, description: "")])"#),
+        ).unwrap();
+        let loaded = expect_loaded(load_sources(&path));
+        let ids: Vec<_> = loaded
+            .registry
+            .sources
+            .iter()
+            .map(|source| source.id.as_str())
+            .collect();
+        assert_eq!(ids, ["current"]);
+    }
+
     #[test]
     fn load_missing_file_returns_empty() {
         init_logging();
         let temp = TempDir::new().expect("temp");
-        let registry = load_sources(&temp.path().join("nope.ron")).registry;
-        assert!(registry.sources.is_empty());
+        assert!(matches!(
+            load_sources(&temp.path().join("nope.ron")),
+            SourceRegistryLoad::Missing
+        ));
     }
 
     #[test]
@@ -201,7 +328,7 @@ SourceRegistry(
         let contents = make_registry_ron("incoming.txt", Some(5));
         fs::write(&config_path, contents).expect("write config");
 
-        let registry = load_sources(&config_path).registry;
+        let registry = expect_loaded(load_sources(&config_path)).registry;
         assert_eq!(registry.sources.len(), 1);
         if let SourceType::File { path } = &registry.sources[0].source_type {
             assert_eq!(path, &temp.path().join("incoming.txt"));
@@ -237,6 +364,12 @@ SourceRegistry(
         let err =
             load_sources_from_str(ron, dir.path(), &dir.path().join(".sources.ron")).unwrap_err();
         assert!(matches!(err, SourceLoaderError::Validation(..)));
+        let path = dir.path().join(".sources.ron");
+        fs::write(&path, ron).unwrap();
+        assert!(matches!(
+            load_sources(&path),
+            SourceRegistryLoad::Unreadable { error } if error == err.to_string()
+        ));
     }
 
     #[test]
@@ -245,8 +378,10 @@ SourceRegistry(
         let temp = TempDir::new().expect("temp");
         let config_path = temp.path().join("bad.ron");
         fs::write(&config_path, "this is not ron").expect("write");
-        let registry = load_sources(&config_path).registry;
-        assert!(registry.sources.is_empty());
+        assert!(matches!(
+            load_sources(&config_path),
+            SourceRegistryLoad::Unreadable { error } if !error.is_empty()
+        ));
     }
 
     #[test]
@@ -273,7 +408,7 @@ SourceRegistry(
 )
 "#;
         fs::write(&config_path, contents).expect("write config");
-        let registry = load_sources(&config_path).registry;
+        let registry = expect_loaded(load_sources(&config_path)).registry;
         assert_eq!(registry.sources.len(), 1);
         assert!(matches!(
             registry.sources[0].source_type,
@@ -315,7 +450,8 @@ SourceRegistry(
         let temp = TempDir::new().unwrap();
         let path = temp.path().join(".sources.ron");
         fs::write(&path, contents).unwrap();
-        let (loaded, logs) = crate::test_logs::capture(|| load_sources(&path));
+        let (outcome, logs) = crate::test_logs::capture(|| load_sources(&path));
+        let loaded = expect_loaded(outcome);
         let expected_ids: Vec<_> = loaded
             .registry
             .sources
@@ -354,7 +490,7 @@ SourceRegistry(
                 ),
             )
             .unwrap();
-            let loaded = load_sources(&path);
+            let loaded = expect_loaded(load_sources(&path));
             assert_eq!(loaded.registry.sources.len(), 2, "{field}");
             assert!(matches!(
                 loaded.registry.sources[0].source_type,

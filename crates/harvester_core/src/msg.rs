@@ -187,6 +187,9 @@ pub enum Msg {
     LlmQuotaConfigured { limits: crate::LlmQuotaLimits },
     /// Authoritative session LLM quota usage snapshot from the worker.
     LlmQuotaUsageUpdated { usage: crate::LlmQuotaUsage },
+    /// The poll found the source list missing or unreadable and polled nothing.
+    /// Sent before `PollStarted`; the reducer decides what the problem means.
+    SourceRegistryProblem { path: PathBuf, problem: crate::SourceRegistryProblem },
     /// Effect runner reports the total number of enabled sources to poll.
     PollStarted { total: usize },
     /// Polling completed for a source.
@@ -351,6 +354,7 @@ impl Msg {
             Self::LlmCompleted { .. } => "LlmCompleted",
             Self::LlmQuotaConfigured { .. } => "LlmQuotaConfigured",
             Self::LlmQuotaUsageUpdated { .. } => "LlmQuotaUsageUpdated",
+            Self::SourceRegistryProblem { .. } => "SourceRegistryProblem",
             Self::PollStarted { .. } => "PollStarted",
             Self::SourcePollCompleted { .. } => "SourcePollCompleted",
             Self::SourcePollSkipped { .. } => "SourcePollSkipped",

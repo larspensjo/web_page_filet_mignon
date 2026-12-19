@@ -51,6 +51,44 @@ fn runner_with_receiver(base: &Path) -> (EffectRunner, mpsc::Receiver<Msg>) {
 }
 
 #[test]
+fn poll_reports_source_list_problem_before_poll_started() {
+    for truncated in [false, true] {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("sources.ron");
+        if truncated {
+            fs::write(&path, "(sources: [").unwrap();
+        }
+        let (runner, rx) = runner_with_receiver(dir.path());
+        runner.enqueue(vec![Effect::PollAllSources]);
+
+        let first = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let Msg::SourceRegistryProblem {
+            path: reported_path,
+            problem,
+        } = first
+        else {
+            panic!("expected source registry problem before poll start, got {first:?}");
+        };
+        assert_eq!(reported_path, path);
+        if truncated {
+            assert!(
+                matches!(problem, harvester_core::SourceRegistryProblem::Unreadable { error } if error.starts_with("parse error:"))
+            );
+        } else {
+            assert_eq!(problem, harvester_core::SourceRegistryProblem::Missing);
+        }
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Msg::PollStarted { total: 0 }
+        ));
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Msg::AllSourcesPollEnded
+        ));
+    }
+}
+
+#[test]
 fn keyless_and_keyed_default_model_maps_match() {
     use crate::host_bootstrap::{effective_model_map, llm_config_with_provider, HostLlmDefaults};
     use harvester_engine::llm::{MockLlmProvider, ModelId, ProviderKind};

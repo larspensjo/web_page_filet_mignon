@@ -654,6 +654,10 @@ pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
             None => Vec::new(),
         },
 
+        Msg::SourceRegistryProblem { path, problem } => {
+            state.record_source_registry_problem(path, problem);
+            Vec::new()
+        }
         Msg::PollStarted { total } => polling::handle_poll_started(&mut state, total),
         Msg::SourcePollCompleted {
             source_id,

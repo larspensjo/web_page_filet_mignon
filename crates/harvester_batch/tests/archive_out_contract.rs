@@ -20,6 +20,88 @@ fn archive_contract_child() {
     std::process::exit(run_main(args, services));
 }
 
+fn morning_with_source_list(contents: Option<&str>, code: i32) {
+    let fixture = Fixture::with_article();
+    let old_until = "2026-09-19T00:00:00Z";
+    fixture.seed_target(SINCE, old_until);
+    fixture.seed_record(old_until);
+    fixture.confirm(old_until);
+    // Reconcile and save the startup record, with intake held back.
+    fixture
+        .run("interrupt-before")
+        .result(20, "cycle_failed", Some("interrupted"));
+    let target = fs::read(&fixture.target).unwrap();
+    let sidecar = fs::read(fixture.sidecar()).unwrap();
+    let checkpoint = fs::read(&fixture.checkpoint).unwrap();
+    let path = fixture.output.join(".sources.ron");
+    if let Some(contents) = contents {
+        fs::write(path, contents).unwrap();
+    } else {
+        fs::remove_file(path).unwrap();
+    }
+
+    let run = fixture.run("normal");
+    if code == 0 {
+        assert_eq!(run.result(0, "exported", None)["articles"], 1);
+        assert!(fixture.archive().contains("A canned summary"));
+        return;
+    }
+    run.result(20, "cycle_failed", Some("source_registry_unreadable"));
+    let result_start = run.stdout.rfind("HARVESTER_RESULT ").unwrap();
+    assert_eq!(
+        &run.stdout.as_bytes()[result_start..],
+        include_bytes!("fixtures/result_line/source_registry_unreadable.txt"),
+    );
+    assert_eq!(fs::read(&fixture.target).unwrap(), target);
+    assert_eq!(fs::read(fixture.sidecar()).unwrap(), sidecar);
+    assert_eq!(fs::read(&fixture.checkpoint).unwrap(), checkpoint);
+    assert!(fixture.kept().is_empty());
+}
+
+#[test]
+fn morning_with_unreadable_source_list_does_not_publish() {
+    morning_with_source_list(Some("(sources: ["), 20);
+}
+
+#[test]
+fn morning_with_missing_source_list_does_not_publish() {
+    morning_with_source_list(None, 20);
+}
+
+#[test]
+fn morning_with_empty_source_list_exports_carried_over_article() {
+    morning_with_source_list(Some("(sources: [])"), 0);
+}
+
+#[test]
+fn plain_batch_with_unreadable_source_list_exits_1_and_says_so() {
+    let fixture = Fixture::empty();
+    let path = fixture.output.join(".sources.ron");
+    fs::write(&path, "(sources: [").unwrap();
+    let output = fixture.binary().output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stdout}\n{stderr}");
+    assert!(
+        stdout.lines().any(|line| line.starts_with(&format!(
+            "Source list {} could not be read:",
+            path.display()
+        )) && line.ends_with("No sources were polled.")),
+        "{stdout}"
+    );
+    assert!(fixture.state_exists());
+}
+
+#[test]
+fn plain_batch_default_path_missing_list_exits_0() {
+    let fixture = Fixture::empty();
+    fs::remove_file(fixture.output.join(".sources.ron")).unwrap();
+    let output = fixture.binary().output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    assert!(!stdout.contains("No sources were polled."), "{stdout}");
+}
+
 #[test]
 fn unavailable_history_warns_twice_when_the_morning_cycle_fails() {
     let fixture = Fixture::empty();

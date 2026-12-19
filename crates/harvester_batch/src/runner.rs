@@ -13,7 +13,7 @@ use harvester_io::{
     load_checkpoint_record, load_sources,
     run_lock::{acquire_lock_typed, LockError},
     save_briefing_checkpoint, CheckpointRead, EffectRunner, PersistenceWriters, RuntimePaths,
-    RuntimeWriteNotice, StartupPersistence, COMMAND_LINE_LOCK_IDENTITY,
+    RuntimeWriteNotice, SourceRegistryLoad, StartupPersistence, COMMAND_LINE_LOCK_IDENTITY,
 };
 use std::io::{IsTerminal, Write};
 use std::path::Path;
@@ -282,11 +282,21 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
         "[batch] Loading source registry from {:?}",
         paths.sources_path
     );
-    let source_registry = load_sources(&paths.sources_path);
-    engine_info!(
-        "[batch] Source registry entries loaded={}",
-        source_registry.registry.sources.len()
-    );
+    match load_sources(&paths.sources_path) {
+        SourceRegistryLoad::Loaded(loaded) => engine_info!(
+            "[batch] Source registry entries loaded={} path={}",
+            loaded.registry.sources.len(),
+            paths.sources_path.display()
+        ),
+        SourceRegistryLoad::Missing => engine_info!(
+            "[batch] Source registry path={} result=missing",
+            paths.sources_path.display()
+        ),
+        SourceRegistryLoad::Unreadable { error } => engine_warn!(
+            "[batch] Source registry path={} result=unreadable error={error}",
+            paths.sources_path.display()
+        ),
+    }
 
     let (msg_tx, msg_rx) = mpsc::channel::<Msg>();
     if interactive {
@@ -312,6 +322,7 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
     if !morning && state.runtime_state_unavailable_notice().is_some() {
         return Ok(HostOutcome::Plain(1));
     }
+    state.set_source_registry_path_explicit(args.sources.is_some());
     // Morning pipeline requests go directly through the reducer. The host's
     // sender must not keep a broken worker channel artificially open.
     let plain_tx = if morning {
@@ -497,6 +508,10 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
         }
         return Ok(result.into());
     }
+    let source_registry_failure = state.source_registry_failure_message();
+    if let Some(message) = &source_registry_failure {
+        println!("{message}");
+    }
     if state.runtime_state_unavailable_notice().is_some() {
         return Ok(HostOutcome::Plain(1));
     }
@@ -509,7 +524,9 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
             eprintln!("Final summary: AI features unavailable: {reason}");
             1
         } else {
-            determine_exit_code(usize::from(cycle_outcome == CycleOutcome::TotalFailure))
+            determine_exit_code(usize::from(
+                source_registry_failure.is_some() || cycle_outcome == CycleOutcome::TotalFailure,
+            ))
         },
         shutdown_flag.load(Ordering::Relaxed),
     )))

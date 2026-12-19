@@ -127,7 +127,11 @@ It publishes nothing and records no new omissions. Check the key and start
 another run to retry unfinished articles. A quota, provider-credit, or repeated rate-limit halt
 gives `cycle_failed` with reason `quota_halted`. A morning run whose saved history
 could not be read ends `cycle_failed` (exit 20) with `runtime_state_unreadable` and
-publishes nothing. The binary updates the checkpoint after publication.
+publishes nothing. A missing or unreadable source list also ends the morning run
+with `cycle_failed` (exit 20) and reason `source_registry_unreadable`. The archive,
+processed sidecar and checkpoint are preserved as they stood after startup
+reconciliation. A valid empty source list can still publish articles already in
+the corpus. The binary updates the checkpoint after publication.
 Plain batch and saved-webpage import exit 1 if saved history cannot be read or
 safely backed up. Both print the history notice to stdout before any source poll
 or import.

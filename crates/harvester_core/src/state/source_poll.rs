@@ -1,6 +1,7 @@
 use super::{AppState, JobId, PollPipelineProgressState, SourceStateIndex};
-use crate::SourceInstanceState;
+use crate::{SourceInstanceState, SourceRegistryProblem};
 use harvester_engine::SourceId;
+use std::path::{Path, PathBuf};
 
 impl AppState {
     /// Advance the logical tick counter by one. Called on every `Msg::Tick`.
@@ -58,6 +59,45 @@ impl AppState {
             tracker.job_ids.extend(job_ids.iter().copied());
             self.dirty = true;
         }
+    }
+
+    /// A plain batch on an explicitly requested path requires its source list.
+    pub fn set_source_registry_path_explicit(&mut self, explicit: bool) {
+        self.source_states.registry_path_explicit = explicit;
+    }
+
+    pub(crate) fn record_source_registry_problem(
+        &mut self,
+        path: PathBuf,
+        problem: SourceRegistryProblem,
+    ) {
+        self.source_states.registry_problem = Some((path, problem));
+        self.dirty = true;
+    }
+
+    pub(crate) fn source_registry_failure(&self) -> Option<(&Path, &SourceRegistryProblem)> {
+        let (path, problem) = self.source_states.registry_problem.as_ref()?;
+        match problem {
+            SourceRegistryProblem::Missing
+                if self.morning_archive.is_none() && !self.source_states.registry_path_explicit =>
+            {
+                None
+            }
+            _ => Some((path, problem)),
+        }
+    }
+
+    pub fn source_registry_failure_message(&self) -> Option<String> {
+        let (path, problem) = self.source_registry_failure()?;
+        let path = path.display();
+        let explanation = match problem {
+            SourceRegistryProblem::Missing => format!("Source list {path} is missing"),
+            SourceRegistryProblem::Unreadable { error } => {
+                let error = error.trim_end().trim_end_matches('.');
+                format!("Source list {path} could not be read: {error}")
+            }
+        };
+        Some(format!("{explanation}. No sources were polled."))
     }
 
     pub(crate) fn set_poll_total(&mut self, total: usize) {
