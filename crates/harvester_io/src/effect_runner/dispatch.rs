@@ -18,7 +18,7 @@ use harvester_engine::{
     ArchiveReadProgress, ArchiveTarget, ImportOptions,
 };
 
-use super::archive_progress::PublicationJob;
+use super::archive_progress::{PreparationJob, PreparedPublication, PublicationJob};
 use super::worker::run_triage_refresh_load;
 use super::{truncate_url_for_log, EffectRunner};
 use crate::persistence::CheckpointRead;
@@ -132,6 +132,37 @@ impl EffectRunner {
                     });
                 });
             }
+            Effect::PublishPreparedArchive { request_id } => {
+                let prepared = self
+                    .archive_receipts
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .prepared
+                    .take_if(|prepared| prepared.request_id == request_id);
+                let Some(prepared) = prepared else {
+                    let _ = self.msg_tx.send(Msg::BatchArchivePublicationFailed {
+                        request_id,
+                        reason: "no prepared archive for this request".into(),
+                        previous_kept: None,
+                        previous_superseded: false,
+                    });
+                    return;
+                };
+                // Register before spawning so recovery cannot race the replacing rename.
+                let job = PublicationJob::start(
+                    Arc::clone(&self.archive_receipts),
+                    request_id,
+                    self.archive_publication_observer.clone(),
+                );
+                let msg_tx = self.msg_tx.clone();
+                thread::spawn(move || {
+                    let path = prepared.archive.summary().output_path.clone();
+                    let reply = prepared.publish(job);
+                    if msg_tx.send(reply).is_err() {
+                        engine_warn!("[morning-archive] target={} publication acknowledgement lost request_id={request_id}", path.display());
+                    }
+                });
+            }
             Effect::ArchiveRequested {
                 request_id,
                 basename,
@@ -148,14 +179,8 @@ impl EffectRunner {
                 let msg_tx = self.msg_tx.clone();
                 let output_dir = self.paths.output_dir.clone();
                 let corpus_scan_index = Arc::clone(&self.corpus_scan_index);
-                // The reducer has acknowledged the intent before issuing an external export.
-                let publication_job = external.as_ref().map(|_| {
-                    PublicationJob::start(
-                        Arc::clone(&self.archive_receipts),
-                        request_id,
-                        self.archive_publication_observer.clone(),
-                    )
-                });
+                let receipts = Arc::clone(&self.archive_receipts);
+                let observer = self.archive_publication_observer.clone();
                 let path = external.as_ref().map_or_else(
                     || output_dir.join(&basename),
                     |external| external.path.clone(),
@@ -165,7 +190,12 @@ impl EffectRunner {
                     request_id, path.display(), ordered_urls.len(), use_summaries,
                     summaries.len(), folds.len(), requested_checkpoint
                 );
+                // Register before spawning, including the wait for the scan index.
+                let preparation = external
+                    .as_ref()
+                    .map(|_| PreparationJob::start(Arc::clone(&receipts), request_id));
                 thread::spawn(move || {
+                    let _preparation = preparation;
                     let started = Instant::now();
                     engine_info!(
                         "[archive-dialog] worker started request_id={} path={}",
@@ -205,7 +235,7 @@ impl EffectRunner {
                             });
                         }
                     };
-                    if let Some((external, publication_job)) = external.zip(publication_job) {
+                    if let Some(external) = external {
                         let prepared = prepare_triage_archive_with(
                             &output_dir,
                             ArchiveTarget::External { path: &path },
@@ -219,53 +249,37 @@ impl EffectRunner {
                             hints.as_ref(),
                             &mut on_progress,
                         );
-                        let result = match prepared {
-                            Ok(prepared) => prepared
-                                .publish(|target, markdown| {
-                                    crate::archive_publication::publish_archive_observed(
-                                        target,
-                                        markdown.as_bytes(),
-                                        external.disposition,
-                                        |step, publication| {
-                                            publication_job.observe(step, publication)
-                                        },
-                                    )
-                                })
-                                .map_err(|error| {
-                                    (
-                                        error.to_string(),
-                                        error.previous_kept,
-                                        error.previous_since_utc,
-                                    )
-                                }),
-                            Err(error) => Err((error.to_string(), None, None)),
-                        };
-                        let supersedes = |previous_start| {
-                            window
-                                .since_utc()
-                                .zip(previous_start)
-                                .is_some_and(|(since, previous)| since <= previous)
-                        };
-                        let reply = match result {
-                            Ok((summary, publication)) => Msg::BatchArchivePublished {
-                                request_id,
-                                doc_count: summary.doc_count,
-                                previous_kept: publication.previous_kept,
-                                previous_superseded: supersedes(publication.previous_since_utc),
-                            },
-                            Err((reason, previous_kept, previous_start)) => {
-                                Msg::BatchArchivePublicationFailed {
-                                    request_id,
-                                    reason,
-                                    previous_kept,
-                                    previous_superseded: supersedes(previous_start),
+                        let reply = match prepared {
+                            Ok(archive) => {
+                                if let Some(observer) = observer {
+                                    observer(crate::archive_publication::PublishStep::Prepared);
                                 }
+                                let reply = Msg::BatchArchivePrepared {
+                                    request_id,
+                                    doc_count: archive.summary().doc_count,
+                                    unavailable: archive.summary().unavailable.clone(),
+                                };
+                                let prepared = PreparedPublication {
+                                    request_id,
+                                    archive,
+                                    disposition: external.disposition,
+                                    window,
+                                };
+                                receipts
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .prepared = Some(prepared);
+                                reply
                             }
+                            Err(error) => Msg::BatchArchivePublicationFailed {
+                                request_id,
+                                reason: error.to_string(),
+                                previous_kept: None,
+                                previous_superseded: false,
+                            },
                         };
-                        // Dropping the job records that the worker can no longer replace the target.
-                        drop(publication_job);
                         if msg_tx.send(reply).is_err() {
-                            engine_warn!("[morning-archive] target={} publication acknowledgement lost request_id={request_id}", path.display());
+                            engine_warn!("[morning-archive] target={} preparation acknowledgement lost request_id={request_id}", path.display());
                         }
                         return;
                     }

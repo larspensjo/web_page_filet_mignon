@@ -2035,12 +2035,34 @@ fn desktop_and_batch_share_the_signal_selection_and_request_payload() {
     );
 }
 
+fn release_publication(state: AppState) -> AppState {
+    let (state, save) = update(
+        state,
+        Msg::BatchArchivePrepared {
+            request_id: 9,
+            doc_count: 2,
+            unavailable: Vec::new(),
+        },
+    );
+    let (state, publish) = acknowledge(state, &save);
+    assert!(matches!(
+        publish.as_slice(),
+        [Effect::PublishPreparedArchive { request_id: 9 }]
+    ));
+    state
+}
+
 fn completed(state: AppState) -> (AppState, Vec<Effect>) {
+    let state = release_publication(state);
+    published(state, 2)
+}
+
+fn published(state: AppState, doc_count: usize) -> (AppState, Vec<Effect>) {
     update(
         state,
         Msg::BatchArchivePublished {
             request_id: 9,
-            doc_count: 2,
+            doc_count,
             previous_kept: None,
             previous_superseded: false,
         },
@@ -2194,9 +2216,10 @@ fn refusal_between_gate_and_publication_does_not_publish() {
 #[test]
 fn stop_after_archive_requested_preserves_publication_outcome() {
     let (state, _) = export(normal(&Fixture::selected()), now());
+    let state = release_publication(state);
     let state = update(state, Msg::StopFinishClicked).0;
     let state = update(state, Msg::BatchArchiveInterrupted).0;
-    let (state, effects) = completed(state);
+    let (state, effects) = published(state, 2);
     let (state, _) = acknowledge(state, &effects);
     assert_outcome(&state, BatchArchiveStatus::Exported, None);
 }
@@ -2743,4 +2766,131 @@ fn window_sequence_accounts_for_membership_export_uniqueness_and_selection() {
             );
         }
     }
+}
+
+#[test]
+fn stale_prepared_reply_cannot_save_or_publish() {
+    let (state, _) = export(normal(&Fixture::selected()), now());
+    assert_eq!(state.batch_archive_preparing(), Some(9));
+    let (state, effects) = update(
+        state,
+        Msg::BatchArchivePrepared {
+            request_id: 8,
+            doc_count: 1,
+            unavailable: Vec::new(),
+        },
+    );
+    assert!(effects.is_empty());
+    assert_eq!(state.batch_archive_preparing(), Some(9));
+    assert!(state.batch_archive_pending_record_save().is_none());
+    assert!(state.batch_archive_publication().is_none());
+}
+
+fn prepared_with_missing_article(survivor: bool) -> (AppState, Vec<Effect>) {
+    let mut articles = vec![
+        ("z-unfinished", None, false, None),
+        ("missing", Some(5), true, Some((95, "missing"))),
+    ];
+    if survivor {
+        articles.push(("good", Some(5), true, Some((90, "good"))));
+    }
+    let (state, _) = export(normal(&Fixture::new(&articles)), now());
+    update(
+        state,
+        Msg::BatchArchivePrepared {
+            request_id: 9,
+            doc_count: usize::from(survivor),
+            unavailable: vec![article("missing").url],
+        },
+    )
+}
+
+#[test]
+fn survivors_put_unavailable_urls_in_the_intent_before_publishing() {
+    let (state, save) = prepared_with_missing_article(true);
+    let [Effect::SavePortfolioRecord {
+        record, checkpoint, ..
+    }] = save.as_slice()
+    else {
+        panic!("only the intent save may precede publication");
+    };
+    assert_eq!(
+        record.pending_left_out.get(&article("missing").url),
+        Some(&Some(date(DATE)))
+    );
+    assert_eq!(
+        record.pending_left_out.get(&article("z-unfinished").url),
+        Some(&Some(date(DATE)))
+    );
+    assert_eq!(record.pending_until_utc, Some(now()));
+    assert_eq!(*checkpoint, CheckpointWrite::Unchanged);
+    let (state, publish) = acknowledge(state, &save);
+    assert!(matches!(
+        publish.as_slice(),
+        [Effect::PublishPreparedArchive { request_id: 9 }]
+    ));
+    let (state, completion) = published(state, 1);
+    let (state, _) = acknowledge(state, &completion);
+    assert_eq!(
+        state.batch_archive_outcome().unwrap().left_out[0].reason,
+        "article_unavailable"
+    );
+}
+
+#[test]
+fn no_survivor_moves_pending_omissions_and_unavailable_urls_to_left_out() {
+    let (state, save) = prepared_with_missing_article(false);
+    let [Effect::SavePortfolioRecord {
+        record, checkpoint, ..
+    }] = save.as_slice()
+    else {
+        panic!("expected a record save only");
+    };
+    assert_eq!(*checkpoint, CheckpointWrite::Unchanged);
+    assert_eq!(record.pending_until_utc, None);
+    assert!(!record.pending_under_tracking);
+    assert!(record.pending_left_out.is_empty());
+    assert_eq!(record.last_archive_until_utc, Some(date(LAST)));
+    for name in ["missing", "z-unfinished"] {
+        assert_eq!(
+            record.left_out.get(&article(name).url),
+            Some(&Some(date(DATE)))
+        );
+    }
+    let (state, effects) = acknowledge(state, &save);
+    assert!(effects.is_empty());
+    assert_outcome(&state, BatchArchiveStatus::NothingNew, None);
+    assert_eq!(state.archive_export_in_flight(), None);
+    assert_eq!(state.view().archive_export_notice, None);
+    let omitted = &state.batch_archive_outcome().unwrap().left_out;
+    assert_eq!(omitted.len(), 2);
+    assert_eq!(omitted[0].reason, "article_unavailable");
+    assert_eq!(omitted[0].title.as_deref(), Some("missing"));
+    assert_eq!(omitted[1].reason, "not_finished");
+}
+
+fn check_prepared_save_failure(survivor: bool, status: BatchArchiveStatus) {
+    let (state, save) = prepared_with_missing_article(survivor);
+    let (state, effects) = update(
+        state,
+        Msg::PortfolioRecordSaved {
+            save_id: save_id(&save),
+            result: Err("record write refused".into()),
+        },
+    );
+    assert!(effects.is_empty());
+    assert_outcome(&state, status, Some(BatchArchiveReason::RecordNotSaved));
+    assert!(state.batch_archive_outcome().unwrap().left_out.is_empty());
+    assert_eq!(state.archive_export_in_flight(), None);
+    assert_eq!(state.view().archive_export_notice, None);
+}
+
+#[test]
+fn no_survivor_save_failure_reports_record_not_saved() {
+    check_prepared_save_failure(false, BatchArchiveStatus::CycleFailed);
+}
+
+#[test]
+fn survivor_intent_save_failure_reports_record_not_saved() {
+    check_prepared_save_failure(true, BatchArchiveStatus::ExportFailed);
 }

@@ -566,3 +566,8 @@ Consequences: Refines 2026-10-24 "The download URL cap applies per pipeline run"
 Decision: A run whose source list could not be read shall say so; a morning run in that state, or one whose source list is missing, shall publish nothing and report `source_registry_unreadable`. A source list that reads correctly but names no sources stays usable. Never treat an unreadable source list as an empty one.
 Context: A damaged source list polled nothing, the morning run exported carried-over articles and advanced its checkpoint, and the result looked clean.
 Consequences: Refines 2026-09-29 "Source registry entries of unknown or removed type are skipped with a warning; the rest load", which still governs single entries; that entry is not edited.
+
+## 2026-12-19 - A selected article the archive cannot include is left out and named
+Decision: A selected article that ends with no document in the archive shall be left out and named like a failed article; a morning run in which no selected article has a document shall publish nothing, keep the previous archive and checkpoint, and report `nothing_new`. Never advance the morning checkpoint past an article that was neither published nor named as left out.
+Context: An article with a missing title passed selection, was skipped at export, and the run published an empty archive and advanced the checkpoint; with other articles present it vanished unnamed.
+Consequences: Refines 2026-11-27 "Failed articles never hold back the morning archive"; that entry is not edited.

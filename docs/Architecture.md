@@ -274,25 +274,41 @@ publication keeps the previous archive even with valid consumer evidence.
 Missing tracking fields from an older writer restore as unconfirmed.
 
 The morning gate checks interruption, withheld runtime-state saving, result-store
-refusal, startup readiness, AI access refusal, LLM quota, credit or rate-limit
+refusal, startup readiness, source registry failure, AI access refusal, LLM quota, credit or rate-limit
 halt, then total failure of this run's source intake. An access refusal blocks
 the run before selection or omission recording. A run that passes the gate uses the desktop
 archive's signal selection and request builder with summaries enabled. The
 saved-results projection supplies in-window articles missing required current
 results, including files the pipeline never loaded. The version 2 result line
 lists their URLs, source titles and current-run failed stages, or `not_finished`.
-An empty selection gives `nothing_new` and saves any new omissions in the
-per-target record.
 The batch prints and logs each failed source ID and a short reason.
 
-The reducer saves publication intent before issuing the export effect. The host
-drains a graceful interrupt before export and applies the morning gate. After
-the export effect is issued, publication and its checkpoint acknowledgement
-determine the outcome. A successful publication saves its bound in `since_utc`
-and the last-published field, records completion of confirmation tracking,
-and clears the publication intent in one write.
+For a nonempty selection the reducer saves an initial intent and starts
+preparation. The worker holds the rendered bytes under the request ID and
+returns the document count and selected URLs with no surviving document or
+promoted folded member. These omissions use `article_unavailable` and the
+fetch date from saved results. The reducer saves all omissions in the intent
+and waits for acknowledgement before releasing publication. A successful
+publication saves its bound in `since_utc` and the last-published field,
+records completion of confirmation tracking, moves pending omissions to
+`left_out` and clears the intent in one write. Startup reconciliation uses
+the same saved omissions when the target index matches the pending bound.
 
-While the export worker runs, progress replies restart the 60-second watchdog.
+An empty selection or zero surviving documents gives `nothing_new`. The reducer
+saves the omissions and clears any intent without moving the checkpoint or
+replacing the target. As with a failed publication, `begin_export(..., true, ...)`
+has already cleared signal-candidate overrides if preparation started. Desktop
+Archive still prepares and writes in a single worker request.
+
+Preparation, publication and record replies restart the 60-second watchdog.
+The worker counts as active from dispatch through the preparation reply,
+including waits before the first read and rendering after the last read.
+Until the publish instruction, a graceful interrupt prevents replacement.
+If the worker exits without a preparation reply, the batch reports
+`export_failed` with `export_ack_lost` and leaves the intent for reconciliation.
+The prepared archive is discarded and never published. Its bytes can remain
+in memory until the batch exits.
+Once publication starts, its outcome takes precedence over a first interrupt.
 If the publication reply is lost, the host checks whether the target's
 validated index has the pending bound and sends that result through the same
 reducer. The host keeps the effect runner alive through the checkpoint save,

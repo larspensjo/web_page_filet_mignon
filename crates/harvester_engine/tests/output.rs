@@ -1319,3 +1319,105 @@ fn triage_archive_zero_documents_matches_fixture_and_is_excluded_from_next_expor
     .unwrap();
     assert_eq!(next.doc_count, 1);
 }
+
+#[test]
+fn export_reports_selected_urls_without_a_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let fetched = "2026-10-01T00:00:00Z";
+    let good = "https://example.com/good";
+    let untitled = "https://example.com/untitled";
+    let missing = "https://example.com/missing";
+    let later = "https://example.com/later";
+    write_article(dir.path(), "good.md", good, "Good", fetched, "body");
+    write_article(dir.path(), "untitled.md", untitled, "", fetched, "body");
+    write_article(
+        dir.path(),
+        "later.md",
+        later,
+        "Later",
+        "2026-12-01T00:00:00Z",
+        "body",
+    );
+    let summary = build_triage_archive(
+        dir.path(),
+        "archive.md",
+        &[
+            good.into(),
+            untitled.into(),
+            missing.into(),
+            later.into(),
+            missing.into(),
+        ],
+        fixture_window(None),
+        false,
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(summary.doc_count, 1);
+    assert_eq!(summary.unavailable, [untitled, missing, later]);
+}
+
+#[test]
+fn promoted_folded_member_is_not_reported_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let lost = "https://example.com/lost";
+    let member = "https://example.com/member";
+    write_article(
+        dir.path(),
+        "member.md",
+        member,
+        "Member",
+        "2026-10-01T00:00:00Z",
+        "body",
+    );
+    let folds = [(
+        archive_url_key(lost),
+        vec![fold_member(member, ArchiveFoldReason::SameEvent, None)],
+    )]
+    .into_iter()
+    .collect();
+    let summary = build_triage_archive(
+        dir.path(),
+        "archive.md",
+        &[lost.into(), member.into()],
+        fixture_window(None),
+        false,
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        Some(&folds),
+    )
+    .unwrap();
+    assert_eq!(summary.doc_count, 1);
+    assert!(summary.unavailable.is_empty());
+    assert!(std::fs::read_to_string(summary.output_path)
+        .unwrap()
+        .contains(member));
+}
+
+#[test]
+fn unreadable_morning_article_is_skipped_during_preparation() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("broken.md"), [0xff]).unwrap();
+    let target = dir.path().join("archive.md");
+    let url = "https://example.com/broken";
+    let prepared = harvester_engine::prepare_triage_archive_with(
+        dir.path(),
+        harvester_engine::ArchiveTarget::External { path: &target },
+        &[url.into()],
+        fixture_window(None),
+        false,
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        None,
+        None,
+        &mut |_| {},
+    )
+    .expect("unreadable article must not fail morning preparation");
+    assert!(!target.exists());
+    assert_eq!(prepared.summary().unavailable, [url]);
+}

@@ -1,6 +1,6 @@
 # Plan: runs that report success when they shouldn't (source review findings 5, 7, 8 and 11)
 
-**Status: revision 2, reviewed draft (2026-12-19). Phase 1 fully green (2026-12-19). Decisions 1 and 2 settled (a); decision 3 open. Phase 2 on hold by Lars's word; Phase 3 blocked on decision 3.** Written from `main` at `52bc94a`. The source
+**Status: revision 2, reviewed draft (2026-12-19). Phase 1 fully green (2026-12-19). Decisions 1 and 2 settled (a); decision 3 open. Phase 2 implemented and verified (2026-12-19; timing tests pending). Phase 3 blocked on decision 3.** Written from `main` at `52bc94a`. The source
 is `docs/SourceReview.md` (12 December, `3b6f79b`), findings 5, 7, 8 and 11. Each path was re-traced
 against `52bc94a`; none was changed by Plan.DataLossGuards or Plan.SilentWorkLoss. Revision 2
 applies all eleven findings of the same-day plan review (see "Revision log").
@@ -385,6 +385,25 @@ save failure test must fail.
 
 Docs: `ArchiveExportFormat.md` (skip rule, `left_out` reasons, exit 10 meaning, two-step
 publication), Architecture, EngineeringDiary, DecisionLog entry for Phase 2.
+
+**2026-12-19 implementation note.** At `acc345c`, malformed frontmatter was skipped, but file
+read and UTF-8 errors still aborted export. For UA9, morning preparation also skips files that
+vanish after listing or contain invalid UTF-8. It retries other read errors after 250 ms and then
+another second. A third failure gives `export_failed` without recording omissions or moving the
+checkpoint. Desktop export still fails on the first read error. The watchdog counts preparation
+as active from dispatch until the worker sends its reply or exits.
+
+**2026-12-19 verification note.** Implemented by Codex GPT-6.3-Astra; reviewed by a separate Claude
+Opus 5.5 agent, which approved after two fixes, both made by Codex: on the morning path only a
+missing file or invalid UTF-8 is skipped and named `article_unavailable`; any other read error is
+retried (250 ms, then 1 s) and then fails the export, so a briefly locked file is never recorded as
+an omission. Preparation is registered as work in flight, so the no-progress watchdog cannot report
+a lost reply while the worker is still preparing. On the final tree, with another project compiling:
+`cargo test --workspace` without the seven timing tests, 21:35-21:37, 1,806 passed, 0 failed, 1
+ignored; both clippy checks, `cargo fmt --check` and `git diff --check` clean. Not yet run on this
+change: the six `host_drain_cost` tests and
+`driver_flushes_the_trailing_snapshot_without_another_message` (the review found this change off
+their path). Phase 2 is not fully green until they pass. No desktop format change, so no IPC probe.
 
 ### Phase 3: every completed model call is counted and kept; the limit stops new calls (MU1-MU7)
 

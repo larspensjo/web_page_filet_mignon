@@ -686,6 +686,15 @@ fn seeded_start_publication_keeps_old_bytes() {
     let kept = loop {
         match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
             Msg::ArchiveExportProgress { request_id: 7, .. } => {}
+            Msg::BatchArchivePrepared {
+                request_id: 7,
+                doc_count: 1,
+                unavailable,
+            } => {
+                assert!(unavailable.is_empty());
+                assert_eq!(fs::read(&target).unwrap(), old.as_bytes());
+                runner.enqueue(vec![Effect::PublishPreparedArchive { request_id: 7 }]);
+            }
             Msg::BatchArchivePublished {
                 request_id: 7,
                 previous_kept,

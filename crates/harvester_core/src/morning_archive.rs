@@ -411,6 +411,7 @@ pub struct LeftOutArticle {
     pub reason: String,
 }
 
+pub const ARTICLE_UNAVAILABLE: &str = "article_unavailable";
 pub const AI_ACCESS_REFUSED: &str = "ai_access_refused";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

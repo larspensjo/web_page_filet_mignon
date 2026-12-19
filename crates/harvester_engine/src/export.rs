@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, SecondsFormat, TimeDelta, Timelike, Utc};
 use engine_logging::{engine_info, engine_warn};
@@ -80,6 +80,8 @@ struct FoldedHeader<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportSummary {
     pub doc_count: usize,
+    /// Selected URLs with neither their own document nor a promoted member.
+    pub unavailable: Vec<String>,
     /// Number of listed files whose contents were read, including non-articles.
     pub files_read: usize,
     pub total_tokens: u64,
@@ -98,10 +100,15 @@ pub struct PreparedArchive {
 }
 
 impl PreparedArchive {
+    pub fn summary(&self) -> &ExportSummary {
+        &self.summary
+    }
+
     pub fn publish<T, E>(
         mut self,
         write: impl FnOnce(&Path, &str) -> Result<T, E>,
     ) -> Result<(ExportSummary, T), E> {
+        self.trace.completed = false;
         self.trace.phase("write-archive");
         engine_info!(
             "[archive-export] bytes={} path={}",
@@ -317,6 +324,39 @@ pub fn prepare_triage_archive_with(
     hints: Option<&ArchiveReadHints>,
     on_progress: &mut dyn FnMut(ArchiveReadProgress),
 ) -> Result<PreparedArchive, ExportError> {
+    prepare_with_reader(
+        output_dir,
+        target,
+        ordered_urls,
+        window,
+        use_summaries,
+        summaries,
+        annotations,
+        priority_snapshot,
+        folds,
+        hints,
+        on_progress,
+        read_archive_window_doc,
+        std::thread::sleep,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_with_reader(
+    output_dir: &Path,
+    target: ArchiveTarget<'_>,
+    ordered_urls: &[String],
+    window: ArchiveWindow,
+    use_summaries: bool,
+    summaries: &HashMap<String, String>,
+    annotations: &HashMap<String, ArchiveDocAnnotations>,
+    priority_snapshot: &HashMap<String, u8>,
+    folds: Option<&ArchiveFoldReport>,
+    hints: Option<&ArchiveReadHints>,
+    on_progress: &mut dyn FnMut(ArchiveReadProgress),
+    mut read: impl FnMut(&Path, &Path) -> Result<Option<(String, DocMeta)>, ExportError>,
+    mut wait: impl FnMut(Duration),
+) -> Result<PreparedArchive, ExportError> {
     let path = match target {
         ArchiveTarget::InOutput { basename } if is_safe_archive_basename(basename) => {
             output_dir.join(basename)
@@ -371,7 +411,13 @@ pub fn prepare_triage_archive_with(
         });
         if !skip_read {
             files_read += 1;
-            if let Some((_, meta)) = read_archive_window_doc(output_dir, &path)? {
+            let document = match target {
+                ArchiveTarget::InOutput { .. } => read(output_dir, &path)?,
+                ArchiveTarget::External { path: target } => {
+                    read_morning_article(&path, target, || read(output_dir, &path), &mut wait)?
+                }
+            };
+            if let Some((_, meta)) = document {
                 if window.contains(Some(&meta.fetched_utc)) {
                     let normalized = archive_url_key(&meta.url);
                     docs_by_url.entry(normalized).or_insert(meta);
@@ -391,6 +437,7 @@ pub fn prepare_triage_archive_with(
     let mut document_folds = Vec::new();
     let mut selected = HashSet::new();
     let mut requested = HashSet::new();
+    let mut unavailable = Vec::new();
     for url in ordered_urls {
         let normalized = archive_url_key(url);
         if !requested.insert(normalized.clone()) || selected.contains(&normalized) {
@@ -421,7 +468,8 @@ pub fn prepare_triage_archive_with(
                     normalized,
                     promoted
                 );
-            } else if folds.is_some() {
+            } else {
+                unavailable.push(url.clone());
                 engine_warn!(
                     "[archive-export] no surviving article for selected url={}",
                     normalized
@@ -531,6 +579,7 @@ pub fn prepare_triage_archive_with(
 
     let summary = ExportSummary {
         doc_count: docs.len(),
+        unavailable,
         files_read,
         total_tokens,
         output_path: trace.path.clone(),
@@ -538,6 +587,8 @@ pub fn prepare_triage_archive_with(
         unexported_by_priority: since_utc.is_some().then_some(unexported_by_priority),
         unexported_folded: (since_utc.is_some() && folds.is_some()).then_some(unexported_folded),
     };
+    // Preparation can end successfully without a subsequent publication.
+    trace.completed = true;
     Ok(PreparedArchive {
         trace,
         summary,
@@ -597,6 +648,44 @@ fn collect_md_files(dir: &Path) -> Result<Vec<PathBuf>, ExportError> {
         }
     }
     Ok(entries)
+}
+
+fn read_morning_article(
+    path: &Path,
+    target: &Path,
+    mut read: impl FnMut() -> Result<Option<(String, DocMeta)>, ExportError>,
+    wait: &mut impl FnMut(Duration),
+) -> Result<Option<(String, DocMeta)>, ExportError> {
+    use std::io::ErrorKind;
+
+    // Only a missing or malformed file justifies a durable omission. A lock
+    // must leave the window open for the next run if these retries fail.
+    let mut delays = [Duration::from_millis(250), Duration::from_secs(1)].into_iter();
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let error = match read() {
+            Err(ExportError::Io(error)) => error,
+            result => return result,
+        };
+        if matches!(error.kind(), ErrorKind::InvalidData | ErrorKind::NotFound) {
+            engine_warn!(
+                "[archive-export] skipping unreadable article path={} target={} reason={error}",
+                path.display(),
+                target.display()
+            );
+            return Ok(None);
+        }
+        engine_warn!(
+            "[archive-export] read failed path={} target={} attempt={attempt} error={error}",
+            path.display(),
+            target.display()
+        );
+        let Some(delay) = delays.next() else {
+            return Err(error.into());
+        };
+        wait(delay);
+    }
 }
 
 fn write_export_file(target: &Path, content: &str) -> Result<(), ExportError> {
@@ -860,6 +949,112 @@ fn unexported_priority_counts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::io::ErrorKind;
+
+    const URL: &str = "https://example.com/article";
+
+    fn prepare_after_read_errors(
+        target: ArchiveTarget<'_>,
+        errors: &[ErrorKind],
+    ) -> (Result<PreparedArchive, ExportError>, usize, Vec<Duration>) {
+        let dir = tempfile::tempdir().unwrap();
+        let article = dir.path().join("article.md");
+        fs::write(
+            &article,
+            format!("---\nurl: \"{URL}\"\ntitle: \"Article\"\nfetched_utc: \"2026-01-01T00:00:00Z\"\n---\n\nBody\n"),
+        ).unwrap();
+        let mut reads = 0;
+        let mut delays = Vec::new();
+        let result = prepare_with_reader(
+            dir.path(),
+            target,
+            &[URL.into()],
+            ArchiveWindow::from_submission(None, "2026-02-01T00:00:00Z".parse().unwrap()),
+            false,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+            None,
+            &mut |_| {},
+            |output, path| {
+                assert_eq!(path, article);
+                reads += 1;
+                if let Some(&kind) = errors.get(reads - 1) {
+                    return Err(std::io::Error::from(kind).into());
+                }
+                read_archive_window_doc(output, path)
+            },
+            |delay| delays.push(delay),
+        );
+        (result, reads, delays)
+    }
+
+    fn morning_target() -> ArchiveTarget<'static> {
+        ArchiveTarget::External {
+            path: Path::new("morning.md"),
+        }
+    }
+
+    #[test]
+    fn persistent_read_error_fails_morning_preparation() {
+        let (result, reads, delays) = prepare_after_read_errors(
+            morning_target(),
+            &[
+                ErrorKind::PermissionDenied,
+                ErrorKind::Interrupted,
+                ErrorKind::TimedOut,
+            ],
+        );
+        assert!(
+            matches!(result, Err(ExportError::Io(error)) if error.kind() == ErrorKind::TimedOut),
+            "the last read error must fail preparation instead of recording an omission"
+        );
+        assert_eq!(reads, 3);
+        assert_eq!(delays, [Duration::from_millis(250), Duration::from_secs(1)]);
+    }
+
+    #[test]
+    fn morning_preparation_includes_article_on_second_read() {
+        let (result, reads, delays) =
+            prepare_after_read_errors(morning_target(), &[ErrorKind::PermissionDenied]);
+        let prepared = result.unwrap();
+        assert_eq!(prepared.summary().doc_count, 1);
+        assert!(prepared.summary().unavailable.is_empty());
+        assert_eq!(reads, 2);
+        assert_eq!(delays, [Duration::from_millis(250)]);
+    }
+
+    #[test]
+    fn morning_article_missing_after_listing_is_unavailable() {
+        let (result, reads, delays) =
+            prepare_after_read_errors(morning_target(), &[ErrorKind::NotFound]);
+        let prepared = result.unwrap();
+        assert_eq!(prepared.summary().doc_count, 0);
+        assert_eq!(prepared.summary().unavailable, [URL]);
+        assert_eq!(reads, 1);
+        assert!(delays.is_empty());
+    }
+
+    #[test]
+    fn desktop_unreadable_article_fails_immediately() {
+        for kind in [
+            ErrorKind::InvalidData,
+            ErrorKind::NotFound,
+            ErrorKind::PermissionDenied,
+        ] {
+            let (result, reads, delays) = prepare_after_read_errors(
+                ArchiveTarget::InOutput {
+                    basename: "archive.md",
+                },
+                &[kind],
+            );
+            assert!(matches!(result, Err(ExportError::Io(error)) if error.kind() == kind));
+            assert_eq!(reads, 1);
+            assert!(delays.is_empty());
+        }
+    }
 
     #[test]
     fn folded_title_sanitizes_every_scalar_separator_before_json_encoding() {

@@ -24,8 +24,10 @@ use std::{
 };
 
 pub const CHILD_MARKER: &str = "HARVESTER_ARCHIVE_CONTRACT_ARGS";
+const WATCHDOG_TIMEOUT: Duration = Duration::from_secs(2);
+pub const PREPARATION_HOLD: Duration = WATCHDOG_TIMEOUT.saturating_add(Duration::from_millis(750));
 pub const SINCE: &str = "2026-09-18T00:00:00.123Z";
-const URL: &str = "https://carry-over.synthetic/article-0";
+pub const URL: &str = "https://carry-over.synthetic/article-0";
 const CHECKPOINT: &str = ".briefing_checkpoint.ron";
 const HISTORY_SEED: &str = "fixture-history-seed.ron";
 const REAPPEARED_HISTORY: &[u8] = b"(links_in_store: true)\n";
@@ -89,6 +91,33 @@ impl Fixture {
         )
         .unwrap();
         fixture
+    }
+
+    pub fn with_untitled_article(survivor: bool) -> Self {
+        let fixture = if survivor {
+            Self::with_two_articles()
+        } else {
+            Self::with_article()
+        };
+        let article = include_str!("../fixtures/carry_over/article-0.md");
+        fs::write(
+            fixture.output.join("article-0.md"),
+            article.replace("title: \"Synthetic carry-over article 0\"", ""),
+        )
+        .unwrap();
+        fixture
+    }
+
+    pub fn portfolio(&self) -> harvester_core::morning_archive::PortfolioRecord {
+        let harvester_io::CheckpointRead::Loaded(mut checkpoint) =
+            harvester_io::load_checkpoint_record(&self.checkpoint)
+        else {
+            panic!("expected a readable checkpoint");
+        };
+        checkpoint
+            .portfolio
+            .remove(&target_key(&self.target))
+            .unwrap()
     }
 
     pub fn with_missing_history_and_article() -> Self {
@@ -472,6 +501,8 @@ impl ContractFixture for HostServices {
         let install_interrupt = Arc::clone(&interrupt);
         let key_mode = mode.clone();
         let routing_mode = mode.clone();
+        let (publish_tx, publish_rx) = mpsc::channel();
+        let publish_rx = Arc::new(Mutex::new(publish_rx));
         let failing_record_reply = Arc::new(Mutex::new(None::<mpsc::Sender<Msg>>));
         let router_reply = Arc::clone(&failing_record_reply);
         let settled_refusal = Arc::new(Mutex::new(None));
@@ -589,7 +620,19 @@ impl ContractFixture for HostServices {
                 }
                 let checkpoint = paths.briefing_checkpoint_path.clone();
                 let state_path = paths.state_path.clone();
+                let publish_rx = Arc::clone(&publish_rx);
                 runner = runner.with_archive_publication_observer(Arc::new(move |step| {
+                    if step == PublishStep::Prepared && mode == "slow-preparation" {
+                        // Hold the worker past the idle deadline. The host must neither
+                        // release publication nor abandon the request during this interval.
+                        assert_eq!(
+                            publish_rx.lock().unwrap().recv_timeout(PREPARATION_HOLD),
+                            Err(mpsc::RecvTimeoutError::Timeout)
+                        );
+                    }
+                    if step == PublishStep::Prepared && mode == "panic-prepared" {
+                        panic!("fixture worker stopped before sending its prepared reply");
+                    }
                     if step == PublishStep::KeptPrevious && mode == "slow-publication" {
                         thread::sleep(Duration::from_millis(2_750));
                     }
@@ -645,13 +688,20 @@ impl ContractFixture for HostServices {
             move |handler| *install_interrupt.lock().unwrap() = Some(handler),
         );
         services
-            .with_watchdog_timeout(Duration::from_secs(2))
+            .with_watchdog_timeout(WATCHDOG_TIMEOUT)
             .with_morning_work_settled(move || {
                 if let Some(refuse) = on_work_settled.lock().unwrap().take() {
                     refuse();
                 }
             })
             .with_effect_router(move |runner, effects| {
+                if routing_mode == "slow-preparation"
+                    && effects
+                        .iter()
+                        .any(|effect| matches!(effect, Effect::PublishPreparedArchive { .. }))
+                {
+                    let _ = publish_tx.send(());
+                }
                 let effects = effects
                     .into_iter()
                     .filter(|effect| {
@@ -755,6 +805,7 @@ fn forward_replies(
         }
         let msg = match (mode, msg) {
             ("startup-watchdog", Msg::LlmMetadataLoaded { .. })
+            | ("drop-prepared", Msg::BatchArchivePrepared { .. })
             | ("drop-success", Msg::BatchArchivePublished { .. })
             | ("drop-failure", Msg::BatchArchivePublicationFailed { .. }) => continue,
             (
@@ -777,7 +828,9 @@ fn forward_replies(
             }
             (_, msg) => msg,
         };
-        if mode == "interrupt-before" && matches!(msg, Msg::PollStarted { .. }) {
+        if (mode == "interrupt-before" && matches!(msg, Msg::PollStarted { .. }))
+            || (mode == "interrupt-prepared" && matches!(msg, Msg::BatchArchivePrepared { .. }))
+        {
             interrupt.lock().unwrap().as_ref().unwrap()();
         }
         if matches!(msg, Msg::AllSourcesPollEnded) {

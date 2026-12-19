@@ -63,7 +63,13 @@ the archive-window metadata scan. An article file the exporter cannot parse
 (no frontmatter, or an empty `url`, `title` or `fetched_utc`) is skipped with a
 log entry and is outside `window_count`; it never fails the export. If it was
 selected, the first surviving folded member replaces it; without a surviving
-member the export holds one fewer document. A present but malformed
+member the export holds one fewer document. Morning preparation also logs and
+skips files that vanish after listing or contain invalid UTF-8. For other
+file read errors, including sharing violations, it retries after 250 ms and
+then after another second. If all three attempts fail, the run reports
+`export_failed`, records no omissions and leaves the target and checkpoint
+unchanged for the next run. Desktop export fails on the first read error.
+Directory and publication errors can still fail the export. A present but malformed
 `fetched_utc` (unparseable RFC3339) stays inside the window. Saved results can
 still supply selection, annotations and priorities for undated articles even
 though their jobs remain hidden from time-scoped lists without a valid job
@@ -99,8 +105,10 @@ At submit time the reducer filters both representatives and folded members
 against the export window. An out-of-window representative gives its position
 to the first in-window folded member in that same order.
 The promoted article uses its own annotations and summary and lists the other
-members with their original reasons. The lost selected URL is logged and listed
-nowhere; a group with no surviving member writes and counts nothing.
+members with their original reasons. The promoted member represents the
+selection, even if its own URL appears later in the selection. Neither URL is
+reported as unavailable. A group with no surviving member writes and counts
+nothing in the archive. The morning result names the selected URL in that case.
 
 ## Body escaping and trust boundary
 
@@ -204,7 +212,7 @@ sanitised original value. Unparseable timestamps appear verbatim in index rows
 and are excluded from bounds. `fetched_from` and `fetched_to` are the minimum
 and maximum parseable RFC 3339 values; both are `-` when none parse.
 
-For zero documents the file contains only the index, with `doc_count: 0`,
+For zero documents a desktop export contains only the index, with `doc_count: 0`,
 `fetched_from` and `fetched_to` set to `-`, `window_until_utc`, the column header,
 and no rows. With a `since` bound, the window start and coverage fields are also
 included. The coverage counts account for the entire window. The leading index
@@ -242,6 +250,16 @@ blocks delete sharing and the rename returns permission denied, publication
 retries up to four times at 50 ms intervals. A failed rename leaves the previous
 target in place. NTFS metadata durability across power loss is outside the
 contract.
+
+Morning publication first saves the intended window and any known omissions.
+The worker prepares the archive in memory without touching the target. If a
+document survives, Harvester saves the intent again with all unavailable URLs
+and waits for acknowledgement before allowing the worker to replace the target.
+A failed intent save prevents publication. If no document survives, Harvester
+discards the preparation, clears the intent and records all omissions in one
+write without advancing the checkpoint. Startup completes a pending intent
+only if the target index matches its window end. Otherwise it clears that
+intent and its provisional omissions.
 
 For morning publication, replacing a windowed archive without a kept copy
 requires recorded consumer confirmation at or after the archive's
@@ -367,6 +385,12 @@ priority cutoff are ordinary selection omissions. An item's `reason` is
 (`triage`, `summary`, `scoring`). Each failed stage appears once and the
 prefix appears once, as in `failed:summary+scoring`.
 
+A selected URL with no surviving document or promoted member has reason
+`article_unavailable`. The exporter compares the selection with the documents
+it could include. A file can be missing, malformed, outside the window or
+stored under a different URL. This reason is independent of the index's
+`unavailable` priority bucket.
+
 A redo can re-evaluate articles in the pipeline. Provisional omissions
 from a failed run or publication can be reported on that retry. Each URL
 reported by an `exported` or `nothing_new` run is remembered for that target.
@@ -389,7 +413,7 @@ reason takes precedence.
 | Exit code | Status | Effect |
 | --- | --- | --- |
 | 0 | `exported` | Archive published. After a failed completion save, the next run reconciles the publication if it can read the saved intent. |
-| 10 | `nothing_new` | No selected documents. The target, sidecar and desktop checkpoint stay in place. The per-target record marks any reported articles as left out. |
+| 10 | `nothing_new` | The selection was empty or no selected document survived preparation. The target, sidecar and desktop checkpoint stay in place. The per-target record marks any reported articles as left out. |
 | 20 | `cycle_failed` | A run-level failure held back publication. The ordered gate checks `interrupted`, `runtime_state_unreadable`, `result_store_unavailable`, `saved_results_unavailable`, `source_registry_unreadable`, `ai_access_refused`, `quota_halted`, then `total_failure` of source polls. |
 | 21 | `export_failed` | The new archive was not published. A failed intent save reports `record_not_saved`. |
 | 22 | `locked` | Another host holds the output folder lock. |
@@ -417,13 +441,18 @@ startup or nothing-new record save reports `record_not_saved`.
 The morning launcher emits the lines for exit codes 23 and 24, and for its own
 argument refusals. The batch executable keeps its existing exit codes.
 
-The first interrupt after the export effect is issued leaves publication in
-control of the outcome. A second interrupt or an abrupt termination may leave
+An interrupt before the publish instruction prevents replacement, including
+while preparing the archive or saving the updated intent. After that
+instruction the first interrupt leaves publication in control of the outcome.
+A second interrupt or an abrupt termination may leave
 no result line. The next run reconciles the recorded intent against the
 target's index. Under the tolerance-over-refusal preference, if the process dies
 after publication but before printing the result line, the next startup retires
 that run's omissions without their appearing in a brief. Completed publication
-steps reset the acknowledgement watchdog. The host waits while the worker can
-still replace the target. If the
-worker acknowledgement is lost, the host checks the index and reports reason
-`export_ack_lost`. Kept-aside paths are recorded when the copy becomes visible.
+steps and both worker replies reset the acknowledgement watchdog. A lost
+preparation reply gives `export_failed` with `export_ack_lost`. The target stays
+untouched and the intent remains for startup reconciliation. Once publication
+starts, the host waits while the worker can still replace the target. A lost
+publication reply makes the host check the index and report `export_ack_lost`.
+If the index matches, the saved omissions count just as on a normal reply.
+Kept-aside paths are recorded when the copy becomes visible.

@@ -240,6 +240,7 @@ pub enum Msg {
     PortfolioRecordSaved { save_id: u64, result: Result<(), String> },
     BatchArchiveInterrupted,
     BatchArchiveRequested { request_id: u64, submitted_at: DateTime<Utc> },
+    BatchArchivePrepared { request_id: u64, doc_count: usize, unavailable: Vec<String> },
     BatchArchivePublished { request_id: u64, doc_count: usize, previous_kept: Option<PathBuf>, previous_superseded: bool },
     BatchArchivePublicationFailed { request_id: u64, reason: String, previous_kept: Option<PathBuf>, previous_superseded: bool },
     /// Briefing time checkpoint persisted successfully.
@@ -372,6 +373,7 @@ impl Msg {
             Self::PortfolioRecordSaved { .. } => "PortfolioRecordSaved",
             Self::BatchArchiveInterrupted => "BatchArchiveInterrupted",
             Self::BatchArchiveRequested { .. } => "BatchArchiveRequested",
+            Self::BatchArchivePrepared { .. } => "BatchArchivePrepared",
             Self::BatchArchivePublished { .. } => "BatchArchivePublished",
             Self::BatchArchivePublicationFailed { .. } => "BatchArchivePublicationFailed",
             Self::BriefingCheckpointSaveSucceeded { .. } => "BriefingCheckpointSaveSucceeded",

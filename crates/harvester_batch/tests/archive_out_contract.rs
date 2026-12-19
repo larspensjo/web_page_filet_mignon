@@ -821,7 +821,7 @@ fn publication_intent_precedes_rename_and_the_checkpoint_write_follows_it() {
     let log = fs::read_to_string(fixture.output.join("publication-order")).unwrap();
     assert_eq!(
         log.lines().collect::<Vec<_>>(),
-        ["intent", "rename", "checkpoint"]
+        ["intent", "intent", "rename", "checkpoint"]
     );
 }
 
@@ -1175,4 +1175,173 @@ fn contract_child_refuses_an_unmarked_folder() {
     fs::remove_file(fixture.output.join(".harvester-contract-fixture")).unwrap();
     fixture.run("normal").crash(101);
     assert!(!fixture.state_exists());
+}
+
+fn assert_unavailable(result: &serde_json::Value) {
+    assert_eq!(
+        result["left_out"],
+        serde_json::json!([{
+            "url": archive_out_support::URL,
+            "title": null,
+            "reason": "article_unavailable"
+        }])
+    );
+}
+
+fn assert_retry_skips_repaired_article(fixture: &Fixture) {
+    fs::write(
+        fixture.output.join("article-0.md"),
+        include_str!("fixtures/carry_over/article-0.md"),
+    )
+    .unwrap();
+    let result = fixture.run("normal").result(0, "exported", None);
+    assert_eq!(result["articles"], 1);
+    assert_eq!(result["left_out_articles"], 0);
+    let archive = fixture.archive();
+    assert!(archive.contains("https://carry-over.synthetic/article-1"));
+    assert!(!archive.contains(archive_out_support::URL));
+}
+
+#[test]
+fn missing_title_with_a_survivor_is_named_and_not_offered_again() {
+    let fixture = Fixture::with_untitled_article(true);
+    let result = fixture.run("normal").result(0, "exported", None);
+    assert_eq!(result["articles"], 1);
+    assert_unavailable(&result);
+    assert_retry_skips_repaired_article(&fixture);
+}
+
+fn previous_archive(fixture: &Fixture) -> (Vec<u8>, Vec<u8>) {
+    let old_until = "2026-09-19T00:00:00Z";
+    fixture.seed_target(SINCE, old_until);
+    fixture.seed_record(old_until);
+    fixture.confirm(old_until);
+    (
+        fs::read(&fixture.target).unwrap(),
+        fs::read(fixture.sidecar()).unwrap(),
+    )
+}
+
+#[test]
+fn missing_title_without_a_survivor_preserves_the_previous_archive() {
+    let fixture = Fixture::with_untitled_article(false);
+    let (old, sidecar) = previous_archive(&fixture);
+    let run = fixture.run("normal");
+    assert_eq!(
+        fs::read(&fixture.target).unwrap(),
+        old,
+        "target bytes changed"
+    );
+    assert_eq!(fs::read(fixture.sidecar()).unwrap(), sidecar);
+    assert!(fixture.kept().is_empty());
+    assert_eq!(fixture.checkpoint_since().as_deref(), Some(SINCE));
+    let result = run.result(10, "nothing_new", None);
+    assert_unavailable(&result);
+    assert_eq!(result["articles"], 0);
+    assert!(result["until_utc"].is_null());
+    let record = fixture.portfolio();
+    assert!(record.pending_until_utc.is_none());
+    assert!(record.left_out.contains_key(archive_out_support::URL));
+    fs::write(
+        fixture.output.join("article-1.md"),
+        include_str!("fixtures/carry_over/article-1.md"),
+    )
+    .unwrap();
+    fs::write(
+        fixture.output.join(".harvester_state.ron"),
+        include_str!("fixtures/carry_over/.harvester_state.ron"),
+    )
+    .unwrap();
+    assert_retry_skips_repaired_article(&fixture);
+}
+
+#[test]
+fn completion_save_failure_still_records_the_unavailable_url() {
+    let fixture = Fixture::with_untitled_article(true);
+    let result = fixture.run("completion-record-failure").result(
+        0,
+        "exported",
+        Some("checkpoint_not_saved"),
+    );
+    assert_eq!(fixture.checkpoint_since().as_deref(), Some(SINCE));
+    fixture
+        .run("interrupt-before")
+        .result(20, "cycle_failed", Some("interrupted"));
+    let record = fixture.portfolio();
+    assert!(record.pending_until_utc.is_none());
+    assert!(
+        record.left_out.contains_key(archive_out_support::URL),
+        "startup lost the unavailable URL"
+    );
+    assert_eq!(
+        fixture.checkpoint_since().as_deref(),
+        result["until_utc"].as_str()
+    );
+    assert_unavailable(&result);
+}
+
+#[test]
+fn lost_publish_reply_recovery_still_records_the_unavailable_url() {
+    let fixture = Fixture::with_untitled_article(true);
+    let result = fixture
+        .run("drop-success")
+        .result(0, "exported", Some("export_ack_lost"));
+    assert!(fixture
+        .portfolio()
+        .left_out
+        .contains_key(archive_out_support::URL));
+    assert_unavailable(&result);
+}
+
+#[test]
+fn active_preparation_can_outlast_the_watchdog() {
+    let fixture = Fixture::with_article();
+    let run = fixture.run("slow-preparation");
+    assert!(!run.stdout.contains("export_ack_lost"), "{}", run.stdout);
+    assert!(run.elapsed >= archive_out_support::PREPARATION_HOLD);
+    let result = run.result(0, "exported", None);
+    assert_eq!(result["articles"], 1);
+    assert!(fixture.archive().contains("A canned summary"));
+}
+
+#[test]
+fn preparation_worker_exit_without_reply_reports_ack_lost() {
+    let fixture = Fixture::with_article();
+    fixture
+        .run("panic-prepared")
+        .result(21, "export_failed", Some("export_ack_lost"));
+    assert!(!fixture.target.exists());
+    assert_eq!(fixture.checkpoint_since().as_deref(), Some(SINCE));
+}
+
+#[test]
+fn lost_prepared_reply_ends_export_ack_lost_with_target_untouched() {
+    let fixture = Fixture::with_article();
+    let (old, sidecar) = previous_archive(&fixture);
+    let run = fixture.run("drop-prepared");
+    assert_eq!(
+        fs::read(&fixture.target).unwrap(),
+        old,
+        "target bytes changed"
+    );
+    assert_eq!(fs::read(fixture.sidecar()).unwrap(), sidecar);
+    run.result(21, "export_failed", Some("export_ack_lost"));
+    assert_eq!(fixture.checkpoint_since().as_deref(), Some(SINCE));
+    assert!(fixture.portfolio().pending_until_utc.is_some());
+    fixture.run("normal").result(0, "exported", None);
+}
+
+#[test]
+fn interrupt_before_publish_discards_the_prepared_archive() {
+    let fixture = Fixture::with_article();
+    let (old, sidecar) = previous_archive(&fixture);
+    let run = fixture.run("interrupt-prepared");
+    assert_eq!(
+        fs::read(&fixture.target).unwrap(),
+        old,
+        "target bytes changed"
+    );
+    assert_eq!(fs::read(fixture.sidecar()).unwrap(), sidecar);
+    run.result(20, "cycle_failed", Some("interrupted"));
+    assert_eq!(fixture.checkpoint_since().as_deref(), Some(SINCE));
 }

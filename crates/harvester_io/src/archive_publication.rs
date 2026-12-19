@@ -31,6 +31,7 @@ pub struct ArchivePublicationError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PublishStep {
+    Prepared,
     CleanedStaleTemps,
     SyncedNewArchive,
     CheckedTarget,

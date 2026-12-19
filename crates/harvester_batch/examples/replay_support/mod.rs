@@ -1030,6 +1030,7 @@ fn effect_kind(effect: &Effect) -> &'static str {
         Effect::ResetRunQuotas => "ResetRunQuotas",
         Effect::StopFinish { .. } => "StopFinish",
         Effect::ArchiveRequested { .. } => "ArchiveRequested",
+        Effect::PublishPreparedArchive { .. } => "PublishPreparedArchive",
         Effect::OpenArchiveDialog { .. } => "OpenArchiveDialog",
         Effect::ShowArchiveDialog { .. } => "ShowArchiveDialog",
         Effect::SaveResults { .. } => "SaveResults",

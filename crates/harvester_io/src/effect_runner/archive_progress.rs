@@ -1,9 +1,42 @@
 use super::ArchiveReceipts;
 use crate::archive_publication::{ArchivePublication, ArchivePublicationObserver, PublishStep};
+use harvester_core::{morning_archive::PreviousArchiveDisposition, Msg};
+use harvester_engine::{ArchiveWindow, PreparedArchive};
 use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
+
+/// Covers quiet work before the first file read and after the last progress message.
+pub(super) struct PreparationJob {
+    receipts: Arc<Mutex<ArchiveReceipts>>,
+    request_id: u64,
+}
+
+impl PreparationJob {
+    pub(super) fn start(receipts: Arc<Mutex<ArchiveReceipts>>, request_id: u64) -> Self {
+        receipts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .preparing = Some(request_id);
+        Self {
+            receipts,
+            request_id,
+        }
+    }
+}
+
+impl Drop for PreparationJob {
+    fn drop(&mut self) {
+        let mut receipts = self
+            .receipts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if receipts.preparing == Some(self.request_id) {
+            receipts.preparing = None;
+        }
+    }
+}
 
 pub(super) struct PublicationProgress {
     pub request_id: u64,
@@ -71,5 +104,46 @@ impl PublicationJob {
 impl Drop for PublicationJob {
     fn drop(&mut self) {
         self.update(|progress| progress.can_still_publish = false);
+    }
+}
+
+pub(super) struct PreparedPublication {
+    pub request_id: u64,
+    pub archive: PreparedArchive,
+    pub disposition: PreviousArchiveDisposition,
+    pub window: ArchiveWindow,
+}
+
+impl PreparedPublication {
+    pub(super) fn publish(self, job: PublicationJob) -> Msg {
+        let request_id = self.request_id;
+        let supersedes = |previous_start| {
+            self.window
+                .since_utc()
+                .zip(previous_start)
+                .is_some_and(|(since, previous)| since <= previous)
+        };
+        let result = self.archive.publish(|target, markdown| {
+            crate::archive_publication::publish_archive_observed(
+                target,
+                markdown.as_bytes(),
+                self.disposition,
+                |step, publication| job.observe(step, publication),
+            )
+        });
+        match result {
+            Ok((summary, publication)) => Msg::BatchArchivePublished {
+                request_id,
+                doc_count: summary.doc_count,
+                previous_kept: publication.previous_kept,
+                previous_superseded: supersedes(publication.previous_since_utc),
+            },
+            Err(error) => Msg::BatchArchivePublicationFailed {
+                request_id,
+                reason: error.to_string(),
+                previous_kept: error.previous_kept,
+                previous_superseded: supersedes(error.previous_since_utc),
+            },
+        }
     }
 }

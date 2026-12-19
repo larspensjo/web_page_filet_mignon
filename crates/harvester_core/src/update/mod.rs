@@ -411,6 +411,11 @@ pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
             request_id,
             submitted_at,
         } => morning::request(&mut state, request_id, submitted_at),
+        Msg::BatchArchivePrepared {
+            request_id,
+            doc_count,
+            unavailable,
+        } => morning::prepared(&mut state, request_id, doc_count, unavailable),
         Msg::BatchArchivePublished {
             request_id,
             doc_count,

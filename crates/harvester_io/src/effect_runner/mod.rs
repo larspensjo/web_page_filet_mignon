@@ -141,6 +141,9 @@ pub struct EffectRunner {
 
 #[derive(Default)]
 struct ArchiveReceipts {
+    // One morning request per runner. A stop or lost reply drops the unpublished bytes with it.
+    preparing: Option<u64>,
+    prepared: Option<archive_progress::PreparedPublication>,
     publication: Option<archive_progress::PublicationProgress>,
     record_save: Option<(u64, Result<(), String>)>,
 }
@@ -354,6 +357,14 @@ impl EffectRunner {
     ) -> Self {
         self.archive_publication_observer = Some(observer);
         self
+    }
+
+    pub fn archive_preparation_active(&self, request_id: u64) -> bool {
+        self.archive_receipts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .preparing
+            == Some(request_id)
     }
 
     /// The last completed step and whether the worker can still replace the target.

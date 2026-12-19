@@ -108,6 +108,7 @@ pub(super) fn finish_archive(
                 let progressed = matches!(
                     message,
                     Msg::ArchiveExportProgress { .. }
+                        | Msg::BatchArchivePrepared { .. }
                         | Msg::BatchArchivePublished { .. }
                         | Msg::BatchArchivePublicationFailed { .. }
                         | Msg::PortfolioRecordSaved { .. }
@@ -131,13 +132,16 @@ pub(super) fn finish_archive(
             .map_or((None, false), |(step_at, active)| (Some(step_at), active));
         let step_progressed = step_at.is_some() && step_at != last_publication_step_at;
         last_publication_step_at = step_at;
-        // Recovery must wait until the worker can no longer replace the target.
-        if (!channel_closed || can_still_publish)
+        // A quiet worker may still be preparing a reply or replacing the target.
+        let preparing = state.batch_archive_preparing();
+        let in_flight =
+            can_still_publish || preparing.is_some_and(|id| runner.archive_preparation_active(id));
+        if (!channel_closed || in_flight)
             && watchdog
                 .check(
                     Instant::now(),
                     received_progress || step_progressed,
-                    can_still_publish,
+                    in_flight,
                     || {
                         format!(
                             "waiting for archive or record acknowledgement target={}",
@@ -149,7 +153,20 @@ pub(super) fn finish_archive(
         {
             continue;
         }
-        if let Some((request_id, window)) = publication {
+        if let Some(request_id) = preparing {
+            acknowledgement_lost = true;
+            reduce_and_dispatch(
+                state,
+                Msg::BatchArchivePublicationFailed {
+                    request_id,
+                    reason: "archive preparation acknowledgement lost".into(),
+                    previous_kept: None,
+                    previous_superseded: false,
+                },
+                sink,
+                observer,
+            );
+        } else if let Some((request_id, window)) = publication {
             acknowledgement_lost = true;
             let message = recover_publication(runner, target, request_id, window);
             reduce_and_dispatch(state, message, sink, observer);

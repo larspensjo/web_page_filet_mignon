@@ -3150,3 +3150,19 @@ Change: Polling retries read errors and reports a typed registry outcome. The mo
 Lessons Learned: A zero-source scan can be intentional. The poll state needs the original loading outcome so each host can interpret a missing file using the configuration in effect at completion.
 Prevention: Tests cover both message orders, registry retries, the desktop warning, and a byte-exact morning result with the target, sidecar and checkpoint preserved.
 Refs: crates/harvester_io/src/source_loader.rs, crates/harvester_core/src/morning_archive.rs, crates/harvester_batch/tests/archive_out_contract.rs
+
+## 2026-12-19 - Account for missing articles before morning publication
+Type: Bug Fix
+Context: An untitled article could disappear without an omission, or leave an index-only archive that advanced the checkpoint.
+Change: Preparation reports selections with no document or promoted member. The reducer saves those omissions before publication and preserves the old archive and checkpoint when none survive.
+Lessons Learned: The target index proves which window was published but cannot reconstruct missing URLs. Recovery needs the omissions in the durable intent before the rename.
+Prevention: Compare target and sidecar bytes after an empty preparation and a lost preparation reply. Exercise a lost publication reply and restart after a failed completion save.
+Refs: crates/harvester_core/src/update/morning.rs, crates/harvester_engine/src/export.rs, crates/harvester_batch/tests/archive_out_contract.rs
+
+## 2026-12-19 - Keep locked articles eligible for the next morning
+Type: Bug Fix
+Context: A temporary read error could permanently exclude an article. Quiet preparation could also trigger a lost-reply failure while the worker was still running.
+Change: Retry morning reads except for missing files and invalid UTF-8. Fail the export if retries run out. Track preparation from dispatch through worker exit.
+Lessons Learned: A temporary lock gives no evidence that a document is missing. Progress messages alone cannot distinguish a slow worker from a lost reply.
+Prevention: Inject read errors and delays, hold a prepared reply past the watchdog deadline, and verify recovery when the worker exits without replying.
+Refs: crates/harvester_engine/src/export.rs, crates/harvester_io/src/effect_runner/archive_progress.rs, crates/harvester_batch/tests/archive_out_contract.rs

@@ -3,7 +3,7 @@ use crate::morning_archive::{
     morning_block_reason, resolve_window, target_key, BatchArchiveOutcome,
     BatchArchiveReason as Reason, BatchArchiveStatus as Status, BriefingCheckpoint,
     CheckpointWrite, ExternalArchiveTarget, FailedStage, GateFacts, LeftOutArticle,
-    PortfolioRecord, ResolvedWindow, TargetObservation,
+    PortfolioRecord, ResolvedWindow, TargetObservation, ARTICLE_UNAVAILABLE,
 };
 use crate::{AppState, Effect, PipelineStage, StartupInputOutcome};
 use chrono::{DateTime, Utc};
@@ -24,6 +24,7 @@ pub(crate) struct MorningArchive {
     window: Option<ResolvedWindow>,
     ready: bool,
     pending: Option<(u64, SavePurpose)>,
+    preparing: Option<(u64, BatchArchiveOutcome)>,
     publishing: Option<(u64, BatchArchiveOutcome)>,
     outcome: Option<BatchArchiveOutcome>,
     interrupted: bool,
@@ -59,6 +60,15 @@ impl AppState {
 
     pub fn batch_archive_previous_until_utc(&self) -> Option<DateTime<Utc>> {
         self.morning_archive.as_ref()?.previous_until_utc
+    }
+
+    /// Preparation alone cannot replace the target, even if its reply is lost.
+    pub fn batch_archive_preparing(&self) -> Option<u64> {
+        self.morning_archive
+            .as_ref()?
+            .preparing
+            .as_ref()
+            .map(|(id, _)| *id)
     }
 
     /// A worker acknowledgement is outstanding for this publication.
@@ -132,6 +142,7 @@ pub(super) fn configure(state: &mut AppState, target: PathBuf) -> Vec<Effect> {
         previous_until_utc: None,
         window: None,
         pending: None,
+        preparing: None,
         publishing: None,
         outcome: None,
         ready: false,
@@ -272,6 +283,10 @@ fn save_record(
     let save_id = state.allocate_next_briefing_checkpoint_save_id();
     let morning = state.morning_archive.as_mut().expect("configured morning");
     debug_assert!(morning.pending.is_none());
+    // Each intent becomes the basis for the following worker reply.
+    if matches!(purpose, SavePurpose::Intent { .. }) {
+        morning.window.as_mut().expect("ready window").record = record.clone();
+    }
     morning.pending = Some((save_id, purpose));
     Effect::SavePortfolioRecord {
         save_id,
@@ -337,22 +352,30 @@ pub(super) fn record_saved(
             } else {
                 None
             };
-            if let Some(reason) = blocked {
-                result.status = Status::CycleFailed;
-                result.reason = Some(reason);
-                result.left_out.clear();
-                morning.outcome = Some(result);
-            } else if !saved {
-                result.status = Status::ExportFailed;
-                result.reason = Some(Reason::RecordNotSaved);
-                result.left_out.clear();
-                morning.outcome = Some(result);
-            } else {
-                let Effect::ArchiveRequested { request_id, .. } = *request else {
-                    unreachable!()
+            if blocked.is_some() || !saved {
+                result.status = if blocked.is_some() {
+                    Status::CycleFailed
+                } else {
+                    Status::ExportFailed
                 };
-                morning.publishing = Some((request_id, result));
-                return archive::begin_export(state, request_id, true, *request);
+                result.reason = Some(blocked.unwrap_or(Reason::RecordNotSaved));
+                result.left_out.clear();
+                morning.outcome = Some(result);
+                if let Effect::PublishPreparedArchive { request_id } = *request {
+                    finish_without_publication(state, request_id);
+                }
+            } else {
+                match *request {
+                    Effect::ArchiveRequested { request_id, .. } => {
+                        morning.preparing = Some((request_id, result));
+                        return archive::begin_export(state, request_id, true, *request);
+                    }
+                    Effect::PublishPreparedArchive { request_id } => {
+                        morning.publishing = Some((request_id, result));
+                        return vec![*request];
+                    }
+                    _ => unreachable!(),
+                }
             }
         }
         (SavePurpose::Completion(mut result), saved) => {
@@ -400,6 +423,7 @@ pub(super) fn request(
     };
     if !morning.ready
         || morning.pending.is_some()
+        || morning.preparing.is_some()
         || morning.publishing.is_some()
         || morning.outcome.is_some()
         || state.archive_export_in_flight().is_some()
@@ -462,12 +486,7 @@ pub(super) fn request(
             title: article.source_title.clone(),
             reason,
         });
-        let fetched_utc = article.fetched_utc.as_deref().and_then(|date| {
-            DateTime::parse_from_rfc3339(date)
-                .map(|fetched| fetched.with_timezone(&Utc))
-                .ok()
-        });
-        omissions.insert(key, fetched_utc);
+        omissions.insert(key, omission_date(article.fetched_utc.as_deref()));
     }
     left_out.sort_unstable_by(|a, b| a.url.cmp(&b.url));
 
@@ -514,14 +533,6 @@ pub(super) fn request(
     record.pending_until_utc = Some(window.until_utc());
     record.pending_under_tracking = true;
     record.pending_left_out = omissions;
-    state
-        .morning_archive
-        .as_mut()
-        .unwrap()
-        .window
-        .as_mut()
-        .unwrap()
-        .record = record.clone();
     vec![save_record(
         state,
         record,
@@ -530,6 +541,89 @@ pub(super) fn request(
             request: Box::new(prepared),
             outcome: result,
         },
+    )]
+}
+
+fn omission_date(raw: Option<&str>) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(raw?)
+        .ok()
+        .map(|date| date.with_timezone(&Utc))
+}
+
+fn finish_without_publication(state: &mut AppState, request_id: u64) {
+    if state.finish_archive_export(request_id) {
+        state.set_archive_export_notice(None);
+    }
+}
+
+pub(super) fn prepared(
+    state: &mut AppState,
+    request_id: u64,
+    doc_count: usize,
+    unavailable: Vec<String>,
+) -> Vec<Effect> {
+    let Some(morning) = state.morning_archive.as_mut() else {
+        return Vec::new();
+    };
+    let Some((_, mut result)) = morning.preparing.take_if(|(id, _)| *id == request_id) else {
+        return Vec::new();
+    };
+    if morning.interrupted {
+        result.status = Status::CycleFailed;
+        result.reason = Some(Reason::Interrupted);
+        result.left_out.clear();
+        morning.outcome = Some(result);
+        finish_without_publication(state, request_id);
+        return Vec::new();
+    }
+
+    let target = morning.target.clone();
+    let mut record = morning
+        .window
+        .as_ref()
+        .expect("ready window")
+        .record
+        .clone();
+    for url in unavailable {
+        let article = state
+            .saved_results_for_url(&url)
+            .map(|entry| &entry.article);
+        let fetched = omission_date(article.and_then(|article| article.fetched_utc.as_deref()));
+        record
+            .pending_left_out
+            .insert(archive_url_key(&url), fetched);
+        engine_info!(
+            "[morning-archive] left_out target={} url={} reason={ARTICLE_UNAVAILABLE}",
+            target.display(),
+            url
+        );
+        result.left_out.push(LeftOutArticle {
+            url,
+            title: article.and_then(|article| article.source_title.clone()),
+            reason: ARTICLE_UNAVAILABLE.into(),
+        });
+    }
+    result.left_out.sort_unstable_by(|a, b| a.url.cmp(&b.url));
+
+    let purpose = if doc_count == 0 {
+        finish_without_publication(state, request_id);
+        record.pending_until_utc = None;
+        record.pending_under_tracking = false;
+        record.left_out.append(&mut record.pending_left_out);
+        result.status = Status::NothingNew;
+        result.window = None;
+        SavePurpose::NothingNew(result)
+    } else {
+        SavePurpose::Intent {
+            request: Box::new(Effect::PublishPreparedArchive { request_id }),
+            outcome: result,
+        }
+    };
+    vec![save_record(
+        state,
+        record,
+        CheckpointWrite::Unchanged,
+        purpose,
     )]
 }
 
@@ -543,14 +637,9 @@ pub(super) fn published(
     let Some(morning) = state.morning_archive.as_mut() else {
         return Vec::new();
     };
-    if !morning
-        .publishing
-        .as_ref()
-        .is_some_and(|(id, _)| *id == request_id)
-    {
+    let Some((_, mut result)) = morning.publishing.take_if(|(id, _)| *id == request_id) else {
         return Vec::new();
-    }
-    let (_, mut result) = morning.publishing.take().expect("matched publication");
+    };
     let window = result.window.expect("publication has a window");
     let path = morning.target.clone();
     result.path = Some(path.clone());
@@ -583,14 +672,13 @@ pub(super) fn publication_failed(
     let Some(morning) = state.morning_archive.as_mut() else {
         return Vec::new();
     };
-    if !morning
+    let Some((_, mut result)) = morning
         .publishing
-        .as_ref()
-        .is_some_and(|(id, _)| *id == request_id)
-    {
+        .take_if(|(id, _)| *id == request_id)
+        .or_else(|| morning.preparing.take_if(|(id, _)| *id == request_id))
+    else {
         return Vec::new();
-    }
-    let (_, mut result) = morning.publishing.take().expect("matched publication");
+    };
     result.status = Status::ExportFailed;
     result.reason = Some(Reason::ExportWriteFailed);
     result.left_out.clear();

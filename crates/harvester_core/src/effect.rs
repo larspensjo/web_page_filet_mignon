@@ -146,6 +146,9 @@ pub enum Effect {
         priority_snapshot: HashMap<String, u8>,
         folds: harvester_engine::ArchiveFoldReport,
     },
+    PublishPreparedArchive {
+        request_id: u64,
+    },
     OpenArchiveDialog {
         request_id: u64,
         article_count: usize,
