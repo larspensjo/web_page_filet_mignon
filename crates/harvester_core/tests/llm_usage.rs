@@ -159,6 +159,8 @@ fn quota_usage_snapshot_is_authoritative_and_model_usage_stays_separate() {
     let (state, _) = update(
         state,
         Msg::LlmQuotaUsageUpdated {
+            reset_generation: 0,
+            budget_exceeded: None,
             usage: LlmQuotaUsage {
                 calls: 7,
                 input_tokens: 700,

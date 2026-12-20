@@ -42,6 +42,58 @@ fn refused(reason: &str) -> LlmResultKind {
     }
 }
 
+fn budget_update() -> Msg {
+    Msg::LlmQuotaUsageUpdated {
+        reset_generation: 0,
+        usage: crate::LlmQuotaUsage {
+            calls: 1,
+            input_tokens: 10,
+            output_tokens: 20,
+            cost_microdollars: 27,
+        },
+        budget_exceeded: Some(harvester_engine::llm::RunBudgetExceeded::InputTokens),
+    }
+}
+
+#[test]
+fn budget_marker_halts_dispatch_without_an_owner() {
+    let (state, _) = start_summary_run(3, 1);
+    let (state, _) = deliver(state, 99_999, success_result("unowned"));
+    let (state, effects) = update(state, budget_update());
+    assert_eq!(state.model_dispatch_halt_kind(), Some("run_quota"));
+    assert_eq!(state.briefing().pending_count(), 0);
+    assert!(next_summary_request(&effects).is_none());
+    assert_eq!(state.view().llm_quota.used, 1);
+    assert_eq!(state.llm_quota().usage.cost_microdollars, 27);
+}
+
+#[test]
+fn budget_marker_does_not_replace_an_earlier_key_refusal() {
+    let (state, ids) = start_summary_run(2, 2);
+    let (state, _) = deliver(state, ids[0], refused("first refusal"));
+    let (state, _) = update(state, budget_update());
+    assert_eq!(state.model_dispatch_halt_reason(), Some("first refusal"));
+    assert_eq!(state.llm_quota().usage.cost_microdollars, 27);
+}
+
+#[test]
+fn results_in_flight_after_the_halt_are_kept() {
+    let (state, ids) = start_summary_run(2, 2);
+    let (state, _) = update(state, budget_update());
+    let (state, _) = deliver(state, ids[0], success_result("Crossing"));
+    assert_eq!(state.article_model_requests_in_flight(), 1);
+    let (state, effects) = deliver(state, ids[1], success_result("In flight"));
+    assert_eq!(state.briefing().completed_summary_count(), 2);
+    assert_eq!(state.briefing().failed_summary_count(), 0);
+    assert!(effects
+        .iter()
+        .any(|e| matches!(e, Effect::SaveResults { .. })));
+    assert_eq!(
+        state.run_completion_notice().unwrap().ai_stopped_message.as_deref(),
+        Some("AI budget for this run used up (quota exceeded: too many LLM input tokens this run). Start another run to process the rest.")
+    );
+}
+
 #[test]
 fn several_refusals_in_flight_set_one_halt_and_one_notice() {
     let (state, ids) = start_summary_run(5, 3);
@@ -284,6 +336,24 @@ fn run_budget_quota_exhausted_stops_run_with_run_limit_reason() {
     );
     assert_eq!(state.briefing().pending_count(), 0);
     assert_eq!(state.briefing().failed_summary_count(), 5);
+}
+
+#[test]
+fn stale_budget_marker_after_new_run_start_does_not_halt_dispatch() {
+    let (state, requests) = start_summary_run(1, 1);
+    let (state, _) = update(state, budget_update());
+    let (state, _) = deliver(state, requests[0], success_result("Crossing"));
+    assert_eq!(state.model_dispatch_halt_kind(), Some("run_quota"));
+
+    let (state, _) = start_triage_for_test(state, loaded_triage_articles(3));
+    assert!(state.model_dispatch_halt_reason().is_none());
+    assert_eq!(state.triage().pending_count(), 2);
+    // An unowned request finished before the worker processed the reset.
+    let (state, _) = update(state, budget_update());
+    assert!(state.model_dispatch_halt_reason().is_none());
+    assert_eq!(state.triage().pending_count(), 2);
+    assert_eq!(state.triage().failed_count(), 0);
+    assert_eq!(state.llm_quota().usage, crate::LlmQuotaUsage::default());
 }
 
 #[test]

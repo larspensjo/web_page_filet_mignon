@@ -201,6 +201,8 @@ mod tests {
         let (state, _) = harvester_core::update(
             AppState::new(),
             Msg::LlmQuotaUsageUpdated {
+                reset_generation: 0,
+                budget_exceeded: None,
                 usage: harvester_core::LlmQuotaUsage {
                     calls: 1,
                     cost_microdollars: 1_250_000,

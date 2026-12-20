@@ -1122,6 +1122,18 @@ fn assert_isolated_http_failure(mode: &str) {
 }
 
 #[test]
+fn morning_quota_halt_cost_includes_the_crossing_call() {
+    let fixture = Fixture::with_article();
+    let result = fixture
+        .run("cross-budget")
+        .result(20, "cycle_failed", Some("quota_halted"));
+    // Triage (400), summary (1,476) and the final score (2,250,008 microdollars).
+    assert_eq!(result["cost_usd"], 2.251884);
+    assert!(!fixture.target.exists());
+    assert_eq!(fixture.checkpoint_since().as_deref(), Some(SINCE));
+}
+
+#[test]
 fn quota_halted_reports_an_empty_omission_list() {
     let fixture = Fixture::with_article();
     let result = fixture

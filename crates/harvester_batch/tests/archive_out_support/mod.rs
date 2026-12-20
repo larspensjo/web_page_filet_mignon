@@ -572,6 +572,7 @@ impl ContractFixture for HostServices {
                     canned: routing_canned_provider(URL, 5),
                     fail_scoring: mode == "scoring-failure",
                     quota_halt: mode == "quota-halt",
+                    cross_budget_on_scoring: mode == "cross-budget",
                     refuse_key: mode == "refused-key",
                     invalid_triage: mode == "invalid-triage",
                     article_one_http_error: match mode.as_str() {
@@ -857,6 +858,7 @@ struct ContractProvider {
     canned: Arc<dyn LlmProvider>,
     fail_scoring: bool,
     quota_halt: bool,
+    cross_budget_on_scoring: bool,
     refuse_key: bool,
     invalid_triage: bool,
     article_one_http_error: Option<u16>,
@@ -900,7 +902,17 @@ impl LlmProvider for ContractProvider {
                 detail: "canned scoring failure".into(),
             });
         }
-        self.canned.complete(request).await
+        let response = self.canned.complete(request).await?;
+        if self.cross_budget_on_scoring && canned_prompt_kind(request) == "ArticleSignalCandidate" {
+            // Cross the default output limit on the last response, with no later refusal.
+            return Ok(LlmResponse::new(
+                response.content(),
+                openai_provider_kit::TokenUsage::new(10, 500_000),
+                response.model_id().clone(),
+                response.finish_reason(),
+            ));
+        }
+        Ok(response)
     }
 
     fn provider_name(&self) -> &str {

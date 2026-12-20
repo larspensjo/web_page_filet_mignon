@@ -1,5 +1,60 @@
-use harvester_engine::llm::{LlmQuotaTracker, LlmQuotas};
+use harvester_engine::llm::{LlmQuotaTracker, LlmQuotas, LlmUsageTotals};
 use harvester_engine::FailureKind;
+
+#[test]
+fn crossing_call_usage_is_recorded() {
+    for quotas in budget_limits() {
+        let mut tracker = LlmQuotaTracker::new(quotas);
+        tracker.reserve_call().unwrap();
+        assert!(tracker.record_call_usage(10, 20, 27).is_err());
+        assert_eq!(
+            tracker.totals(),
+            LlmUsageTotals {
+                calls: 1,
+                input_tokens: 10,
+                output_tokens: 20,
+                cost_microdollars: 27,
+            }
+        );
+    }
+}
+
+fn budget_limits() -> [LlmQuotas; 3] {
+    [
+        LlmQuotas {
+            max_input_tokens_per_run: Some(9),
+            ..Default::default()
+        },
+        LlmQuotas {
+            max_output_tokens_per_run: Some(19),
+            ..Default::default()
+        },
+        LlmQuotas {
+            max_cost_microdollars_per_run: Some(26),
+            ..Default::default()
+        },
+    ]
+}
+
+#[test]
+fn reserve_refuses_once_token_or_cost_is_over() {
+    for quotas in budget_limits() {
+        let mut tracker = LlmQuotaTracker::new(quotas);
+        tracker.reserve_call().unwrap();
+        tracker.record_call_usage(9, 19, 26).unwrap();
+        tracker
+            .reserve_call()
+            .expect("equality still allows a call");
+        let exceeded = tracker.record_call_usage(1, 1, 1).unwrap_err();
+        let paid = tracker.totals();
+        for _ in 0..2 {
+            assert_eq!(tracker.reserve_call().unwrap_err(), exceeded);
+            assert_eq!(tracker.totals(), paid);
+        }
+        tracker.reset_usage();
+        tracker.reserve_call().expect("a new run starts fresh");
+    }
+}
 
 #[test]
 fn default_call_limit_supports_large_summary_runs() {

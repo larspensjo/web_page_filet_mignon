@@ -47,7 +47,7 @@ pub use prompt_context::{
 };
 pub use provider::LlmProvider;
 pub use providers::OpenAiProvider;
-pub use quota::{LlmQuotaTracker, LlmQuotas, LlmUsageTotals};
+pub use quota::{LlmQuotaTracker, LlmQuotas, LlmUsageTotals, RunBudgetExceeded};
 pub use replay::{
     content_hash, load_replay_record, persist_replay_record, replay_filename_request_id,
     sanitize_replay_request_id, ReplayRecord, EMPTY_CLEAN_TEXT_HASH,

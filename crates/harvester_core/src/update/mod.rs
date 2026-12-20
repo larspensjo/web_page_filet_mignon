@@ -357,9 +357,20 @@ pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
             state.mark_dirty();
             Vec::new()
         }
-        Msg::LlmQuotaUsageUpdated { usage } => {
-            state.set_llm_quota_usage(usage);
-            state.mark_dirty();
+        Msg::LlmQuotaUsageUpdated {
+            reset_generation,
+            usage,
+            budget_exceeded,
+        } => {
+            // A previous run's snapshot can arrive while the worker's reset is queued.
+            if reset_generation == state.llm_quota_reset_generation {
+                state.set_llm_quota_usage(usage);
+                if let Some(limit) = budget_exceeded {
+                    let reason = harvester_engine::FailureKind::from(limit).to_string();
+                    state.halt_model_dispatch(crate::state::ModelDispatchHalt::RunQuota(reason));
+                }
+                state.mark_dirty();
+            }
             Vec::new()
         }
 

@@ -3166,3 +3166,11 @@ Change: Retry morning reads except for missing files and invalid UTF-8. Fail the
 Lessons Learned: A temporary lock gives no evidence that a document is missing. Progress messages alone cannot distinguish a slow worker from a lost reply.
 Prevention: Inject read errors and delays, hold a prepared reply past the watchdog deadline, and verify recovery when the worker exits without replying.
 Refs: crates/harvester_engine/src/export.rs, crates/harvester_io/src/effect_runner/archive_progress.rs, crates/harvester_batch/tests/archive_out_contract.rs
+
+## 2026-12-20 - Count and keep model responses that cross a run limit
+Type: Bug Fix
+Context: The worker discarded paid responses and understated the run's cost when a response exceeded a token or cost limit.
+Change: Charge completed calls before checking limits. Keep their results and refuse later reservations. Forward the usage and halt to the reducer before the completion can settle the run.
+Lessons Learned: The last response can cross a limit without any subsequent request to reveal the halt. Even ordered usage snapshots can arrive after the next run starts, so check their reset generation before applying totals or a halt.
+Prevention: Deliver an old halt marker while new articles are pending. Gate two mock responses independently, check replay and totals, and cross the limit on the morning run's final score. Verify the result reports the full cost and leaves the checkpoint unchanged.
+Refs: crates/harvester_engine/src/llm/quota.rs, crates/harvester_engine/tests/llm_handle.rs, crates/harvester_io/src/effect_runner/mod.rs, crates/harvester_core/src/update/tests/provider_alert_tests.rs, crates/harvester_batch/tests/archive_out_contract.rs

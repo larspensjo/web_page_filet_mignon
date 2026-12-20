@@ -374,7 +374,9 @@ pub struct AppState {
     model_dispatch_halt_reason: Option<llm::ModelDispatchHalt>,
     /// Session-scoped per-model token usage. Only CacheStatus::Miss runs are counted.
     llm_usage_by_model: BTreeMap<String, (u64, u64)>,
-    /// Authoritative session-scoped quota usage and configured limits.
+    /// Number of ResetRunQuotas effects emitted for the model worker.
+    pub(crate) llm_quota_reset_generation: u64,
+    /// Authoritative per-run quota usage and configured limits.
     llm_quota: crate::LlmQuotaState,
     job_list_mode: JobListMode,
     /// Host-observed time used by deterministic view projection. Hosts must
@@ -507,6 +509,7 @@ impl Default for AppState {
             last_llm_cap_change: None,
             model_dispatch_halt_reason: None,
             llm_usage_by_model: BTreeMap::new(),
+            llm_quota_reset_generation: 0,
             llm_quota: crate::LlmQuotaState::default(),
             job_list_mode: JobListMode::default(),
             last_observed_utc: None,

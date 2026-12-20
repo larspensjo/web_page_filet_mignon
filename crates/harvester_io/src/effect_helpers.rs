@@ -353,7 +353,13 @@ pub fn map_llm_event(event: LlmEvent) -> Msg {
                 metadata,
             }
         }
-        LlmEvent::UsageUpdated { usage } => Msg::LlmQuotaUsageUpdated {
+        LlmEvent::UsageUpdated {
+            reset_generation,
+            usage,
+            budget_exceeded,
+        } => Msg::LlmQuotaUsageUpdated {
+            reset_generation,
+            budget_exceeded,
             usage: LlmQuotaUsage {
                 calls: usage.calls,
                 input_tokens: usage.input_tokens,

@@ -112,6 +112,65 @@ fn keyless_and_keyed_default_model_maps_match() {
 }
 
 #[test]
+fn consecutive_completions_are_forwarded_even_when_the_worker_disconnects() {
+    let (events, receiver) = mpsc::channel();
+    let (messages, rx) = mpsc::channel();
+    for request_id in [1, 2] {
+        events
+            .send(LlmEvent::Completed {
+                request_id,
+                result: Err(LlmCompletionError::InputTooLarge { size: 2, limit: 1 }),
+            })
+            .unwrap();
+    }
+    drop(events);
+    super::forward_llm_events(
+        &std::sync::Mutex::new(receiver),
+        &messages,
+        &Default::default(),
+    );
+    for expected in [1, 2] {
+        assert!(
+            matches!(rx.try_recv(), Ok(Msg::LlmCompleted { request_id, .. }) if request_id == expected)
+        );
+    }
+}
+
+#[test]
+fn usage_reaches_the_host_before_the_completion_can_settle_the_run() {
+    use crate::host_bootstrap::{build_effect_runner_with_provider, HostLlmDefaults};
+    use harvester_engine::llm::{MockLlmProvider, ModelId, ProviderKind, DEFAULT_TRIAGE_MODEL};
+    let dir = tempdir().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let provider = std::sync::Arc::new(MockLlmProvider::new());
+    provider.queue_json_success(r#"{"category":"news","priority":3,"tags":[],"rationale":"ok"}"#);
+    let (runner, _) = build_effect_runner_with_provider(
+        &make_test_runtime_paths(dir.path()),
+        tx,
+        1,
+        &HostLlmDefaults {
+            default_model: ModelId::new(ProviderKind::OpenAi, DEFAULT_TRIAGE_MODEL),
+            session_id_prefix: "test-",
+        },
+        provider,
+        Box::new(NoOpPlatformHandler),
+        Box::new(NoOpRuntimePersistenceSink),
+        None,
+    );
+    runner.enqueue(vec![Effect::RequestLlmCompletion {
+        request_id: 1,
+        prompt_id: PromptId::ArticleTriage,
+        prompt_version: None,
+        input_content: "fixture".into(),
+        context: vec![],
+        extra_template_vars: vec![],
+    }]);
+    let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(next(), Msg::LlmQuotaUsageUpdated { usage, .. } if usage.calls == 1));
+    assert!(matches!(next(), Msg::LlmCompleted { request_id: 1, .. }));
+}
+
+#[test]
 fn rejected_model_effect_returns_a_terminal_completion() {
     let dir = tempdir().unwrap();
     let (mut runner, rx) = runner_with_receiver(dir.path());
@@ -963,7 +1022,10 @@ fn job_failure_warning_classification_keeps_expected_fetch_failures_in_info() {
 
 #[test]
 fn map_llm_event_usage_updated_dispatches_quota_usage() {
+    let budget_exceeded = Some(harvester_engine::llm::RunBudgetExceeded::Cost);
     let event = LlmEvent::UsageUpdated {
+        reset_generation: 3,
+        budget_exceeded,
         usage: harvester_engine::llm::LlmUsageTotals {
             calls: 37,
             input_tokens: 100,
@@ -977,6 +1039,8 @@ fn map_llm_event_usage_updated_dispatches_quota_usage() {
     assert_eq!(
         msg,
         Msg::LlmQuotaUsageUpdated {
+            reset_generation: 3,
+            budget_exceeded,
             usage: harvester_core::LlmQuotaUsage {
                 calls: 37,
                 input_tokens: 100,

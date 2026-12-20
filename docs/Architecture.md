@@ -535,8 +535,8 @@ their original request until it settles. A same-digest admission is refused.
 Successful summary sessions retain their cache
 identity so scoring can validate their provenance.
 
-The download engine caps each pipeline run at 500 started URLs, and the LLM worker caps
-each run's model usage (calls, input and output tokens, cost; `LlmQuotas`). Starting a
+The download engine caps each pipeline run at 500 started URLs. The LLM worker uses
+`LlmQuotas` to decide whether a run can start another model call. Starting a
 new run clears any model-dispatch halt and the displayed usage, then emits
 `ResetRunQuotas`, which resets both engine counters before the run's first request, so
 neither cap accumulates across runs in a long-lived app.
@@ -550,7 +550,21 @@ An unexpected deferral after a job starts settles the job and emits a warning
 effect with its ID and URL. The reducer keeps the URL out of pending intake
 because the fetch may have written a file.
 
-A model run-quota refusal halts article-model dispatch for the rest of the run.
+The worker reserves a call slot before sending a request. It refuses a reservation
+when the call count has reached its limit or a completed response has taken input
+tokens, output tokens or cost over a limit. A refusal spends nothing. The crossing
+response and other responses already in flight keep their slots, count once and
+go through normal validation and replay storage. Their usage can take the reported
+totals above the limits, including the morning result's `cost_usd`.
+
+The worker sends each completion and its usage snapshot together, in that order.
+The snapshot identifies the first token or cost limit exceeded until the next reset.
+The I/O bridge forwards usage to the reducer first so the final completion cannot
+settle the run or dispatch more work before the halt and cost are visible. The
+marker stops article-model dispatch until the next run starts, even when the
+response has no article owner. The worker and reducer each count quota resets,
+so the reducer ignores both usage and halt markers from an earlier generation.
+A refused reservation follows the existing call-count refusal path (`SessionBudget`).
 Provider credit exhaustion, an access refusal (HTTP 401 or 403) and three
 consecutive requests that exhaust their rate-limit retries also halt dispatch.
 A recovered success resets that consecutive-failure counter. The next interactive

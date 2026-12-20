@@ -33,6 +33,47 @@ fn truncate_url_for_log(url: &str) -> String {
     short
 }
 
+fn forward_llm_events(
+    receiver: &Mutex<mpsc::Receiver<harvester_engine::llm::LlmEvent>>,
+    llm_tx: &mpsc::Sender<Msg>,
+    timeline: &Mutex<crate::run_timeline::RunTimeline>,
+) {
+    // The worker sends adjacent completion/usage pairs, or usage alone
+    // on reset. Reduce usage first so the last completion cannot settle
+    // the run (or refill a slot) before its cost and halt are visible.
+    let mut pending_completion = None;
+    loop {
+        let event = {
+            let guard = receiver.lock().expect("LLM event receiver lock");
+            guard.recv()
+        };
+        let Ok(event) = event else { break };
+        let msg = map_llm_event(event);
+        let next_completion = if matches!(msg, Msg::LlmCompleted { .. }) {
+            timeline
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .llm_completed(&msg, Instant::now());
+            Some(msg)
+        } else {
+            if llm_tx.send(msg).is_err() {
+                break;
+            }
+            None
+        };
+        // A missing usage event must not discard the previous completion.
+        if let Some(completion) = pending_completion.take() {
+            if llm_tx.send(completion).is_err() {
+                break;
+            }
+        }
+        pending_completion = next_completion;
+    }
+    if let Some(completion) = pending_completion {
+        let _ = llm_tx.send(completion);
+    }
+}
+
 fn is_actionable_job_failure(kind: &FailureKind) -> bool {
     matches!(
         kind,
@@ -527,25 +568,7 @@ impl EffectRunner {
             let llm_tx = msg_tx.clone();
             let receiver = llm_handle.event_receiver();
             let timeline = Arc::clone(&self.timeline);
-            thread::spawn(move || loop {
-                let event = {
-                    let guard = receiver.lock().expect("LLM event receiver lock");
-                    guard.recv()
-                };
-                match event {
-                    Ok(llm_event) => {
-                        let msg = map_llm_event(llm_event);
-                        timeline
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .llm_completed(&msg, Instant::now());
-                        if llm_tx.send(msg).is_err() {
-                            break;
-                        }
-                    }
-                    Err(_) => break,
-                }
-            });
+            thread::spawn(move || forward_llm_events(&receiver, &llm_tx, &timeline));
         }
     }
 

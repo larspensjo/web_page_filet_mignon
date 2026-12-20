@@ -4,9 +4,10 @@ use tempfile::tempdir;
 
 use harvester_engine::llm::provider::LlmProvider;
 use harvester_engine::llm::{
-    BlockingMockProvider, FinishReason, LlmCommand, LlmCompletionCommand, LlmCompletionError,
-    LlmConfig, LlmError, LlmEvent, LlmHandle, LlmQuotas, LlmResponse, MockLlmProvider, ModelId,
-    PricingRegistry, PromptId, PromptRegistry, ProviderKind, TokenUsage,
+    load_replay_record, BlockingMockProvider, FinishReason, LlmCommand, LlmCompletionCommand,
+    LlmCompletionError, LlmConfig, LlmError, LlmEvent, LlmHandle, LlmQuotas, LlmRequest,
+    LlmResponse, LlmUsageTotals, MockLlmProvider, ModelId, PricingRegistry, PromptId,
+    PromptRegistry, ProviderKind, RunBudgetExceeded, TokenUsage, DEFAULT_TRIAGE_MODEL,
 };
 
 #[test]
@@ -159,7 +160,15 @@ fn llm_handle_emits_usage_update_after_completion() {
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("usage event");
     match second {
-        LlmEvent::UsageUpdated { usage } => assert_eq!(usage.calls, 1),
+        LlmEvent::UsageUpdated {
+            reset_generation,
+            usage,
+            budget_exceeded,
+        } => {
+            assert_eq!(reset_generation, 0);
+            assert_eq!(usage.calls, 1);
+            assert_eq!(budget_exceeded, None);
+        }
         LlmEvent::Completed { .. } => panic!("expected usage update after completion"),
     }
 }
@@ -406,6 +415,158 @@ fn valid_triage_response() -> LlmResponse {
         ModelId::new(ProviderKind::OpenAi, "mock"),
         FinishReason::Stop,
     )
+}
+
+fn paid_response() -> LlmResponse {
+    LlmResponse::new(
+        valid_triage_response().content(),
+        TokenUsage::new(10, 20),
+        ModelId::new(ProviderKind::OpenAi, DEFAULT_TRIAGE_MODEL),
+        FinishReason::Stop,
+    )
+}
+
+fn budget_worker(provider: Arc<dyn LlmProvider>, dir: &tempfile::TempDir) -> LlmHandle {
+    let mut config = make_config(provider, prompt_registry_arc(), dir);
+    config.default_model = paid_response().model_id().clone();
+    config.pricing = PricingRegistry::with_defaults();
+    config.quotas.max_input_tokens_per_run = Some(9);
+    config.max_concurrent_requests = 2;
+    LlmHandle::new(config)
+}
+
+fn next_worker_event(handle: &LlmHandle) -> LlmEvent {
+    handle
+        .event_receiver()
+        .lock()
+        .unwrap()
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("worker event")
+}
+
+fn assert_paid_usage(event: LlmEvent, calls: u64, responses: u64) {
+    let LlmEvent::UsageUpdated {
+        reset_generation: 0,
+        usage,
+        budget_exceeded,
+    } = event
+    else {
+        panic!("expected usage after completion");
+    };
+    assert_eq!(
+        usage,
+        LlmUsageTotals {
+            calls,
+            input_tokens: 10 * responses,
+            output_tokens: 20 * responses,
+            cost_microdollars: 27 * responses,
+        }
+    );
+    assert_eq!(budget_exceeded, Some(RunBudgetExceeded::InputTokens));
+}
+
+#[test]
+fn crossing_call_result_is_validated_stored_and_delivered() {
+    let dir = tempdir().unwrap();
+    let provider = Arc::new(MockLlmProvider::new());
+    provider.queue_response(Ok(paid_response()));
+    let handle = budget_worker(provider.clone(), &dir);
+    handle.send(make_triage_command(1)).unwrap();
+    let completion = next_worker_event(&handle);
+    assert_paid_usage(next_worker_event(&handle), 1, 1);
+    let LlmEvent::Completed {
+        request_id: 1,
+        result,
+    } = completion
+    else {
+        panic!("expected crossing completion");
+    };
+    let result = result.unwrap();
+    assert!(result.metadata.parse_ok);
+    assert_eq!(result.metadata.cost_microdollars, 27);
+    let path = std::fs::read_dir(dir.path().join("llm_results"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let replay = load_replay_record(&path).unwrap();
+    assert_eq!(
+        replay.validated_output,
+        Some(serde_json::from_str(&result.output_json).unwrap())
+    );
+    assert_eq!(replay.usage, paid_response().usage());
+    assert_eq!(replay.cost_microdollars, 27);
+
+    handle.send(make_triage_command(2)).unwrap();
+    assert!(matches!(
+        next_worker_event(&handle),
+        LlmEvent::Completed {
+            request_id: 2,
+            result: Err(LlmCompletionError::QuotaExhausted {
+                origin: harvester_engine::llm::QuotaOrigin::SessionBudget,
+                failure_metadata: None,
+                ..
+            })
+        }
+    ));
+    assert_paid_usage(next_worker_event(&handle), 1, 1);
+    assert_eq!(provider.recorded_requests().len(), 1);
+    handle.drain_and_stop();
+}
+
+struct GatedProvider {
+    started: std::sync::mpsc::Sender<()>,
+    gate: tokio::sync::Semaphore,
+}
+
+#[async_trait::async_trait]
+impl LlmProvider for GatedProvider {
+    async fn complete(&self, _: &LlmRequest) -> Result<LlmResponse, LlmError> {
+        self.started.send(()).unwrap();
+        self.gate.acquire().await.unwrap().forget();
+        Ok(paid_response())
+    }
+
+    fn provider_name(&self) -> &str {
+        "gated"
+    }
+}
+
+#[test]
+fn second_in_flight_completion_after_crossing_is_counted_and_kept() {
+    let dir = tempdir().unwrap();
+    let (started, rx) = std::sync::mpsc::channel();
+    let provider = Arc::new(GatedProvider {
+        started,
+        gate: tokio::sync::Semaphore::new(0),
+    });
+    let handle = budget_worker(provider.clone(), &dir);
+    for id in 1..=2 {
+        handle.send(make_triage_command(id)).unwrap();
+        rx.recv_timeout(std::time::Duration::from_secs(5))
+            .expect("in flight");
+    }
+    let mut ids = Vec::new();
+    for responses in 1..=2 {
+        provider.gate.add_permits(1);
+        let completion = next_worker_event(&handle);
+        assert_paid_usage(next_worker_event(&handle), 2, responses);
+        let LlmEvent::Completed { request_id, result } = completion else {
+            panic!("expected completion");
+        };
+        assert_eq!(result.unwrap().metadata.cost_microdollars, 27);
+        ids.push(request_id);
+    }
+    ids.sort_unstable();
+    assert_eq!(ids, [1, 2]);
+    assert_eq!(
+        std::fs::read_dir(dir.path().join("llm_results"))
+            .unwrap()
+            .count(),
+        2
+    );
+    handle.drain_and_stop();
 }
 
 #[test]

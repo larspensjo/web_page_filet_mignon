@@ -571,3 +571,8 @@ Consequences: Refines 2026-09-29 "Source registry entries of unknown or removed 
 Decision: A selected article that ends with no document in the archive shall be left out and named like a failed article; a morning run in which no selected article has a document shall publish nothing, keep the previous archive and checkpoint, and report `nothing_new`. Never advance the morning checkpoint past an article that was neither published nor named as left out.
 Context: An article with a missing title passed selection, was skipped at export, and the run published an empty archive and advanced the checkpoint; with other articles present it vanished unnamed.
 Consequences: Refines 2026-11-27 "Failed articles never hold back the morning archive"; that entry is not edited.
+
+## 2026-12-20 - A run's model limit stops new requests; completed calls are always counted
+Decision: A run's model token and cost limits shall stop new requests once crossed; the call that crosses a limit and calls already in flight shall be counted and their results kept. Never leave a completed, paid call out of a run's reported usage.
+Context: The call that crossed a limit, and calls in flight after it, were paid for but neither counted nor kept, so reported cost was too low and the next run paid again.
+Consequences: Refines 2026-10-30 "LLM quotas apply per pipeline run, and a halted run says so": recorded usage can exceed a limit by the calls in flight. That entry is not edited.

@@ -185,8 +185,14 @@ pub enum Msg {
     },
     /// Startup/effect boundary configured session LLM quota limits.
     LlmQuotaConfigured { limits: crate::LlmQuotaLimits },
-    /// Authoritative session LLM quota usage snapshot from the worker.
-    LlmQuotaUsageUpdated { usage: crate::LlmQuotaUsage },
+    /// Authoritative run usage and any metered limit exceeded by the worker.
+    LlmQuotaUsageUpdated {
+        #[serde(default)]
+        reset_generation: u64,
+        usage: crate::LlmQuotaUsage,
+        #[serde(default)]
+        budget_exceeded: Option<harvester_engine::llm::RunBudgetExceeded>,
+    },
     /// The poll found the source list missing or unreadable and polled nothing.
     /// Sent before `PollStarted`; the reducer decides what the problem means.
     SourceRegistryProblem { path: PathBuf, problem: crate::SourceRegistryProblem },

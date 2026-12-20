@@ -125,6 +125,7 @@ impl AppState {
     /// A new run starts with a fresh model budget, so every earlier halt and
     /// the previous run's usage are cleared before its first dispatch.
     pub(crate) fn reset_run_model_budget(&mut self) {
+        self.llm_quota_reset_generation += 1;
         if self.model_dispatch_halt_reason.take().is_some() {
             self.note_unfinished_global_inputs_changed();
         }

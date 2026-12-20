@@ -1,6 +1,6 @@
 # Plan: runs that report success when they shouldn't (source review findings 5, 7, 8 and 11)
 
-**Status: revision 2, reviewed draft (2026-12-19). Phase 1 fully green (2026-12-19). Decisions 1 and 2 settled (a); decision 3 open. Phase 2 fully green (2026-12-19). Phase 3 blocked on decision 3.** Written from `main` at `52bc94a`. The source
+**Status: revision 2, reviewed draft (2026-12-19). Phase 1 fully green (2026-12-19). Decisions 1, 2 and 3 settled. Phase 2 fully green (2026-12-19). Phase 3 fully green (2026-12-20). Phase 4 waits for its go.** Written from `main` at `52bc94a`. The source
 is `docs/SourceReview.md` (12 December, `3b6f79b`), findings 5, 7, 8 and 11. Each path was re-traced
 against `52bc94a`; none was changed by Plan.DataLossGuards or Plan.SilentWorkLoss. Revision 2
 applies all eleven findings of the same-day plan review (see "Revision log").
@@ -286,7 +286,7 @@ log line may keep whole-state totals, labelled as such.
      `no_articles_available` and record nothing as left out. The run fails every morning until the
      files are fixed.
    - The token is neutral because the exporter cannot tell an unparseable file from a missing one.
-3. **Model budget (Phase 3).** Open: Lars left it open on 2026-12-19. Approve that a run's model limit stops new requests, while the call
+3. **Model budget (Phase 3).** **Settled 2026-12-20: Lars approved it and the Phase 3 entry text ("approved.", 06:17).** Approve that a run's model limit stops new requests, while the call
    that crosses it and calls already in flight are counted and kept. Recorded spend can then pass
    the limit by those calls. This refines 2026-10-30, which says a run cannot exceed its limits.
 4. **Three Decision Log entries**, texts below. Phase 4 needs none.
@@ -307,7 +307,7 @@ log line may keep whole-state totals, labelled as such.
 
 ### Entry for Phase 3
 
-> **2026-12-19 - A run's model limit stops new requests; completed calls are always counted**
+> **2026-12-20 - A run's model limit stops new requests; completed calls are always counted**
 > Decision: A run's model token and cost limits shall stop new requests once crossed; the call that crosses a limit and calls already in flight shall be counted and their results kept. Never leave a completed, paid call out of a run's reported usage.
 > Context: The call that crossed a limit, and calls in flight after it, were paid for but neither counted nor kept, so reported cost was too low and the next run paid again.
 > Consequences: Refines 2026-10-30 "LLM quotas apply per pipeline run, and a halted run says so": recorded usage can exceed a limit by the calls in flight. That entry is not edited.
@@ -437,6 +437,31 @@ but the quiet-window run is required before calling the phase green.
 Docs: Architecture (model budget), EngineeringDiary, DecisionLog entry for Phase 3. No result-line
 format change; `cost_usd` becomes accurate.
 
+**2026-12-20 implementation note.** The worker charges and keeps the crossing and in-flight
+responses, remembers the first exceeded limit and refuses later reservations. It sends each
+completion followed by its usage update as an adjacent pair. The I/O bridge forwards usage
+first so the final completion cannot settle the run before the halt and cost arrive. An extra
+I/O test covers that ordering. The worker stamps each update with its quota reset generation.
+The reducer counts the resets it requests and ignores earlier totals and halt markers so a late
+update cannot charge or stop a new run. The morning contract crosses the limit on the final score.
+
+**2026-12-20 verification note.** Implemented by Codex GPT-6.3-Astra; reviewed by a separate Claude
+Opus 5.5 agent, which approved after fixes (one should-fix, four nits; nothing blocking). Codex
+made the corrections: the reset generation above (a late "budget reached" update from the
+previous run could halt a new desktop run and fail its articles; new test
+`stale_budget_marker_after_new_run_start_does_not_halt_dispatch`, failed before the fix); the I/O
+bridge no longer drops a held completion when two arrive in a row or the worker disconnects; one
+test reordered to production order; docs. The primary checked the generation guard (state and
+worker are created once per process, so the counters cannot drift) and added the third Unknowns
+line. The review confirmed every completed call is counted once and that the morning contract's
+$2.25 is the mock's large final score, not a double count. On the final tree: `cargo test
+--workspace` without the seven timing tests, 06:54-06:55, 1,817 passed, 0 failed, 1 ignored; both
+clippy checks, `cargo fmt --check` and `git diff --check` clean. Timing tests, run once when the
+machine had been quiet for a minute (07:13:51, CPU 3 %): `cargo test -p harvester_ui_bridge`
+07:13-07:15, all six `host_drain_cost` tests and
+`driver_flushes_the_trailing_snapshot_without_another_message` passed; no budget changed, no rerun.
+No desktop format change, so no IPC probe. **Phase 3 is fully green.**
+
 ### Phase 4: a plain batch's outcome and summary describe only this run (PB1-PB5)
 
 Tests:
@@ -472,6 +497,15 @@ Docs: README (summary wording), EngineeringDiary.
   was not read.
 - How often any of these four happened in real runs. The review reproduced them only in controlled
   examples.
+- Existing behaviour outside Phase 3: if replay storage fails, the call counts but the worker
+  reports `PersistenceFailed` and discards the result, so the next run pays again.
+- Existing behaviour outside Phase 3: if shutdown times out (`wait_for_inflight_tasks` then
+  `shutdown_timeout`), a call can finish at the provider without being counted.
+- Existing behaviour, narrowed but not closed by Phase 3: on the desktop, a call from the previous
+  run that finishes after a new run starts but before the worker has processed its reset is
+  counted in the previous run's totals, which the reset then clears. The new run is neither
+  charged nor halted by it, but the call appears in neither run's usage. A morning run starts in
+  a fresh process and is not affected.
 
 ## Out of scope
 

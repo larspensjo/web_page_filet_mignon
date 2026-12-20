@@ -17,7 +17,7 @@ use crate::llm::{
         is_draft_version, render_template, PromptId, PromptRegistry, PromptTemplateOwned,
         PromptVersion, TemplateVars,
     },
-    quota::{LlmQuotaTracker, LlmQuotas, LlmUsageTotals},
+    quota::{LlmQuotaTracker, LlmQuotas, LlmUsageTotals, RunBudgetExceeded},
     replay::{content_hash, persist_replay_record, ReplayRecord},
     run_metadata::{CacheStatus, LlmFailureMetadata, LlmRunMetadata, LlmRunMetadataInit},
     types::{ChatMessage, ChatRole, LlmError, LlmRequest, ModelId, ProviderKind},
@@ -304,7 +304,9 @@ pub enum LlmEvent {
         result: Result<LlmCompletionResult, LlmCompletionError>,
     },
     UsageUpdated {
+        reset_generation: u64,
         usage: LlmUsageTotals,
+        budget_exceeded: Option<RunBudgetExceeded>,
     },
 }
 
@@ -314,16 +316,19 @@ fn send_llm_completed(
     result: Result<LlmCompletionResult, LlmCompletionError>,
     quota_tracker: &Mutex<LlmQuotaTracker>,
 ) {
+    // Keep each pair adjacent and send snapshots in tracker order, even when
+    // several requests finish together. The I/O bridge relies on this pairing.
+    let tracker = quota_tracker.lock().unwrap();
     let _ = event_tx.send(LlmEvent::Completed { request_id, result });
-    send_llm_usage_update(event_tx, quota_tracker);
+    send_llm_usage_update(event_tx, &tracker);
 }
 
-fn send_llm_usage_update(
-    event_tx: &mpsc::Sender<LlmEvent>,
-    quota_tracker: &Mutex<LlmQuotaTracker>,
-) {
-    let usage = quota_tracker.lock().unwrap().totals();
-    let _ = event_tx.send(LlmEvent::UsageUpdated { usage });
+fn send_llm_usage_update(event_tx: &mpsc::Sender<LlmEvent>, tracker: &LlmQuotaTracker) {
+    let _ = event_tx.send(LlmEvent::UsageUpdated {
+        reset_generation: tracker.reset_generation,
+        usage: tracker.totals(),
+        budget_exceeded: tracker.budget_exceeded(),
+    });
 }
 
 fn worker_loop(
@@ -349,9 +354,10 @@ fn worker_loop(
                 let _ = response_tx.send(totals);
             }
             LlmCommand::ResetUsage => {
-                quota_tracker.lock().unwrap().reset_usage();
+                let mut tracker = quota_tracker.lock().unwrap();
+                tracker.reset_usage();
+                send_llm_usage_update(&event_tx, &tracker);
                 engine_info!("[model-budget] run usage reset");
-                send_llm_usage_update(&event_tx, &quota_tracker);
             }
             LlmCommand::Complete(_) => {
                 // Acquire a semaphore permit synchronously, bounding concurrency.
@@ -597,34 +603,11 @@ async fn handle_completion_concurrent(
         if let Err(failure) =
             tracker.record_call_usage(usage.input_tokens as u64, usage.output_tokens as u64, cost)
         {
-            // Release the pre-reserved call slot since we're rejecting this result.
-            tracker.release_call();
-            drop(tracker);
             engine_warn!(
-                "[llm-quota] request_id={} rejected=post-call reason={}",
+                "[llm-quota] request_id={} budget exceeded, keeping response reason={}",
                 request_id,
                 failure
             );
-            let failure_metadata = LlmFailureMetadata {
-                rate_limit_retries,
-                prompt_id,
-                prompt_version: version,
-                resolved_model: Some(response.model_id().model_name().to_string()),
-                input_bytes,
-                wall_ms: Some(wall_ms),
-                timestamp_utc: timestamp_utc.clone(),
-            };
-            send_llm_completed(
-                event_tx,
-                request_id,
-                Err(LlmCompletionError::QuotaExhausted {
-                    description: failure.to_string(),
-                    origin: QuotaOrigin::SessionBudget,
-                    failure_metadata: Some(failure_metadata),
-                }),
-                quota_tracker,
-            );
-            return;
         }
         let totals = tracker.totals();
         engine_info!(
@@ -1112,10 +1095,15 @@ mod tests {
                     ));
                     assert!(completions.insert(request_id));
                 }
-                LlmEvent::UsageUpdated { usage } => {
+                LlmEvent::UsageUpdated {
+                    reset_generation: 0,
+                    usage,
+                    budget_exceeded: None,
+                } => {
                     assert_eq!(usage.calls, 0);
                     usage_updates += 1;
                 }
+                LlmEvent::UsageUpdated { .. } => panic!("call count is a pre-call limit"),
             }
         }
         assert_eq!(completions.len(), 10);
@@ -1166,19 +1154,31 @@ mod tests {
 
         complete(1);
         assert!(completion_succeeded(1));
-        handle.reset_usage();
-        loop {
-            if let LlmEvent::UsageUpdated { usage } = next_event() {
-                if usage.calls == 0 {
-                    break;
-                }
+        assert!(matches!(
+            next_event(),
+            LlmEvent::UsageUpdated {
+                reset_generation: 0,
+                ..
             }
-        }
+        ));
+        handle.reset_usage();
+        assert!(matches!(next_event(), LlmEvent::UsageUpdated {
+            reset_generation: 1,
+            usage,
+            budget_exceeded: None,
+        } if usage.calls == 0));
         complete(2);
         assert!(
             completion_succeeded(2),
             "the second call must use the new run's allowance"
         );
+        assert!(matches!(
+            next_event(),
+            LlmEvent::UsageUpdated {
+                reset_generation: 1,
+                ..
+            }
+        ));
         handle.drain_and_stop();
     }
 
