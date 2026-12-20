@@ -3,7 +3,7 @@ use super::CycleStartWorkReporter;
 use crate::no_progress::{pipeline_operation, NoProgressWatchdog, NO_PROGRESS_TIMEOUT};
 use chrono::Utc;
 use engine_logging::{engine_debug, engine_info};
-use harvester_core::{update, AppState, BatchObservation, Msg};
+use harvester_core::{update, AppState, Msg, RunProgress};
 use harvester_io::host_bootstrap::pump_pre_triage_refresh;
 #[cfg(test)]
 use harvester_io::EffectRunner;
@@ -75,10 +75,16 @@ pub(super) fn should_settle_cycle(status: harvester_core::BatchStatus) -> bool {
     matches!(status, harvester_core::BatchStatus::Settled)
 }
 
-/// Classifies the outcome of a completed cycle based on observation metrics.
-pub(super) fn classify_cycle_outcome(obs: &BatchObservation) -> CycleOutcome {
-    let has_failures = obs.jobs_failed > 0 || obs.triage_failed > 0;
-    let has_successes = obs.jobs_done > 0 || obs.triage_completed > 0;
+pub(super) fn classify_cycle_outcome(progress: Option<&RunProgress>) -> CycleOutcome {
+    let counts = super::reporting::CycleCounts::from_progress(progress);
+    let stages = [
+        counts.downloads,
+        counts.triage,
+        counts.summaries,
+        counts.signals,
+    ];
+    let has_failures = stages.iter().any(|stage| stage.failed > 0);
+    let has_successes = stages.iter().any(|stage| stage.success > 0);
 
     match (has_successes, has_failures) {
         (true, false) => CycleOutcome::Success,
@@ -326,7 +332,8 @@ pub(super) fn run_dispatch_loop_with_state_observer(
         shutdown_flag,
         options,
         progress,
-    )
+    )?;
+    Ok(classify_cycle_outcome(state.run_progress()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -338,7 +345,7 @@ fn run_dispatch_loop_with_sink_inner(
     shutdown_flag: &Arc<AtomicBool>,
     options: DispatchLoopOptions,
     mut progress: Option<&mut LiveSystemBatchProgress>,
-) -> Result<CycleOutcome, DispatchError> {
+) -> Result<(), DispatchError> {
     let timeout = options.receive_timeout;
     let mut iterations = 0;
     let mut last_tick = Instant::now();
@@ -367,7 +374,7 @@ fn run_dispatch_loop_with_sink_inner(
                 p.paint(state, state.llm_quota().usage.cost_microdollars, true);
             }
             if !options.drain_on_interrupt || !state.stop_finish_button_state().is_enabled() {
-                return Ok(classify_cycle_outcome(&state.batch_observation()));
+                return Ok(());
             }
             stopping = true;
             #[cfg(test)]
@@ -469,18 +476,17 @@ fn run_dispatch_loop_with_sink_inner(
         if let Some(p) = progress.as_deref_mut() {
             p.paint(state, state.llm_quota().usage.cost_microdollars, false);
         }
-        let obs = state.batch_observation();
-
         if should_settle_cycle(state.batch_status()) {
+            let obs = state.batch_observation();
             engine_info!(
-                "[batch] Cycle settled after {} iterations: jobs={}/{}, triage={}/{}",
+                "[batch] Cycle settled after {} iterations: whole-state totals jobs={}/{}, triage={}/{}",
                 iterations,
                 obs.jobs_done,
                 obs.jobs_total,
                 obs.triage_completed,
                 obs.triage_total
             );
-            return Ok(classify_cycle_outcome(&obs));
+            return Ok(());
         }
         watchdog
             .check(

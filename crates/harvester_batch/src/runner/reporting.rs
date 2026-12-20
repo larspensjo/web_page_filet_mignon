@@ -1,17 +1,40 @@
-use harvester_core::{BatchObservation, RunProgress, UnfinishedWork};
+use harvester_core::{PipelineStage, RunProgress, UnfinishedWork};
 use std::time::Duration;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Default)]
+pub(super) struct StageCounts {
+    pub(super) success: u32,
+    pub(super) failed: u32,
+}
+
+#[derive(Default)]
 pub(super) struct CycleCounts {
-    pub(super) new_jobs: usize,
-    pub(super) jobs_done: usize,
-    pub(super) jobs_failed: usize,
-    pub(super) triage_completed: usize,
-    pub(super) triage_failed: usize,
-    pub(super) summary_completed: usize,
-    pub(super) summary_failed: usize,
-    pub(super) imports_completed: usize,
-    pub(super) imports_failed: usize,
+    pub(super) downloads: StageCounts,
+    pub(super) triage: StageCounts,
+    pub(super) summaries: StageCounts,
+    pub(super) signals: StageCounts,
+}
+
+impl CycleCounts {
+    pub(super) fn from_progress(progress: Option<&RunProgress>) -> Self {
+        let Some(run) = progress else {
+            return Self::default();
+        };
+        let counts = |stage| {
+            let record = run.stage(stage);
+            StageCounts {
+                // Reused items are also counted as completed; downloads never have any.
+                success: record.completed.saturating_sub(record.reused),
+                failed: record.failed,
+            }
+        };
+        Self {
+            downloads: counts(PipelineStage::DownloadingArticles),
+            triage: counts(PipelineStage::Triaging),
+            summaries: counts(PipelineStage::Summarizing),
+            signals: counts(PipelineStage::ScoringSignals),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -88,57 +111,46 @@ fn format_poll_summary(stats: &[harvester_core::SourcePollStat]) -> Option<Strin
     })
 }
 
-/// Prints the final summary when batch runner exits.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn print_final_summary(
-    total_cycles: usize,
-    observation: &BatchObservation,
-    total_new_articles: usize,
-    total_triaged: usize,
-    total_summarized: usize,
+    queued_urls: usize,
     elapsed: Duration,
-    run_progress: Option<&RunProgress>,
+    progress: Option<&RunProgress>,
 ) {
     println!(
         "{}",
-        format_final_summary(
-            total_cycles,
-            observation,
-            total_new_articles,
-            total_triaged,
-            total_summarized,
-            elapsed,
-            run_progress,
-        )
+        format_final_summary(1, queued_urls, elapsed, progress)
     );
 }
 
-fn format_final_summary(
+pub(super) fn format_final_summary(
     total_cycles: usize,
-    observation: &BatchObservation,
-    total_new_articles: usize,
-    total_triaged: usize,
-    total_summarized: usize,
+    queued_urls: usize,
     elapsed: Duration,
     run_progress: Option<&RunProgress>,
 ) -> String {
     let elapsed = format_summary_elapsed(elapsed);
+    let CycleCounts {
+        downloads,
+        triage,
+        summaries,
+        signals,
+    } = CycleCounts::from_progress(run_progress);
     let stages = format!(
         "intake_success={} intake_failed={} intake_deferred={} triage_success={} triage_failed={} summaries_success={} summaries_failed={} signals_success={} signals_failed={} elapsed={}",
-        observation.jobs_done,
-        observation.jobs_failed,
-        observation.jobs_deferred,
-        observation.triage_completed,
-        observation.triage_failed,
-        observation.summary_completed,
-        observation.summary_failed,
-        observation.signal_completed,
-        observation.signal_failed,
+        downloads.success,
+        downloads.failed,
+        run_progress.map_or(0, RunProgress::downloads_deferred),
+        triage.success,
+        triage.failed,
+        summaries.success,
+        summaries.failed,
+        signals.success,
+        signals.failed,
         elapsed,
     );
     let mut summary = format!(
-        "\n-- Batch complete: {} cycles, {} new articles, {} triaged, {} summarized --\n{}",
-        total_cycles, total_new_articles, total_triaged, total_summarized, stages
+        "\n-- Batch complete: {} cycles, {} queued URLs, {} triaged, {} summarized --\n{}",
+        total_cycles, queued_urls, triage.success, summaries.success, stages
     );
     if let Some(message) = run_progress.and_then(RunProgress::download_deferral_message) {
         summary.push('\n');
@@ -168,7 +180,7 @@ pub(super) fn format_startup_notice(mode_label: &str) -> String {
 mod tests {
     use super::*;
     use crate::progress::format_cost as microdollars_to_display;
-    use harvester_core::{CompletedJobSnapshot, SessionState, SourcePollStat};
+    use harvester_core::{BatchObservation, CompletedJobSnapshot, SessionState, SourcePollStat};
     use harvester_engine::{llm::PromptId, SourceId, SourceKind};
     use std::collections::HashMap;
 
@@ -467,15 +479,7 @@ mod tests {
         let (state, _) = harvester_core::update(state, harvester_core::Msg::UrlsSubmitted);
         let (state, _) =
             harvester_core::update(state, harvester_core::Msg::JobDeferred { job_id: 1 });
-        let summary = format_final_summary(
-            1,
-            &state.batch_observation(),
-            1,
-            0,
-            0,
-            Duration::ZERO,
-            state.run_progress(),
-        );
+        let summary = format_final_summary(1, 1, Duration::ZERO, state.run_progress());
         assert!(summary.contains("intake_deferred=1"), "{summary}");
         assert!(
             summary.contains(
@@ -487,15 +491,7 @@ mod tests {
 
     #[test]
     fn ordinary_final_summary_retains_cycle_wording() {
-        let summary = format_final_summary(
-            7,
-            &observation_with_totals(2, 2, 0, 1, 0, 1, 0),
-            2,
-            1,
-            1,
-            Duration::from_secs(136),
-            None,
-        );
+        let summary = format_final_summary(7, 2, Duration::from_secs(136), None);
 
         assert!(summary.contains("Batch complete: 7 cycles"));
     }

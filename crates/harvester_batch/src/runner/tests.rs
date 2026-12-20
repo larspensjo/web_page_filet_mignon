@@ -2,7 +2,7 @@ use super::dispatch_loop::{classify_cycle_outcome, should_settle_cycle, truncate
 use super::*;
 use crate::cli::{Args, CheckpointCommand};
 use harvester_core::signal_candidate::DEFAULT_SELECTION_THRESHOLD;
-use harvester_core::{AppState, BatchObservation, Msg};
+use harvester_core::{AppState, Msg};
 use harvester_engine::llm::prompt::PromptId;
 use harvester_engine::llm::{
     prompts::register_defaults, LlmConfig, LlmQuotas, ModelId, PricingRegistry, PromptRegistry,
@@ -164,6 +164,161 @@ fn fake_full_cycle_runner(
     (state, runner, mock, msg_tx, msg_rx)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum History {
+    Empty,
+    Restored,
+    Triaged,
+}
+
+fn plain_cycle(history: History, successes: usize, failures: usize) -> (AppState, i32) {
+    use harvester_core::{Effect, JobResultKind};
+    use harvester_engine::{SourceId, SourceKind};
+
+    engine_logging::initialize_for_tests();
+    let dir = TempDir::new().unwrap();
+    let (mut state, runner, mock, tx, rx) = fake_full_cycle_runner(&dir, &test_loaded_article(1));
+    let shutdown = Arc::new(AtomicBool::new(false));
+    if history == History::Empty {
+        state = AppState::new();
+    } else if history == History::Triaged {
+        mock.queue_json_success(
+            r#"{"category":"news","priority":1,"tags":[],"rationale":"Low priority fixture."}"#,
+        );
+        dispatch_cycle_with_sink(
+            &mut state,
+            &tx,
+            &rx,
+            &mut |effects| runner.enqueue(effects),
+            &mut |_, _| {},
+            &shutdown,
+            None,
+        )
+        .unwrap();
+        assert_eq!(mock.recorded_requests().len(), 1);
+    }
+    let mut sink = |effects: Vec<Effect>| {
+        for effect in effects {
+            match effect {
+                Effect::PollAllSources => {
+                    tx.send(Msg::PollStarted { total: 1 }).unwrap();
+                    tx.send(Msg::SourcePollCompleted {
+                        source_id: SourceId::new("fixture").unwrap(),
+                        urls: (0..successes)
+                            .map(|i| format!("https://example.invalid/ok-{i}"))
+                            .chain(
+                                (0..failures).map(|i| format!("https://example.invalid/fail-{i}")),
+                            )
+                            .collect(),
+                        kind: SourceKind::Rss,
+                        parsed: successes + failures,
+                        dedup_filtered: 0,
+                    })
+                    .unwrap();
+                    tx.send(Msg::AllSourcesPollEnded).unwrap();
+                }
+                Effect::EnqueueUrl { job_id, url } => tx
+                    .send(Msg::JobDone {
+                        job_id,
+                        result: if url.contains("/ok-") {
+                            JobResultKind::Success
+                        } else {
+                            JobResultKind::Failed {
+                                reason: "fixture".into(),
+                            }
+                        },
+                        extracted_links: vec![],
+                        fetched_utc: None,
+                        final_url: None,
+                    })
+                    .unwrap(),
+                Effect::LoadArticlesForTriage { request_id, .. } if history != History::Triaged => {
+                    tx.send(Msg::TriageArticlesLoaded {
+                        request_id,
+                        delta: harvester_engine::TriageArticleDelta::full_window(vec![], 100_000),
+                    })
+                    .unwrap()
+                }
+                Effect::RequestLlmCompletion { .. } => panic!("unexpected model request"),
+                other => runner.enqueue(vec![other]),
+            }
+        }
+    };
+    let outcome = dispatch_cycle_with_sink(
+        &mut state,
+        &tx,
+        &rx,
+        &mut sink,
+        &mut |_, _| {},
+        &shutdown,
+        None,
+    )
+    .unwrap();
+    assert!(state.run_progress().unwrap().is_terminal());
+    assert_eq!(
+        state.batch_observation().jobs_done,
+        successes + usize::from(history != History::Empty)
+    );
+    let exit = determine_exit_code(outcome, false);
+    (state, exit)
+}
+
+#[test]
+fn restored_success_does_not_hide_total_failure() {
+    let (empty, first) = plain_cycle(History::Empty, 0, 2);
+    let (restored, second) = plain_cycle(History::Restored, 0, 2);
+    assert_eq!((first, second), (1, 1));
+    let counts = |state: &AppState| {
+        state
+            .run_progress_view()
+            .stages
+            .into_iter()
+            .map(|s| (s.completed, s.failed, s.reused))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(counts(&empty), counts(&restored));
+    assert_eq!(
+        counts(&restored)[harvester_core::PipelineStage::DownloadingArticles.index()],
+        (0, 2, 0)
+    );
+}
+
+#[test]
+fn reused_triage_does_not_hide_total_failure() {
+    let (state, exit) = plain_cycle(History::Triaged, 0, 2);
+    let stages = state.run_progress_view().stages;
+    let triage = &stages[harvester_core::PipelineStage::Triaging.index()];
+    assert_eq!((triage.completed, triage.reused), (1, 1));
+    assert_eq!(
+        stages[harvester_core::PipelineStage::DownloadingArticles.index()].failed,
+        2
+    );
+    assert_eq!(exit, 1);
+}
+
+#[test]
+fn idle_run_with_saved_history_exits_0() {
+    let (_, exit) = plain_cycle(History::Restored, 0, 0);
+    assert_eq!(exit, 0);
+}
+
+#[test]
+fn summary_reports_this_runs_counts_and_queued_urls() {
+    let (state, _) = plain_cycle(History::Triaged, 0, 2);
+    let summary = reporting::format_final_summary(
+        1,
+        queued_urls(1, state.batch_observation().jobs_total),
+        Duration::ZERO,
+        state.run_progress(),
+    );
+    assert_eq!(
+        summary,
+        "\n-- Batch complete: 1 cycles, 2 queued URLs, 0 triaged, 0 summarized --\n\
+         intake_success=0 intake_failed=2 intake_deferred=0 triage_success=0 triage_failed=0 \
+         summaries_success=0 summaries_failed=0 signals_success=0 signals_failed=0 elapsed=0m"
+    );
+}
+
 #[test]
 fn later_cycle_retries_a_failed_article_without_new_jobs() {
     engine_logging::initialize_for_tests();
@@ -178,7 +333,7 @@ fn later_cycle_retries_a_failed_article_without_new_jobs() {
                 scope: harvester_core::PipelineRunScope::Full,
             })
             .unwrap();
-        run_dispatch_loop(
+        let outcome = run_dispatch_loop(
             &mut state,
             &msg_rx,
             &runner,
@@ -189,6 +344,7 @@ fn later_cycle_retries_a_failed_article_without_new_jobs() {
             },
         )
         .expect("full cycle settles after fake model failure");
+        assert_eq!(outcome, CycleOutcome::TotalFailure);
         assert!(!state.view().run_progress.run_active);
         assert_eq!(
             state.pipeline_run_phase(),
@@ -233,6 +389,8 @@ fn default_cycle_processes_unfinished_work_without_new_jobs() {
     assert_eq!(state.batch_observation().jobs_total, 1);
     assert_eq!(state.batch_observation().triage_total, 1);
     assert_eq!(state.batch_observation().triage_completed, 1);
+    let counts = reporting::CycleCounts::from_progress(state.run_progress());
+    assert_eq!((counts.downloads.success, counts.triage.success), (0, 1));
     assert_eq!(
         state.view().run_progress.stages[harvester_core::PipelineStage::ScanningSources.index()]
             .status,
@@ -384,82 +542,6 @@ fn startup_window_is_loaded_before_first_cycle_count() {
         .pending_count_line(&state)
         .expect("metadata and window are known");
     assert!(line.contains("unfinished_articles=1"), "{line}");
-}
-
-fn observation_with_totals(
-    jobs_total: usize,
-    jobs_done: usize,
-    jobs_failed: usize,
-    triage_completed: usize,
-    triage_failed: usize,
-    summary_completed: usize,
-    summary_failed: usize,
-) -> BatchObservation {
-    observation_with_import(
-        jobs_total,
-        jobs_done,
-        jobs_failed,
-        triage_completed,
-        triage_failed,
-        summary_completed,
-        summary_failed,
-        0,
-        0,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn observation_with_import(
-    jobs_total: usize,
-    jobs_done: usize,
-    jobs_failed: usize,
-    triage_completed: usize,
-    triage_failed: usize,
-    summary_completed: usize,
-    summary_failed: usize,
-    imports_completed: usize,
-    imports_failed: usize,
-) -> BatchObservation {
-    BatchObservation {
-        poll_in_progress: false,
-        session_state: harvester_core::SessionState::Idle,
-        jobs_total,
-        jobs_done,
-        jobs_failed,
-        jobs_deferred: 0,
-        jobs_in_flight: 0,
-        pre_triage_phase: harvester_core::PreTriagePhase::Idle,
-        pre_triage_total: 0,
-        pre_triage_included: 0,
-        pre_triage_review: 0,
-        pre_triage_filtered: 0,
-        triage_phase: harvester_core::TriagePhase::Idle,
-        triage_total: 0,
-        triage_pending: 0,
-        triage_in_flight: 0,
-        triage_completed,
-        triage_failed,
-        summary_total: 0,
-        summary_pending: 0,
-        summary_in_flight: 0,
-        summary_completed,
-        summary_failed,
-        signal_total: 0,
-        signal_pending_or_in_flight: 0,
-        signal_completed: 0,
-        signal_failed: 0,
-        triage_cache_hits: 0,
-        triage_cache_misses: 0,
-        triage_cache_key_unavailable: 0,
-        summary_cache_hits: 0,
-        summary_cache_misses: 0,
-        summary_cache_key_unavailable: 0,
-        import_phase: harvester_core::ImportPhase::Idle,
-        imports_completed,
-        imports_failed,
-        import_in_flight: false,
-        source_poll_stats: vec![],
-    }
 }
 
 #[test]
@@ -692,12 +774,12 @@ fn synchronous_staggered_downloads_dispatch_triage_and_settle_once() {
 
 #[test]
 fn determine_exit_code_returns_zero_when_only_partial_failures_occur() {
-    assert_eq!(determine_exit_code(0), 0);
+    assert_eq!(determine_exit_code(CycleOutcome::PartialFailure, false), 0);
 }
 
 #[test]
 fn determine_exit_code_returns_nonzero_when_total_failure_occurs() {
-    assert_eq!(determine_exit_code(1), 1);
+    assert_eq!(determine_exit_code(CycleOutcome::TotalFailure, false), 1);
 }
 
 #[test]
@@ -708,26 +790,11 @@ fn shutdown_overrides_each_modes_default_exit_code() {
 }
 
 #[test]
-fn cycle_counter_baseline_reports_deltas_not_cumulative_totals() {
-    let mut baseline = CycleCounterBaseline::from_observation(&observation_with_totals(
-        577, 577, 0, 405, 0, 61, 0,
-    ));
-    let cycle_counts =
-        baseline.measure_cycle_and_advance(&observation_with_totals(578, 578, 0, 406, 0, 61, 0));
-    assert_eq!(
-        cycle_counts,
-        CycleCounts {
-            new_jobs: 1,
-            jobs_done: 1,
-            jobs_failed: 0,
-            triage_completed: 1,
-            triage_failed: 0,
-            summary_completed: 0,
-            summary_failed: 0,
-            imports_completed: 0,
-            imports_failed: 0,
-        }
-    );
+fn restored_download_is_not_counted_as_this_runs_success() {
+    assert_eq!(queued_urls(577, 578), 1);
+    let (state, _) = plain_cycle(History::Restored, 1, 0);
+    let counts = reporting::CycleCounts::from_progress(state.run_progress());
+    assert_eq!((counts.downloads.success, counts.downloads.failed), (1, 0));
 }
 
 #[test]
@@ -1085,140 +1152,30 @@ fn test_dispatch_loop_ticks_drive_pretriage_from_restore_signal() {
 
 #[test]
 fn test_classify_outcome_success() {
-    let obs = BatchObservation {
-        poll_in_progress: false,
-        session_state: harvester_core::SessionState::Idle,
-        jobs_total: 5,
-        jobs_done: 5,
-        jobs_failed: 0,
-        jobs_deferred: 0,
-        jobs_in_flight: 0,
-        pre_triage_phase: harvester_core::PreTriagePhase::Idle,
-        pre_triage_total: 0,
-        pre_triage_included: 0,
-        pre_triage_review: 0,
-        pre_triage_filtered: 0,
-        triage_phase: harvester_core::TriagePhase::Complete,
-        triage_total: 5,
-        triage_pending: 0,
-        triage_in_flight: 0,
-        triage_completed: 5,
-        triage_failed: 0,
-        summary_total: 0,
-        summary_pending: 0,
-        summary_in_flight: 0,
-        summary_completed: 0,
-        summary_failed: 0,
-        signal_total: 0,
-        signal_pending_or_in_flight: 0,
-        signal_completed: 0,
-        signal_failed: 0,
-        triage_cache_hits: 0,
-        triage_cache_misses: 0,
-        triage_cache_key_unavailable: 0,
-        summary_cache_hits: 0,
-        summary_cache_misses: 0,
-        summary_cache_key_unavailable: 0,
-        import_phase: harvester_core::ImportPhase::Idle,
-        imports_completed: 0,
-        imports_failed: 0,
-        import_in_flight: false,
-        source_poll_stats: vec![],
-    };
-
-    assert_eq!(classify_cycle_outcome(&obs), CycleOutcome::Success);
+    let (state, _) = plain_cycle(History::Empty, 5, 0);
+    assert_eq!(
+        classify_cycle_outcome(state.run_progress()),
+        CycleOutcome::Success
+    );
+    assert_eq!(classify_cycle_outcome(None), CycleOutcome::Success);
 }
 
 #[test]
 fn test_classify_outcome_partial_failure() {
-    let obs = BatchObservation {
-        poll_in_progress: false,
-        session_state: harvester_core::SessionState::Idle,
-        jobs_total: 5,
-        jobs_done: 3,
-        jobs_failed: 2,
-        jobs_deferred: 0,
-        jobs_in_flight: 0,
-        pre_triage_phase: harvester_core::PreTriagePhase::Idle,
-        pre_triage_total: 0,
-        pre_triage_included: 0,
-        pre_triage_review: 0,
-        pre_triage_filtered: 0,
-        triage_phase: harvester_core::TriagePhase::Complete,
-        triage_total: 5,
-        triage_pending: 0,
-        triage_in_flight: 0,
-        triage_completed: 3,
-        triage_failed: 2,
-        summary_total: 0,
-        summary_pending: 0,
-        summary_in_flight: 0,
-        summary_completed: 0,
-        summary_failed: 0,
-        signal_total: 0,
-        signal_pending_or_in_flight: 0,
-        signal_completed: 0,
-        signal_failed: 0,
-        triage_cache_hits: 0,
-        triage_cache_misses: 0,
-        triage_cache_key_unavailable: 0,
-        summary_cache_hits: 0,
-        summary_cache_misses: 0,
-        summary_cache_key_unavailable: 0,
-        import_phase: harvester_core::ImportPhase::Idle,
-        imports_completed: 0,
-        imports_failed: 0,
-        import_in_flight: false,
-        source_poll_stats: vec![],
-    };
-
-    assert_eq!(classify_cycle_outcome(&obs), CycleOutcome::PartialFailure);
+    let (state, _) = plain_cycle(History::Empty, 3, 2);
+    assert_eq!(
+        classify_cycle_outcome(state.run_progress()),
+        CycleOutcome::PartialFailure
+    );
 }
 
 #[test]
 fn test_classify_outcome_total_failure() {
-    let obs = BatchObservation {
-        poll_in_progress: false,
-        session_state: harvester_core::SessionState::Idle,
-        jobs_total: 5,
-        jobs_done: 0,
-        jobs_failed: 5,
-        jobs_deferred: 0,
-        jobs_in_flight: 0,
-        pre_triage_phase: harvester_core::PreTriagePhase::Idle,
-        pre_triage_total: 0,
-        pre_triage_included: 0,
-        pre_triage_review: 0,
-        pre_triage_filtered: 0,
-        triage_phase: harvester_core::TriagePhase::Complete,
-        triage_total: 5,
-        triage_pending: 0,
-        triage_in_flight: 0,
-        triage_completed: 0,
-        triage_failed: 5,
-        summary_total: 0,
-        summary_pending: 0,
-        summary_in_flight: 0,
-        summary_completed: 0,
-        summary_failed: 0,
-        signal_total: 0,
-        signal_pending_or_in_flight: 0,
-        signal_completed: 0,
-        signal_failed: 0,
-        triage_cache_hits: 0,
-        triage_cache_misses: 0,
-        triage_cache_key_unavailable: 0,
-        summary_cache_hits: 0,
-        summary_cache_misses: 0,
-        summary_cache_key_unavailable: 0,
-        import_phase: harvester_core::ImportPhase::Idle,
-        imports_completed: 0,
-        imports_failed: 0,
-        import_in_flight: false,
-        source_poll_stats: vec![],
-    };
-
-    assert_eq!(classify_cycle_outcome(&obs), CycleOutcome::TotalFailure);
+    let (state, _) = plain_cycle(History::Empty, 0, 5);
+    assert_eq!(
+        classify_cycle_outcome(state.run_progress()),
+        CycleOutcome::TotalFailure
+    );
 }
 
 fn make_checkpoint_test_paths(temp_dir: &TempDir) -> RuntimePaths {

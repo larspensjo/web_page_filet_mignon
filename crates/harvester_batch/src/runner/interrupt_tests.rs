@@ -450,7 +450,7 @@ fn stalled_drain_keeps_never_started_urls() {
     );
     let stdout = String::from_utf8_lossy(&child.stdout);
     assert!(
-        stdout.contains("-- Batch complete: 1 cycles, 2 new articles,"),
+        stdout.contains("-- Batch complete: 1 cycles, 2 queued URLs,"),
         "stalled drain must print the final summary with cycle counts, got {stdout}"
     );
     assert_eq!(

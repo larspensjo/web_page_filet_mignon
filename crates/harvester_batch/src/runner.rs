@@ -4,7 +4,7 @@ use crate::{HostServices, InterruptHandler};
 use chrono::Utc;
 use crossterm::{cursor::Show, QueueableCommand};
 use engine_logging::{engine_info, engine_warn};
-use harvester_core::{AppState, BatchObservation, Msg};
+use harvester_core::{AppState, Msg};
 use harvester_engine::llm::{ModelId, ProviderKind, OPENAI_MODEL_GPT_4O_MINI};
 use harvester_io::{
     acquire_lock,
@@ -59,52 +59,12 @@ pub(crate) use dispatch_loop::{
 use live_progress::LiveBatchProgress;
 pub(crate) use reporting::CycleStartWorkReporter;
 use reporting::{
-    format_startup_notice, print_final_summary, print_poll_stats, CycleCounts, PollSummaryReporter,
+    format_startup_notice, print_final_summary, print_poll_stats, PollSummaryReporter,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct CycleCounterBaseline {
-    jobs_total: usize,
-    jobs_done: usize,
-    jobs_failed: usize,
-    triage_completed: usize,
-    triage_failed: usize,
-    summary_completed: usize,
-    summary_failed: usize,
-    imports_completed: usize,
-    imports_failed: usize,
-}
-
-impl CycleCounterBaseline {
-    fn from_observation(obs: &BatchObservation) -> Self {
-        Self {
-            jobs_total: obs.jobs_total,
-            jobs_done: obs.jobs_done,
-            jobs_failed: obs.jobs_failed,
-            triage_completed: obs.triage_completed,
-            triage_failed: obs.triage_failed,
-            summary_completed: obs.summary_completed,
-            summary_failed: obs.summary_failed,
-            imports_completed: obs.imports_completed,
-            imports_failed: obs.imports_failed,
-        }
-    }
-
-    fn measure_cycle_and_advance(&mut self, obs: &BatchObservation) -> CycleCounts {
-        let counts = CycleCounts {
-            new_jobs: obs.jobs_total.saturating_sub(self.jobs_total),
-            jobs_done: obs.jobs_done.saturating_sub(self.jobs_done),
-            jobs_failed: obs.jobs_failed.saturating_sub(self.jobs_failed),
-            triage_completed: obs.triage_completed.saturating_sub(self.triage_completed),
-            triage_failed: obs.triage_failed.saturating_sub(self.triage_failed),
-            summary_completed: obs.summary_completed.saturating_sub(self.summary_completed),
-            summary_failed: obs.summary_failed.saturating_sub(self.summary_failed),
-            imports_completed: obs.imports_completed.saturating_sub(self.imports_completed),
-            imports_failed: obs.imports_failed.saturating_sub(self.imports_failed),
-        };
-        *self = Self::from_observation(obs);
-        counts
-    }
+// Jobs created during dispatch include URLs that have not started downloading.
+fn queued_urls(initial_jobs: usize, final_jobs: usize) -> usize {
+    final_jobs.saturating_sub(initial_jobs)
 }
 
 pub(crate) fn exit_code_with_shutdown(default_exit_code: i32, shutdown_requested: bool) -> i32 {
@@ -115,12 +75,8 @@ pub(crate) fn exit_code_with_shutdown(default_exit_code: i32, shutdown_requested
     }
 }
 
-fn determine_exit_code(total_failure_cycles: usize) -> i32 {
-    if total_failure_cycles > 0 {
-        1
-    } else {
-        0
-    }
+fn determine_exit_code(outcome: CycleOutcome, source_registry_failed: bool) -> i32 {
+    i32::from(source_registry_failed || outcome == CycleOutcome::TotalFailure)
 }
 
 /// Run one poll, download and synchronous processing cycle, then exit.
@@ -372,20 +328,18 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
         return Err(error);
     }
     let run_started_at = Instant::now();
-    let mut cycle_baseline = CycleCounterBaseline::from_observation(&state.batch_observation());
+    let initial_jobs = state.batch_observation().jobs_total;
     let mut progress = LiveBatchProgress::new(interactive);
     if !interactive {
         println!("[batch] started mode=one-cycle");
     }
     progress.paint(&state, state.llm_quota().usage.cost_microdollars, true);
-    let mut cycle_counts = CycleCounts::default();
     let mut cycle_outcome = CycleOutcome::Success;
     let mut poll_summary = PollSummaryReporter::default();
     let mut after_dispatch =
         |outcome, state: &AppState, progress: &mut live_progress::LiveSystemBatchProgress| {
             cycle_outcome = outcome;
             let obs = state.batch_observation();
-            cycle_counts = cycle_baseline.measure_cycle_and_advance(&obs);
             if let Some(summary) = poll_summary.take(&obs.source_poll_stats) {
                 progress.suspend_for_output();
                 println!("{summary}");
@@ -480,19 +434,13 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
         if let Err(error) = plain_cycle_result {
             progress.suspend_for_output();
             report_plain_cycle_error(error)?;
-            // Dispatch did not reach the normal cycle accounting callback.
-            cycle_counts = cycle_baseline.measure_cycle_and_advance(&state.batch_observation());
         }
     }
     progress.set_stopping(shutdown_flag.load(Ordering::Relaxed));
     progress.paint(&state, state.llm_quota().usage.cost_microdollars, true);
     progress.suspend_for_output();
     print_final_summary(
-        1,
-        &state.batch_observation(),
-        cycle_counts.new_jobs,
-        cycle_counts.triage_completed,
-        cycle_counts.summary_completed,
+        queued_urls(initial_jobs, state.batch_observation().jobs_total),
         run_started_at.elapsed(),
         state.run_progress(),
     );
@@ -524,9 +472,7 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
             eprintln!("Final summary: AI features unavailable: {reason}");
             1
         } else {
-            determine_exit_code(usize::from(
-                source_registry_failure.is_some() || cycle_outcome == CycleOutcome::TotalFailure,
-            ))
+            determine_exit_code(cycle_outcome, source_registry_failure.is_some())
         },
         shutdown_flag.load(Ordering::Relaxed),
     )))
@@ -620,6 +566,7 @@ pub fn run_single_cycle_with_effect_sink(
 ) -> Result<(), String> {
     let shutdown_flag = Arc::new(AtomicBool::new(false));
     let started = Instant::now();
+    let initial_jobs = state.batch_observation().jobs_total;
     let mut progress = LiveBatchProgress::new(false);
     println!("[batch] started mode=one-cycle");
     progress.paint(state, state.llm_quota().usage.cost_microdollars, true);
@@ -641,11 +588,7 @@ pub fn run_single_cycle_with_effect_sink(
     progress.suspend_for_output();
     let obs = state.batch_observation();
     print_final_summary(
-        1,
-        &obs,
-        obs.jobs_total,
-        obs.triage_completed,
-        obs.summary_completed,
+        queued_urls(initial_jobs, obs.jobs_total),
         started.elapsed(),
         state.run_progress(),
     );

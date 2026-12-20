@@ -1,6 +1,6 @@
 # Plan: runs that report success when they shouldn't (source review findings 5, 7, 8 and 11)
 
-**Status: revision 2, reviewed draft (2026-12-19). Phase 1 fully green (2026-12-19). Decisions 1, 2 and 3 settled. Phase 2 fully green (2026-12-19). Phase 3 fully green (2026-12-20). Phase 4 waits for its go.** Written from `main` at `52bc94a`. The source
+**Status: revision 2, reviewed draft (2026-12-19). Phase 1 fully green (2026-12-19). Decisions 1, 2 and 3 settled. Phase 2 fully green (2026-12-19). Phase 3 fully green (2026-12-20). Phase 4 fully green (2026-12-20). All four phases done.** Written from `main` at `52bc94a`. The source
 is `docs/SourceReview.md` (12 December, `3b6f79b`), findings 5, 7, 8 and 11. Each path was re-traced
 against `52bc94a`; none was changed by Plan.DataLossGuards or Plan.SilentWorkLoss. Revision 2
 applies all eleven findings of the same-day plan review (see "Revision log").
@@ -481,6 +481,27 @@ Planted faults: (1) classify from the whole observation again; the restored-succ
 
 Docs: README (summary wording), EngineeringDiary.
 
+**2026-12-20 implementation note.** The plain batch now uses the same run-progress counts for
+classification after dispatch and for the final summary. Only queued URLs use a job-count
+difference, so interrupted runs include unstarted jobs. The settle log labels whole-state totals.
+Both planted faults failed their named tests and were reverted. The existing
+`all_deferred_run_exits_0` covers held URLs. No change to the planned behavior.
+
+**2026-12-20 verification note.** Implemented by Codex GPT-6.3-Astra; reviewed by a separate Claude
+Opus 5.5 agent: approve, no blocking or should-fix findings. The primary made the small
+corrections: a saturating subtraction for completed minus reused (the invariant holds today, but a
+break would otherwise wrap to a false success in a release build); a stale test name renamed to
+`restored_download_is_not_counted_as_this_runs_success`; README now states that a run with no new
+downloads whose only work is retrying an article that fails again exits 1 (before: 0, from restored
+history), and that failed source polls do not count; the gaps the review found went to "Out of
+scope". No script reads the plain batch's exit code or the old "new articles" wording. On the final
+tree: `cargo test --workspace` without the seven timing tests, 10:24-10:26, 1,821 passed, 0 failed,
+1 ignored; both clippy checks, `cargo fmt --check` and `git diff --check` clean. Timing tests, run
+once when the machine had been quiet for a minute (10:27:09, CPU 5 %): `cargo test -p
+harvester_ui_bridge` 10:27-10:28, all six `host_drain_cost` tests and
+`driver_flushes_the_trailing_snapshot_without_another_message` passed; no budget changed, no rerun.
+No desktop format change, so no IPC probe. **Phase 4 is fully green.**
+
 ## Resource needs
 
 - Each phase: a build slot with `-j 2`, and one full workspace test run before its commit, with the
@@ -518,6 +539,10 @@ Docs: README (summary wording), EngineeringDiary.
 - A morning run with no model worker at all still fails every article one by one and leaves them
   all out (noted in Plan.SilentWorkLoss). It is the same shape as finding 3 and needs its own small
   plan.
+- Failures a plain batch's exit code still does not see (found by the Phase 4 review; existing
+  behaviour): a run in which every source fails to poll exits 0 with "0 queued URLs", and a failed
+  article-list load and downloads outside the poll tracker do not reach the classifier. Run
+  progress already records poll failures. Same shape as finding 7; a small follow-up.
 
 ## Coupled documents
 

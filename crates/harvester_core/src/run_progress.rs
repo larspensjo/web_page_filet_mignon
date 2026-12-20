@@ -148,6 +148,11 @@ impl RunProgress {
         self.terminal
     }
 
+    /// Includes held URLs outside the source poll tracker.
+    pub fn downloads_deferred(&self) -> u32 {
+        self.downloads_deferred
+    }
+
     pub fn download_deferral_message(&self) -> Option<String> {
         let count = self.downloads_deferred;
         (count > 0).then(|| {
@@ -185,7 +190,7 @@ impl RunProgress {
     pub(crate) fn stage_mut(&mut self, stage: PipelineStage) -> &mut StageRecord {
         &mut self.stages[stage.index()]
     }
-    pub(crate) fn stage(&self, stage: PipelineStage) -> &StageRecord {
+    pub fn stage(&self, stage: PipelineStage) -> &StageRecord {
         &self.stages[stage.index()]
     }
     pub(crate) fn activate(

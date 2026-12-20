@@ -3174,3 +3174,11 @@ Change: Charge completed calls before checking limits. Keep their results and re
 Lessons Learned: The last response can cross a limit without any subsequent request to reveal the halt. Even ordered usage snapshots can arrive after the next run starts, so check their reset generation before applying totals or a halt.
 Prevention: Deliver an old halt marker while new articles are pending. Gate two mock responses independently, check replay and totals, and cross the limit on the morning run's final score. Verify the result reports the full cost and leaves the checkpoint unchanged.
 Refs: crates/harvester_engine/src/llm/quota.rs, crates/harvester_engine/tests/llm_handle.rs, crates/harvester_io/src/effect_runner/mod.rs, crates/harvester_core/src/update/tests/provider_alert_tests.rs, crates/harvester_batch/tests/archive_out_contract.rs
+
+## 2026-12-20 - Count only this run's work in the plain batch
+Type: Bug Fix
+Context: A saved download or reused triage result could turn two failed downloads into exit 0. The summary also called queued URLs new articles.
+Change: Use run progress for the outcome and summary, subtracting reused model results. Keep the job-count difference only for queued URLs.
+Lessons Learned: Reloading a window can mark old results complete again after startup. Subtracting startup totals still credits that work to the current run.
+Prevention: Compare the same failures with and without saved history, then repeat after a mock triage run. Check the exit code and printed stage counts together.
+Refs: crates/harvester_batch/src/runner/dispatch_loop.rs, crates/harvester_batch/src/runner/reporting.rs, restored_success_does_not_hide_total_failure, reused_triage_does_not_hide_total_failure

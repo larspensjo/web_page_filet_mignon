@@ -149,6 +149,14 @@ Resume creates a fresh cancellation token before the new run's first enqueue, so
 another Full run can poll and download without restarting. Withdrawn and never-started identities remain
 unfinished under their current keys.
 
+After dispatch, the plain batch classifies the cycle and prints its final summary
+from the same `RunProgress` counters. Downloads contribute completed and failed
+counts. Triage, summaries and scoring each contribute completed minus reused and
+all failures. With failures and no new successes the cycle fails completely.
+Absent progress, idle runs and deferrals alone count as success. The change in
+job count measures queued URLs only, including jobs still waiting when interrupted.
+The morning result and saved-page import use their own outcome rules.
+
 The first Ctrl+C in a plain batch requests the same Stop. If Stop is disabled,
 the dispatch loop returns before taking another message. The morning work loop
 uses the same fallback and retains its publication gate and result line. A

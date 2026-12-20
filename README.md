@@ -149,6 +149,15 @@ the start of stopping, changed forced updates and a 60-second heartbeat. Count-o
 changes wait for the next update; identical lines are suppressed. The former
 `--verbose-progress` and `--ascii-progress` options are removed.
 
+The plain batch summary labels newly created jobs as **queued URLs**. It counts
+downloads, triage, summaries and scoring completed or failed during this run.
+Saved downloads and reused model results contribute no successes. If any of
+these stages recorded a failure and none recorded a new success, the batch
+exits 1. Mixed results, an idle run and a run with only held URLs exit 0
+unless a separate error occurs. A run with no new downloads whose only work is
+retrying an article that fails again therefore exits 1. Failed source polls do
+not count toward the exit code.
+
 In a plain batch, press Ctrl+C once to prevent new downloads and AI requests.
 Harvester lets work already running finish, saves the results and keeps late
 source replies for the next Full run. If there is no active work, it returns
