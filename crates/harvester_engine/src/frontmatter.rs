@@ -34,7 +34,7 @@ pub fn build_imported_markdown_document(
 ) -> (u32, String) {
     let token_count = token_counter.count(body_markdown);
     let title_val = title.unwrap_or("untitled");
-    let sanitized_url = sanitize_yaml_value(url);
+    let sanitized_url = quote_yaml_value(url);
     let sanitized_title = sanitize_yaml_value(title_val);
     let sanitized_encoding = sanitize_yaml_value(encoding);
     let sanitized_fetched = sanitize_yaml_value(fetched_utc);
@@ -74,7 +74,7 @@ pub fn build_markdown_document(
 ) -> (u32, String) {
     let token_count = token_counter.count(body_markdown);
     let title_val = title.unwrap_or("untitled");
-    let sanitized_url = sanitize_yaml_value(url);
+    let sanitized_url = quote_yaml_value(url);
     let sanitized_title = sanitize_yaml_value(title_val);
     let sanitized_encoding = sanitize_yaml_value(encoding);
     let sanitized_fetched = sanitize_yaml_value(fetched_utc);
@@ -138,7 +138,7 @@ pub fn parse_frontmatter(markdown: &str) -> Option<FrontmatterFields> {
     None
 }
 
-/// Unescape a YAML value produced by `sanitize_yaml_value` in `build_markdown_document`.
+/// Unescape a YAML value produced by either article writer.
 pub fn unescape_yaml_value(value: &str) -> String {
     let trimmed = value.trim();
     if let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
@@ -184,9 +184,13 @@ pub(crate) fn strip_frontmatter(markdown: &str) -> &str {
 }
 
 fn sanitize_yaml_value(value: &str) -> String {
+    quote_yaml_value(truncate_to_char_boundary(value, FRONTMATTER_VALUE_MAX))
+}
+
+// URLs identify articles, so quote them directly without the metadata length limit.
+fn quote_yaml_value(value: &str) -> String {
     let single_line = value.replace(&['\n', '\r'][..], " ");
-    let truncated = truncate_to_char_boundary(&single_line, FRONTMATTER_VALUE_MAX);
-    let escaped = truncated.replace('\\', "\\\\").replace('"', "\\\"");
+    let escaped = single_line.replace('\\', "\\\\").replace('"', "\\\"");
     format!("\"{escaped}\"")
 }
 

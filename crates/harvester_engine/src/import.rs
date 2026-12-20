@@ -605,25 +605,26 @@ fn json_ld_url_field(json: &Value) -> Option<String> {
 /// Scan the first `BROWSER_COMMENT_SCAN_BYTES` bytes for an IE/Edge
 /// "saved from url" comment: `<!-- saved from url=(NNNN)URL -->`
 fn browser_saved_url(raw_bytes: &[u8]) -> Option<String> {
+    // Bound only the marker search. The prefix can end inside the URL or a UTF-8 character.
+    let marker = b"saved from url=(";
     let prefix = &raw_bytes[..raw_bytes.len().min(BROWSER_COMMENT_SCAN_BYTES)];
-    let text = std::str::from_utf8(prefix).ok()?;
-    // Look for the marker.
-    let marker = "saved from url=(";
-    let start = text.find(marker)?;
-    let after_marker = &text[start + marker.len()..];
-    // The number in parentheses is the byte length of the URL — skip past it.
-    let paren_close = after_marker.find(')')?;
-    let url = after_marker[paren_close + 1..].trim();
-    // The URL ends at the next whitespace or `-->`
+    let start = prefix.windows(marker.len()).position(|w| w == marker)?;
+    let after_marker = &raw_bytes[start + marker.len()..];
+    // Skip the browser's length field without using it to limit the URL.
+    let digits = after_marker
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    let url = after_marker[digits..]
+        .strip_prefix(b")")?
+        .trim_ascii_start();
     let end = url
-        .find(|c: char| c.is_ascii_whitespace() || c == '-')
+        .iter()
+        .enumerate()
+        .position(|(i, b)| b.is_ascii_whitespace() || url[i..].starts_with(b"-->"))
         .unwrap_or(url.len());
-    let url = &url[..end];
-    if url.is_empty() {
-        None
-    } else {
-        Some(url.to_string())
-    }
+    let url = std::str::from_utf8(&url[..end]).ok()?;
+    (!url.is_empty()).then(|| url.to_owned())
 }
 
 /// Extract the best available title.

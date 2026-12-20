@@ -1,4 +1,46 @@
-use harvester_engine::{build_markdown_document, WhitespaceTokenCounter};
+use harvester_engine::{
+    build_imported_markdown_document, build_markdown_document, parse_frontmatter,
+    ImportedFrontmatterFields, WhitespaceTokenCounter,
+};
+
+fn both_documents(url: &str) -> [String; 2] {
+    let fetched = "2026-02-08T00:00:00Z";
+    let counter = WhitespaceTokenCounter;
+    let fields = ImportedFrontmatterFields {
+        imported_utc: fetched.into(),
+        published_utc: None,
+        source_path_hint: None,
+    };
+    [
+        build_markdown_document(url, None, "utf-8", fetched, "body", &counter).1,
+        build_imported_markdown_document(url, None, "utf-8", fetched, "body", &fields, &counter).1,
+    ]
+}
+
+#[test]
+fn long_url_is_written_in_full() {
+    let url = format!("https://example.com/{}", "a".repeat(506));
+    assert_eq!(url.len(), 526);
+    for doc in both_documents(&url) {
+        assert_eq!(parse_frontmatter(&doc).unwrap().url.as_ref(), Some(&url));
+    }
+}
+
+#[test]
+fn long_url_keeps_single_line_quoting() {
+    let prefix = format!("https://example.com/{}", "a".repeat(500));
+    let url = format!("{prefix}\"\\\nnext\rline");
+    for doc in both_documents(&url) {
+        assert_eq!(
+            url_line(&doc),
+            format!("url: \"{prefix}\\\"\\\\ next line\"")
+        );
+        assert_eq!(
+            parse_frontmatter(&doc).unwrap().url,
+            Some(format!("{prefix}\"\\ next line"))
+        );
+    }
+}
 
 fn title_line(doc: &str) -> &str {
     doc.lines()

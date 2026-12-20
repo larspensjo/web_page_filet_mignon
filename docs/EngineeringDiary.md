@@ -3182,3 +3182,11 @@ Change: Use run progress for the outcome and summary, subtracting reused model r
 Lessons Learned: Reloading a window can mark old results complete again after startup. Subtracting startup totals still credits that work to the current run.
 Prevention: Compare the same failures with and without saved history, then repeat after a mock triage run. Check the exit code and printed stage counts together.
 Refs: crates/harvester_batch/src/runner/dispatch_loop.rs, crates/harvester_batch/src/runner/reporting.rs, restored_success_does_not_hide_total_failure, reused_triage_does_not_hide_total_failure
+
+## 2026-12-20 - Preserve full article URLs through import and export
+Type: Bug Fix
+Context: Two files with URLs that differed after character 500 shared one stored URL and exported as one document. A browser comment could also lose the URL at a hyphen or the scan boundary.
+Change: Both writers quote the full URL. The importer searches the first 2,048 raw bytes for the marker and decodes only the URL, even when it extends beyond that prefix.
+Lessons Learned: Distinct filenames can hide a collision in the metadata that readers use to identify articles.
+Prevention: Select by the original job URL and export pairs read back from disk through the download, canonical link and browser comment paths. Check the document count and both URLs.
+Refs: crates/harvester_engine/tests/long_urls.rs, crates/harvester_engine/tests/frontmatter_security.rs, scanner_finds_a_long_url_article_by_its_job_url

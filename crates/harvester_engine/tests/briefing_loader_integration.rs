@@ -38,6 +38,29 @@ fn empty_directory_returns_no_articles() {
 }
 
 #[test]
+fn scanner_finds_a_long_url_article_by_its_job_url() {
+    let tmp = tempdir().unwrap();
+    let url = format!("https://example.com/{}/article", "a".repeat(500));
+    write_markdown_file(
+        tmp.path(),
+        "article.md",
+        &url,
+        Some("Title"),
+        "article body",
+    );
+    let articles = scan_selected(
+        tmp.path(),
+        10_000,
+        &prompt_registry_with_defaults(),
+        std::slice::from_ref(&url),
+        None,
+    )
+    .unwrap();
+    assert_eq!(articles.len(), 1);
+    assert_eq!(articles[0].url, url);
+}
+
+#[test]
 fn single_article_is_loaded_and_prepared() {
     let registry = prompt_registry_with_defaults();
     let tmp = tempdir().unwrap();

@@ -43,6 +43,9 @@ Schema version 1 exposes harvested articles as Markdown files:
 - Linked articles: `linked/*.md`.
 - Each article starts with a frontmatter block delimited by `---`.
 - Required frontmatter for external readers: `url`, `title`, `fetched_utc`.
+- `url` contains the full article URL on one quoted line. The 500-character
+  limit on titles and other metadata does not apply to URLs. Schema version 1
+  already accepts URLs of any length.
 - Optional frontmatter: `encoding`, `token_count`, and import-related fields.
 - Unknown frontmatter keys must be ignored by readers.
 - The Markdown body starts after the closing `---` delimiter and following blank

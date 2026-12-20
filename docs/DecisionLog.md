@@ -576,3 +576,8 @@ Consequences: Refines 2026-11-27 "Failed articles never hold back the morning ar
 Decision: A run's model token and cost limits shall stop new requests once crossed; the call that crosses a limit and calls already in flight shall be counted and their results kept. Never leave a completed, paid call out of a run's reported usage.
 Context: The call that crossed a limit, and calls in flight after it, were paid for but neither counted nor kept, so reported cost was too low and the next run paid again.
 Consequences: Refines 2026-10-30 "LLM quotas apply per pipeline run, and a halted run says so": recorded usage can exceed a limit by the calls in flight. That entry is not edited.
+
+## 2026-12-20 - A stored article keeps its full URL
+Decision: An article file shall carry the full URL of its article, however long; titles keep their length limit. Never shorten a URL when storing an article.
+Context: Two long URLs that differed only after 500 characters were stored as the same URL, and the archive kept only one of the two articles; an imported page's URL could also be cut at its first hyphen.
+Consequences: The corpus format version stays 1, because readers already accept any length.
