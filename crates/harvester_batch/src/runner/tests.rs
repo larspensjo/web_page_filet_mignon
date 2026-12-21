@@ -22,6 +22,8 @@ use std::sync::RwLock;
 use std::time::Duration;
 use tempfile::TempDir;
 
+mod outcomes;
+
 fn create_test_args(temp_dir: &TempDir) -> Args {
     Args {
         use_stored_keys: false,
@@ -310,6 +312,7 @@ fn summary_reports_this_runs_counts_and_queued_urls() {
         queued_urls(1, state.batch_observation().jobs_total),
         Duration::ZERO,
         state.run_progress(),
+        state.run_failures(),
     );
     assert_eq!(
         summary,
@@ -855,7 +858,8 @@ fn test_dispatch_loop_drains_full_run_poll_effects_before_settling() {
     );
 
     let (msg_tx, msg_rx) = mpsc::channel::<Msg>();
-    let mut state = AppState::new();
+    // Match the keyless runner so this idle poll does not request missing AI contexts.
+    let mut state = outcomes::keyless();
     let effect_runner = EffectRunner::new(
         runtime_paths,
         msg_tx.clone(),
@@ -1154,17 +1158,20 @@ fn test_dispatch_loop_ticks_drive_pretriage_from_restore_signal() {
 fn test_classify_outcome_success() {
     let (state, _) = plain_cycle(History::Empty, 5, 0);
     assert_eq!(
-        classify_cycle_outcome(state.run_progress()),
+        classify_cycle_outcome(state.run_progress(), state.run_failures()),
         CycleOutcome::Success
     );
-    assert_eq!(classify_cycle_outcome(None), CycleOutcome::Success);
+    assert_eq!(
+        classify_cycle_outcome(None, Default::default()),
+        CycleOutcome::Success
+    );
 }
 
 #[test]
 fn test_classify_outcome_partial_failure() {
     let (state, _) = plain_cycle(History::Empty, 3, 2);
     assert_eq!(
-        classify_cycle_outcome(state.run_progress()),
+        classify_cycle_outcome(state.run_progress(), state.run_failures()),
         CycleOutcome::PartialFailure
     );
 }
@@ -1173,7 +1180,7 @@ fn test_classify_outcome_partial_failure() {
 fn test_classify_outcome_total_failure() {
     let (state, _) = plain_cycle(History::Empty, 0, 5);
     assert_eq!(
-        classify_cycle_outcome(state.run_progress()),
+        classify_cycle_outcome(state.run_progress(), state.run_failures()),
         CycleOutcome::TotalFailure
     );
 }

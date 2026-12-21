@@ -101,7 +101,7 @@ pub(super) fn handle_articles_load_failed(
     );
     state.clear_triage_in_flight();
     state.pre_triage_coordinator.complete_request(request_id);
-    super::processing::fail(state, reason.clone());
+    super::processing::fail(state, reason);
     // Do NOT fail the TriageSession — a background refresh error should not
     // destroy the user's active triage session.
     state.set_pre_triage(PreTriageSession::default());

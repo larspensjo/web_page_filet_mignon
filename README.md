@@ -151,12 +151,17 @@ changes wait for the next update; identical lines are suppressed. The former
 
 The plain batch summary labels newly created jobs as **queued URLs**. It counts
 downloads, triage, summaries and scoring completed or failed during this run.
-Saved downloads and reused model results contribute no successes. If any of
-these stages recorded a failure and none recorded a new success, the batch
-exits 1. Mixed results, an idle run and a run with only held URLs exit 0
-unless a separate error occurs. A run with no new downloads whose only work is
-retrying an article that fails again therefore exits 1. Failed source polls do
-not count toward the exit code.
+The batch exits 1 if something failed and there was no new download or new
+model result. Saved downloads, reused results and successful polls do not
+count as new work. A poll failure counts only when at least one source was
+scanned and every source failed. Processing that could not start or continue
+and a halt in AI requests also count as failures. The summary groups source
+errors and explains processing failures and AI halts, even if other work succeeded.
+
+Mixed results, an idle run and a run with only held URLs exit 0. With no API
+key or triage model at startup, the batch can still poll and download normally.
+An unreadable source list, a missing list specified with `--sources`, a refused
+result store or a failed final result save gives exit 1 even if work succeeded.
 
 In a plain batch, press Ctrl+C once to prevent new downloads and AI requests.
 Harvester lets work already running finish, saves the results and keeps late

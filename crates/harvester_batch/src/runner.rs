@@ -443,6 +443,11 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
         queued_urls(initial_jobs, state.batch_observation().jobs_total),
         run_started_at.elapsed(),
         state.run_progress(),
+        if archive_result.is_none() {
+            state.run_failures()
+        } else {
+            Default::default()
+        },
     );
     progress.finish();
     print_persistence_notices(&state, true);
@@ -591,6 +596,7 @@ pub fn run_single_cycle_with_effect_sink(
         queued_urls(initial_jobs, obs.jobs_total),
         started.elapsed(),
         state.run_progress(),
+        state.run_failures(),
     );
     print_poll_stats(&obs.source_poll_stats);
     progress.finish();

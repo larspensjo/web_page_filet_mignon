@@ -51,8 +51,8 @@ pub use pre_triage_filter::{
 };
 pub use run_progress::{
     ActivityEntry, ActivityOutcome, PipelineActivity, PipelineRunPhase, PipelineStage,
-    RunCompletionNotice, RunProgress, RunProgressView, RunState, StageProgress, StageRecord,
-    StageStatus, ACTIVITY_FEED_CAPACITY,
+    RunCompletionNotice, RunFailures, RunProgress, RunProgressView, RunState, StageProgress,
+    StageRecord, StageStatus, ACTIVITY_FEED_CAPACITY,
 };
 pub use signal_candidate::{
     compute_dialog_default, ArchiveFinalSelection, ArchiveSelectionSource, FullArchiveSelection,

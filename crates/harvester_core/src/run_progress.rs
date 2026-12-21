@@ -108,6 +108,17 @@ pub struct ActivityEntry {
 pub const ACTIVITY_FEED_CAPACITY: usize = 50;
 pub(crate) const ACTIVITY_REASON_MAX_CHARS: usize = 200;
 
+/// Run-level facts alongside the stage counters. A partial poll failure is
+/// reported for context but does not by itself make the run a failure.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunFailures {
+    pub all_sources_failed: bool,
+    pub source_failure_message: Option<String>,
+    pub processing_failure: Option<String>,
+    pub halt_notice: Option<String>,
+    // Phase 3 adds the stopped AI worker notice separately from dispatch halts.
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunProgress {
     pub(crate) run_id: u64,
@@ -124,6 +135,7 @@ pub struct RunProgress {
     pub(crate) downloads_deferred: u32,
     /// Sources that failed to poll this run, with their error, in arrival order.
     pub(crate) source_failures: Vec<(String, String)>,
+    pub(crate) processing_failure: Option<String>,
     pub(crate) terminal: bool,
 }
 
@@ -183,6 +195,7 @@ impl RunProgress {
             download_finished_job_ids: BTreeSet::new(),
             downloads_deferred: 0,
             source_failures: Vec::new(),
+            processing_failure: None,
             terminal: false,
         }
     }

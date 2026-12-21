@@ -3190,3 +3190,11 @@ Change: Both writers quote the full URL. The importer searches the first 2,048 r
 Lessons Learned: Distinct filenames can hide a collision in the metadata that readers use to identify articles.
 Prevention: Select by the original job URL and export pairs read back from disk through the download, canonical link and browser comment paths. Check the document count and both URLs.
 Refs: crates/harvester_engine/tests/long_urls.rs, crates/harvester_engine/tests/frontmatter_security.rs, scanner_finds_a_long_url_article_by_its_job_url
+
+## 2026-12-21 - Explain plain batches that failed before producing results
+Type: Bug Fix
+Context: A batch could exit 0 with no queued URLs when every source failed or processing stopped before producing a result.
+Change: The classifier and summary read the same reducer-owned failures. Only runs admitted with AI record a first processing error, including a failed article-list read after startup.
+Lessons Learned: Zero stage counts can mean that work never started. Download-only runs also refresh articles, so a failed read alone cannot establish that processing failed.
+Prevention: Check exit codes and summary text together. Fail a refresh both without AI and after AI startup. Exercise idle AI runs, provider halts, a new run after failure, partial poll failure and a successful pending download alongside failed polls.
+Refs: crates/harvester_core/src/state/run_progress.rs, crates/harvester_batch/src/runner/tests/outcomes.rs, processing_failure_belongs_to_one_run

@@ -83,6 +83,8 @@ impl PipelineWaves {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PipelineAdmission {
     pub scope: PipelineRunScope,
+    /// Remains fixed even when a failed start or Stop disarms processing.
+    pub ai_at_admission: bool,
     pub armed: bool,
     pub configured: bool,
     pub intake_open: bool,
@@ -99,12 +101,13 @@ pub(crate) struct PipelineAdmission {
 impl PipelineAdmission {
     pub(crate) fn new(
         scope: PipelineRunScope,
-        armed: bool,
+        ai_at_admission: bool,
         previous_window: HashSet<Identity>,
     ) -> Self {
         Self {
             scope,
-            armed,
+            ai_at_admission,
+            armed: ai_at_admission,
             configured: false,
             intake_open: true,
             fresh_load: true,

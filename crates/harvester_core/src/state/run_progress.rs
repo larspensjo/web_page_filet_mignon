@@ -87,6 +87,32 @@ impl AppState {
         self.run_progress.as_ref()
     }
 
+    /// Source and processing failures of the active or most recently settled run.
+    /// The halt notice reflects the session's current halt, cleared when a
+    /// request starts a new run.
+    pub fn run_failures(&self) -> crate::RunFailures {
+        let Some(run) = self.run_progress() else {
+            return crate::RunFailures::default();
+        };
+        let (scanned, failed) = self.run_poll_counts();
+        crate::RunFailures {
+            all_sources_failed: scanned > 0 && scanned == failed,
+            source_failure_message: run.source_failure_message(),
+            processing_failure: run.processing_failure.clone(),
+            halt_notice: self.model_dispatch_halt_notice(),
+        }
+    }
+
+    pub(crate) fn run_poll_counts(&self) -> (usize, usize) {
+        self.run_progress().map_or((0, 0), |run| {
+            let scan = run.stage(crate::PipelineStage::ScanningSources);
+            (
+                scan.completed.saturating_add(scan.failed) as usize,
+                scan.failed as usize,
+            )
+        })
+    }
+
     /// Read-only progress snapshot, without building the rest of the desktop view.
     pub fn run_progress_view(&self) -> crate::RunProgressView {
         self.run_progress

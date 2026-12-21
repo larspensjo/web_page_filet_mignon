@@ -868,6 +868,107 @@ fn partial_failures_finish_done_and_retain_failure_counts() {
 }
 
 #[test]
+fn processing_failure_belongs_to_one_run() {
+    let request = || Msg::PipelineRunRequested {
+        scope: crate::PipelineRunScope::Resume,
+    };
+    for reason in ["configuration", "article list"] {
+        let (state, effects) = crate::update(add_metadata(AppState::new()), request());
+        let (state, failure) = if reason == "configuration" {
+            let request_id = effects
+                .iter()
+                .find_map(|effect| match effect {
+                    Effect::LoadProcessingConfiguration { request_id, .. } => Some(*request_id),
+                    _ => None,
+                })
+                .unwrap();
+            (
+                state,
+                Msg::ProcessingConfigurationFailed {
+                    request_id,
+                    reason: reason.into(),
+                },
+            )
+        } else {
+            let (state, _) =
+                crate::fixture_support::complete_processing_configuration(state, effects, 100_000);
+            let request_id = state.triage_in_flight_request_id().unwrap();
+            (
+                state,
+                Msg::TriageArticlesLoadFailed {
+                    request_id,
+                    reason: reason.into(),
+                },
+            )
+        };
+        let (state, _) = crate::update(state, failure);
+        assert!(state.run_progress().unwrap().is_terminal());
+        assert_eq!(
+            state.run_failures().processing_failure.as_deref(),
+            Some(reason)
+        );
+        let (next, _) = crate::update(state, request());
+        assert!(next.run_failures().processing_failure.is_none());
+    }
+}
+
+#[test]
+fn run_failures_view_reports_each_fact() {
+    let state = add_metadata(AppState::new());
+    assert_eq!(state.run_failures(), crate::RunFailures::default());
+    let (state, _) = crate::update(
+        state,
+        Msg::PipelineRunRequested {
+            scope: crate::PipelineRunScope::Full,
+        },
+    );
+    let (state, _) = crate::update(state, Msg::PollStarted { total: 1 });
+    let (state, _) = crate::update(
+        state,
+        Msg::SourcePollFailed {
+            source_id: SourceId::new("feed").unwrap(),
+            error: "timeout".into(),
+        },
+    );
+    let request_id = state
+        .processing_start
+        .as_ref()
+        .unwrap()
+        .configuration_request
+        .unwrap();
+    let (state, _) = crate::update(
+        state,
+        Msg::ProcessingConfigurationFailed {
+            request_id,
+            reason: "missing context".into(),
+        },
+    );
+    let (state, _) = crate::update(
+        state,
+        Msg::LlmQuotaUsageUpdated {
+            reset_generation: 1,
+            usage: Default::default(),
+            budget_exceeded: Some(harvester_engine::llm::RunBudgetExceeded::InputTokens),
+        },
+    );
+    let (state, _) = crate::update(state, Msg::AllSourcesPollEnded);
+    let failures = state.run_failures();
+    assert!(failures.all_sources_failed);
+    assert_eq!(
+        failures.source_failure_message.as_deref(),
+        Some("1 of 1 sources failed. timeout: feed.")
+    );
+    assert_eq!(
+        failures.processing_failure.as_deref(),
+        Some("missing context")
+    );
+    assert!(failures
+        .halt_notice
+        .unwrap()
+        .contains("AI budget for this run used up"));
+}
+
+#[test]
 fn total_source_failure_marks_scanning_failed() {
     let state = tick(AppState::new(), 0);
     let state = crate::update(

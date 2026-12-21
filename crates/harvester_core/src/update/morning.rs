@@ -5,7 +5,7 @@ use crate::morning_archive::{
     CheckpointWrite, ExternalArchiveTarget, FailedStage, GateFacts, LeftOutArticle,
     PortfolioRecord, ResolvedWindow, TargetObservation, ARTICLE_UNAVAILABLE,
 };
-use crate::{AppState, Effect, PipelineStage, StartupInputOutcome};
+use crate::{AppState, Effect, StartupInputOutcome};
 use chrono::{DateTime, Utc};
 use engine_logging::{engine_info, engine_warn};
 use harvester_engine::{archive_url_key, ArchiveWindow};
@@ -86,22 +86,12 @@ impl AppState {
     }
 
     pub fn batch_archive_failed_sources(&self) -> usize {
-        self.batch_archive_poll_counts().1
+        self.run_poll_counts().1
     }
 
     pub fn batch_archive_source_failures(&self) -> &[(String, String)] {
         self.run_progress()
             .map_or(&[], |run| run.source_failures.as_slice())
-    }
-
-    fn batch_archive_poll_counts(&self) -> (usize, usize) {
-        self.run_progress().map_or((0, 0), |run| {
-            let scan = run.stage(PipelineStage::ScanningSources);
-            (
-                scan.completed.saturating_add(scan.failed) as usize,
-                scan.failed as usize,
-            )
-        })
     }
 
     pub(crate) fn archive_processing_window_available(&self) -> bool {
@@ -432,7 +422,7 @@ pub(super) fn request(
     }
     let resolved = morning.window.as_ref().expect("ready window");
     let window = ArchiveWindow::from_submission(Some(resolved.since_utc), submitted_at);
-    let (sources_scanned, failed_sources) = state.batch_archive_poll_counts();
+    let (sources_scanned, failed_sources) = state.run_poll_counts();
     let facts = GateFacts {
         interrupted: morning.interrupted,
         runtime_state_withheld: state.runtime_state_unavailable_notice().is_some(),

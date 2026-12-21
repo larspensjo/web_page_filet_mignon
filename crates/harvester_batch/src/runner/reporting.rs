@@ -1,4 +1,4 @@
-use harvester_core::{PipelineStage, RunProgress, UnfinishedWork};
+use harvester_core::{PipelineStage, RunFailures, RunProgress, UnfinishedWork};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -115,10 +115,11 @@ pub(super) fn print_final_summary(
     queued_urls: usize,
     elapsed: Duration,
     progress: Option<&RunProgress>,
+    failures: RunFailures,
 ) {
     println!(
         "{}",
-        format_final_summary(1, queued_urls, elapsed, progress)
+        format_final_summary(1, queued_urls, elapsed, progress, failures)
     );
 }
 
@@ -127,6 +128,7 @@ pub(super) fn format_final_summary(
     queued_urls: usize,
     elapsed: Duration,
     run_progress: Option<&RunProgress>,
+    failures: RunFailures,
 ) -> String {
     let elapsed = format_summary_elapsed(elapsed);
     let CycleCounts {
@@ -155,6 +157,19 @@ pub(super) fn format_final_summary(
     if let Some(message) = run_progress.and_then(RunProgress::download_deferral_message) {
         summary.push('\n');
         summary.push_str(&message);
+    }
+    for message in [
+        failures.source_failure_message,
+        failures
+            .processing_failure
+            .map(|reason| format!("Processing failed: {reason}")),
+        failures.halt_notice,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        summary.push('\n');
+        summary.push_str(&message.replace(['\r', '\n'], " "));
     }
     summary
 }
@@ -479,7 +494,13 @@ mod tests {
         let (state, _) = harvester_core::update(state, harvester_core::Msg::UrlsSubmitted);
         let (state, _) =
             harvester_core::update(state, harvester_core::Msg::JobDeferred { job_id: 1 });
-        let summary = format_final_summary(1, 1, Duration::ZERO, state.run_progress());
+        let summary = format_final_summary(
+            1,
+            1,
+            Duration::ZERO,
+            state.run_progress(),
+            state.run_failures(),
+        );
         assert!(summary.contains("intake_deferred=1"), "{summary}");
         assert!(
             summary.contains(
@@ -491,7 +512,8 @@ mod tests {
 
     #[test]
     fn ordinary_final_summary_retains_cycle_wording() {
-        let summary = format_final_summary(7, 2, Duration::from_secs(136), None);
+        let summary =
+            format_final_summary(7, 2, Duration::from_secs(136), None, RunFailures::default());
 
         assert!(summary.contains("Batch complete: 7 cycles"));
     }

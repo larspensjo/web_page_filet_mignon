@@ -3,7 +3,7 @@ use super::CycleStartWorkReporter;
 use crate::no_progress::{pipeline_operation, NoProgressWatchdog, NO_PROGRESS_TIMEOUT};
 use chrono::Utc;
 use engine_logging::{engine_debug, engine_info};
-use harvester_core::{update, AppState, Msg, RunProgress};
+use harvester_core::{update, AppState, Msg, RunFailures, RunProgress};
 use harvester_io::host_bootstrap::pump_pre_triage_refresh;
 #[cfg(test)]
 use harvester_io::EffectRunner;
@@ -75,7 +75,10 @@ pub(super) fn should_settle_cycle(status: harvester_core::BatchStatus) -> bool {
     matches!(status, harvester_core::BatchStatus::Settled)
 }
 
-pub(super) fn classify_cycle_outcome(progress: Option<&RunProgress>) -> CycleOutcome {
+pub(super) fn classify_cycle_outcome(
+    progress: Option<&RunProgress>,
+    failures: RunFailures,
+) -> CycleOutcome {
     let counts = super::reporting::CycleCounts::from_progress(progress);
     let stages = [
         counts.downloads,
@@ -83,7 +86,10 @@ pub(super) fn classify_cycle_outcome(progress: Option<&RunProgress>) -> CycleOut
         counts.summaries,
         counts.signals,
     ];
-    let has_failures = stages.iter().any(|stage| stage.failed > 0);
+    let has_failures = stages.iter().any(|stage| stage.failed > 0)
+        || failures.all_sources_failed
+        || failures.processing_failure.is_some()
+        || failures.halt_notice.is_some();
     let has_successes = stages.iter().any(|stage| stage.success > 0);
 
     match (has_successes, has_failures) {
@@ -333,7 +339,10 @@ pub(super) fn run_dispatch_loop_with_state_observer(
         options,
         progress,
     )?;
-    Ok(classify_cycle_outcome(state.run_progress()))
+    Ok(classify_cycle_outcome(
+        state.run_progress(),
+        state.run_failures(),
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]

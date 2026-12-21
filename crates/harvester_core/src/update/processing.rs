@@ -37,6 +37,18 @@ pub(super) fn begin(state: &mut AppState) -> Vec<Effect> {
 }
 
 pub(super) fn fail(state: &mut AppState, reason: String) {
+    // Download-only runs also refresh the article list. Only a run admitted
+    // with AI can lose processing, including on a refresh after startup.
+    let ai_at_admission = state
+        .pipeline_admission
+        .as_ref()
+        .is_some_and(|run| run.ai_at_admission);
+    if let Some(run) = state
+        .run_progress_mut()
+        .filter(|run| ai_at_admission && !run.is_terminal())
+    {
+        run.processing_failure.get_or_insert_with(|| reason.clone());
+    }
     if state.processing_start.take().is_some() {
         engine_warn!("[processing-start] failed: {}", reason);
         if !matches!(state.triage().phase(), crate::TriagePhase::Complete) {

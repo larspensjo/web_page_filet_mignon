@@ -1,6 +1,6 @@
 # Plan: long URLs, run-level AI failures and plain-batch outcomes (source review finding 9 and the FalseSuccess follow-ups)
 
-**Status: revision 2, reviewed draft (2026-12-20). Phase 1 fully green and committed (2026-12-20). Decisions 1 and 2 settled
+**Status: revision 2, reviewed draft (2026-12-20). Phase 1 fully green and committed (2026-12-20). Phase 2 fully green and committed (2026-12-21). Decisions 1 and 2 settled
 (delegated by Lars to Claude, 2026-12-20); decision 3 (Decision Log texts) is approved phase by
 phase when each phase starts.** Written from `main` at `1aa8c36`. Sources: `docs/SourceReview.md`
 finding 9 (12 December, `3b6f79b`), the "Out of scope" list of `docs/plans/Plan.FalseSuccess.md`,
@@ -419,8 +419,9 @@ that slice. No reader changes.
 
 ### Phase 2: plain batch outcome
 
-Run progress gains `processing_failure: Option<String>`, set by `processing::fail` and by a failed
-article-list load while a run is active, in any wave. Core gains a public read-only
+Run progress gains `processing_failure: Option<String>`. For an active run admitted with AI,
+`processing::fail` records the first failure, including an article-list load failure in any wave.
+Core gains a public read-only
 `AppState::run_failures()` returning a `RunFailures` value: all sources failed (the morning gate's
 counts, `crates/harvester_core/src/update/morning.rs:97-105`: scanned > 0 and scanned == failed),
 the grouped source-failure text, the processing failure, and the halt notice. Phase 3 adds the
@@ -692,6 +693,28 @@ code"), Architecture (plain batch outcome), EngineeringDiary. No DecisionLog ent
 
 External testing: none needed.
 
+**2026-12-21 implementation note.** Two failed polls and no work reproduced exit 0.
+The plain batch now exits 1 in that case and explains source, processing and
+dispatch failures. Both fresh and carried-over URLs reached the poll tracker,
+so PE6 needed no extra counting. All four planted faults failed their intended
+tests and were reverted. Review reproduced a keyless article refresh reporting
+a processing failure and turning an idle exit 0 into exit 1. Only runs admitted
+with AI now record processing failures. Tests also cover an idle AI run, a
+refresh after startup, repeated rate limits and the safe key-refusal notice.
+
+**2026-12-21 verification note.** Implemented by Codex GPT-6.3-Astra; reviewed by a separate Claude
+Opus 5.5 agent: approve after fixes, two should-fix (the keyless processing line above; no test
+pinned an AI-configured idle run exiting 0) and four nits, all applied by Codex. The reviewer
+confirmed the morning gate's poll counts moved unchanged, the 66 morning contract tests and the
+import tests pass unchanged, and the earlier keyless drain-test fixture hid no regression (its old
+fixture lacked contexts, so its configuration reload really failed). On the final tree, run by the
+primary: `cargo test --workspace` without the seven timing tests, 09:41-09:43, 1,844 passed, 0
+failed, 1 ignored; clippy, `cargo fmt --check` and `git diff --check` clean. Timing tests, run once
+when the machine had been quiet for a minute (09:47:03, CPU 4 %): `cargo test -p
+harvester_ui_bridge` 09:47-09:48, all six `host_drain_cost` tests and
+`driver_flushes_the_trailing_snapshot_without_another_message` passed; no budget changed, no rerun.
+No desktop format change, so no IPC probe. **Phase 2 is fully green.**
+
 ### Phase 3: a run whose AI cannot run fails as a whole and never hangs (WS1-WS9)
 
 First, confirm scout 3 with two morning tests that show today's loss (they become regression
@@ -856,6 +879,7 @@ archive document older than `window_since_utc` before the morning branch takes t
 
 ## Unknowns (stated, not resolved here)
 
+- On desktop, an interactive triage halt after settlement would appear in the settled run's failure view. Phase 3 should account for this when adding its session-level worker fact.
 - How AI_portfolio shows an unfamiliar reason (`ai_unavailable`) and whether it checks that
   documents fall inside the archive window (Phase 5). AI_portfolio is outside this repository and
   was not read.
