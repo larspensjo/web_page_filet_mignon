@@ -518,6 +518,10 @@ impl ContractFixture for HostServices {
         let checkpoint_path = args.output_dir.join(CHECKPOINT);
         let interrupt = Arc::new(Mutex::new(None::<InterruptHandler>));
         let install_interrupt = Arc::clone(&interrupt);
+        let (mode, isolated) = match mode.strip_prefix("isolated-503+") {
+            Some(m) => (m.to_owned(), true),
+            None => (mode, false),
+        };
         let key_mode = mode.clone();
         let routing_mode = mode.clone();
         let (publish_tx, publish_rx) = mpsc::channel();
@@ -526,10 +530,11 @@ impl ContractFixture for HostServices {
         let router_reply = Arc::clone(&failing_record_reply);
         let settled_refusal = Arc::new(Mutex::new(None));
         let on_work_settled = Arc::clone(&settled_refusal);
-        let fixed_export = matches!(
-            mode.as_str(),
-            "http-503" | "triage-http-501" | "outage-retry"
-        );
+        let fixed_export = isolated
+            || matches!(
+                mode.as_str(),
+                "http-503" | "triage-http-501" | "outage-retry"
+            );
         let services = HostServices::with_adapters(
             move || canned_keys(&key_mode),
             move |paths, args, tx, _keys, defaults, writers| {
@@ -599,10 +604,14 @@ impl ContractFixture for HostServices {
                     refuse_key: mode == "refused-key",
                     outage: mode == "http-503",
                     invalid_triage: mode == "invalid-triage",
-                    article_one_http_error: match mode.as_str() {
-                        "triage-http-400" => Some(400),
-                        "triage-http-501" => Some(501),
-                        _ => None,
+                    article_one_http_error: if isolated {
+                        Some(503)
+                    } else {
+                        match mode.as_str() {
+                            "triage-http-400" => Some(400),
+                            "triage-http-501" => Some(501),
+                            _ => None,
+                        }
                     },
                 });
                 let order = paths.output_dir.join("publication-order");
@@ -742,7 +751,11 @@ impl ContractFixture for HostServices {
             },
             move |handler| *install_interrupt.lock().unwrap() = Some(handler),
         );
-        let services = if fixed_export {
+        let services = if routing_mode == "carry-retry" {
+            services.with_archive_clock(|| "2026-09-24T12:00:00Z".parse().unwrap())
+        } else if routing_mode == "replay-carry" {
+            services.with_archive_clock(|| "2026-09-29T12:00:00Z".parse().unwrap())
+        } else if fixed_export {
             services.with_archive_clock(|| "2026-09-21T12:00:00Z".parse().unwrap())
         } else {
             services

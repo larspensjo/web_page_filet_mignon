@@ -3,14 +3,14 @@ use crate::morning_archive::{
     morning_block_reason, resolve_window, target_key, BatchArchiveOutcome,
     BatchArchiveReason as Reason, BatchArchiveStatus as Status, BriefingCheckpoint,
     CheckpointWrite, ExternalArchiveTarget, FailedStage, GateFacts, LeftOutArticle,
-    PortfolioRecord, ResolvedWindow, TargetObservation, ARTICLE_UNAVAILABLE,
+    PortfolioRecord, ResolvedWindow, TargetObservation, WaitingArticle, ARTICLE_UNAVAILABLE,
 };
 use crate::{AppState, Effect, StartupInputOutcome};
 use chrono::{DateTime, Utc};
 use engine_logging::{engine_info, engine_warn};
 use harvester_engine::{archive_url_key, ArchiveWindow};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     path::{Path, PathBuf},
 };
 
@@ -22,6 +22,8 @@ pub(crate) struct MorningArchive {
     observed: Option<(TargetObservation, DateTime<Utc>)>,
     previous_until_utc: Option<DateTime<Utc>>,
     window: Option<ResolvedWindow>,
+    membership: harvester_engine::MorningMembership,
+    waiting_urls: Vec<String>,
     ready: bool,
     pending: Option<(u64, SavePurpose)>,
     preparing: Option<(u64, BatchArchiveOutcome)>,
@@ -85,6 +87,25 @@ impl AppState {
             .pending
             .as_ref()
             .map(|(id, _)| *id)
+    }
+
+    pub(crate) fn morning_membership(&self) -> &harvester_engine::MorningMembership {
+        static EMPTY: std::sync::LazyLock<harvester_engine::MorningMembership> =
+            std::sync::LazyLock::new(Default::default);
+        self.morning_archive
+            .as_ref()
+            .map_or(&EMPTY, |morning| &morning.membership)
+    }
+
+    pub fn batch_archive_waiting_urls(&self) -> &[String] {
+        self.morning_archive
+            .as_ref()
+            .filter(|m| {
+                m.outcome.as_ref().is_some_and(|outcome| {
+                    matches!(outcome.status, Status::Exported | Status::NothingNew)
+                })
+            })
+            .map_or(&[], |m| &m.waiting_urls)
     }
 
     pub fn batch_archive_failed_sources(&self) -> usize {
@@ -171,6 +192,8 @@ pub(super) fn configure(state: &mut AppState, target: PathBuf) -> Vec<Effect> {
         observed: None,
         previous_until_utc: None,
         window: None,
+        membership: Default::default(),
+        waiting_urls: Vec::new(),
         pending: None,
         preparing: None,
         publishing: None,
@@ -274,6 +297,14 @@ fn try_resolve(state: &mut AppState) -> Vec<Effect> {
     );
     let advance = resolved.checkpoint_advance;
     let record = resolved.record.clone();
+    morning.membership = harvester_engine::MorningMembership {
+        carried: record
+            .waiting
+            .iter()
+            .map(|(url, item)| (url.clone(), item.fetched_utc))
+            .collect(),
+        confirmed_undated: record.confirmed_undated.clone(),
+    };
     morning.window = Some(resolved);
     morning.loaded = None;
     morning.observed = None;
@@ -494,12 +525,102 @@ pub(super) fn request(
     }
 
     let mut record = resolved.record.clone();
+    let (mut left_out, waiting_urls) =
+        stage_unfinished(state, morning, &mut record, window, submitted_at);
+    let target = ExternalArchiveTarget {
+        path: morning.target.clone(),
+        disposition: resolved.disposition,
+        membership: morning.membership.clone(),
+    };
+    let prepared = archive::prepare_morning_request(state, request_id, target, window, &record);
+    let Effect::ArchiveRequested {
+        ordered_urls,
+        folds,
+        ..
+    } = &prepared
+    else {
+        unreachable!()
+    };
+    let selected = ordered_urls.len();
+    stage_carried(state, &mut record, window, ordered_urls, folds);
+    left_out.sort_unstable_by(|a, b| a.url.cmp(&b.url));
+    engine_info!(
+        "[morning-archive] target={} selected={selected} left_out={}",
+        morning.target.display(),
+        left_out.len()
+    );
+    for article in &left_out {
+        engine_info!(
+            "[morning-archive] left_out target={} url={} reason={}",
+            morning.target.display(),
+            article.url,
+            article.reason
+        );
+    }
+    state.morning_archive.as_mut().unwrap().waiting_urls = waiting_urls;
+    if selected == 0 {
+        let mut result = outcome(Status::NothingNew, None, failed_sources, None);
+        result.left_out = left_out;
+        if record.pending_left_out.is_empty()
+            && record.pending_waiting.is_empty()
+            && record.pending_passed_over.is_empty()
+        {
+            state.morning_archive.as_mut().unwrap().outcome = Some(result);
+            return Vec::new();
+        }
+        record.commit_articles();
+        return vec![save_record(
+            state,
+            record,
+            CheckpointWrite::Unchanged,
+            SavePurpose::NothingNew(result),
+        )];
+    }
+
+    let mut result = outcome(Status::Exported, None, failed_sources, Some(window));
+    result.left_out = left_out;
+    record.pending_until_utc = Some(window.until_utc());
+    record.pending_under_tracking = true;
+    vec![save_record(
+        state,
+        record,
+        CheckpointWrite::Unchanged,
+        SavePurpose::Intent {
+            request: Box::new(prepared),
+            outcome: result,
+        },
+    )]
+}
+
+fn stage_unfinished(
+    state: &AppState,
+    morning: &MorningArchive,
+    record: &mut PortfolioRecord,
+    window: ArchiveWindow,
+    submitted_at: DateTime<Utc>,
+) -> (Vec<LeftOutArticle>, Vec<String>) {
     let mut left_out = Vec::new();
-    let mut omissions = BTreeMap::new();
-    let mut waiting_url = None;
+    let mut waiting_urls = Vec::new();
+    // A pruned article will never reach either processing or selection.
+    for (url, carry) in &record.waiting {
+        if state.saved_results_for_url(url).is_none() {
+            record
+                .pending_left_out
+                .insert(url.clone(), carry.fetched_utc);
+            left_out.push(LeftOutArticle {
+                url: url.clone(),
+                title: None,
+                reason: ARTICLE_UNAVAILABLE.into(),
+            });
+        }
+    }
     for entry in state.saved_results_entries().filter(|entry| {
         entry.is_unsettled(state.briefing_triage_policy())
-            && window.contains(entry.article.fetched_utc.as_deref())
+            && morning.membership.contains(
+                window,
+                &entry.article.url,
+                entry.article.fetched_utc.as_deref(),
+            )
     }) {
         let article = &entry.article;
         let key = archive_url_key(&article.url);
@@ -508,11 +629,28 @@ pub(super) fn request(
         }
         let waiting = morning.waiting.get(&key);
         let fetched = omission_date(article.fetched_utc.as_deref());
-        if waiting.is_some()
-            && submitted_at - fetched.unwrap_or(submitted_at) < chrono::TimeDelta::days(7)
+        // The portfolio may still confirm a previous copy. Keep its document
+        // replayable across cache changes unless this run found a content failure.
+        if record
+            .waiting
+            .get(&key)
+            .is_some_and(|carry| carry.published_until_utc.is_some())
+            && !morning.failures.contains_key(&key)
         {
-            waiting_url = Some(&article.url);
-            break;
+            continue;
+        }
+        if waiting.is_some() {
+            let carry = record.waiting.get(&key).cloned().unwrap_or(WaitingArticle {
+                fetched_utc: fetched,
+                first_wait_utc: submitted_at,
+                published_until_utc: None,
+            });
+            let since = carry.fetched_utc.unwrap_or(carry.first_wait_utc);
+            if submitted_at - since < chrono::TimeDelta::days(7) {
+                record.pending_waiting.insert(key, carry);
+                waiting_urls.push(article.url.clone());
+                continue;
+            }
         }
         let reason = match morning.failures.get(&key).or(waiting) {
             Some(stages) => format!(
@@ -530,77 +668,51 @@ pub(super) fn request(
             title: article.source_title.clone(),
             reason,
         });
-        omissions.insert(key, fetched);
+        record.pending_left_out.insert(key, fetched);
     }
-    // Until waiting URLs can travel with a checkpoint, keep the entire window.
-    if let Some(url) = waiting_url {
-        engine_info!(
-            "[morning-archive] target={} gate=blocked reason=ai_unavailable waiting_url={}",
-            morning.target.display(),
-            url
-        );
-        state.morning_archive.as_mut().unwrap().outcome = Some(outcome(
-            Status::CycleFailed,
-            Some(Reason::AiUnavailable),
-            failed_sources,
-            None,
-        ));
-        return Vec::new();
-    }
-    left_out.sort_unstable_by(|a, b| a.url.cmp(&b.url));
+    (left_out, waiting_urls)
+}
 
-    let target = ExternalArchiveTarget {
-        path: morning.target.clone(),
-        disposition: resolved.disposition,
-    };
-    let prepared = archive::prepare_morning_request(state, request_id, target, window, &record);
-    let Effect::ArchiveRequested { ordered_urls, .. } = &prepared else {
-        unreachable!()
-    };
-    let selected = ordered_urls.len();
-    engine_info!(
-        "[morning-archive] target={} selected={selected} left_out={}",
-        morning.target.display(),
-        left_out.len()
-    );
-    for article in &left_out {
-        engine_info!(
-            "[morning-archive] left_out target={} url={} reason={}",
-            morning.target.display(),
-            article.url,
-            article.reason
-        );
+fn stage_carried(
+    state: &AppState,
+    record: &mut PortfolioRecord,
+    window: ArchiveWindow,
+    ordered_urls: &[String],
+    folds: &harvester_engine::ArchiveFoldReport,
+) {
+    if record.waiting.is_empty() {
+        return;
     }
-    if selected == 0 {
-        let mut result = outcome(Status::NothingNew, None, failed_sources, None);
-        result.left_out = left_out;
-        if omissions.is_empty() {
-            state.morning_archive.as_mut().unwrap().outcome = Some(result);
-            return Vec::new();
+    // A folded member is also represented in the archive. Stage the publication
+    // mark only in the intent. Preparation can still report an unavailable URL.
+    let represented: std::collections::HashSet<_> = ordered_urls
+        .iter()
+        .map(|url| archive_url_key(url))
+        .chain(
+            folds
+                .values()
+                .flatten()
+                .map(|member| archive_url_key(&member.url)),
+        )
+        .collect();
+    for (url, carry) in &record.waiting {
+        if record.pending_left_out.contains_key(url) || record.pending_waiting.contains_key(url) {
+            continue;
         }
-        record.left_out.append(&mut omissions);
-        return vec![save_record(
-            state,
-            record,
-            CheckpointWrite::Unchanged,
-            SavePurpose::NothingNew(result),
-        )];
+        if represented.contains(url) {
+            let mut published = carry.clone();
+            published
+                .published_until_utc
+                .get_or_insert(window.until_utc());
+            record.pending_waiting.insert(url.clone(), published);
+        } else if state.saved_results_for_url(url).is_some_and(|entry| {
+            state
+                .morning_membership()
+                .contains(window, url, entry.article.fetched_utc.as_deref())
+        }) {
+            record.pending_passed_over.insert(url.clone());
+        }
     }
-
-    let mut result = outcome(Status::Exported, None, failed_sources, Some(window));
-    result.left_out = left_out;
-    record.pending_until_utc = Some(window.until_utc());
-    record.pending_under_tracking = true;
-    record.pending_left_out = omissions;
-    vec![save_record(
-        state,
-        record,
-        CheckpointWrite::Unchanged,
-        SavePurpose::Intent {
-            request: Box::new(prepared),
-            outcome: result,
-        },
-    )]
 }
 
 fn omission_date(raw: Option<&str>) -> Option<DateTime<Utc>> {
@@ -648,9 +760,9 @@ pub(super) fn prepared(
             .saved_results_for_url(&url)
             .map(|entry| &entry.article);
         let fetched = omission_date(article.and_then(|article| article.fetched_utc.as_deref()));
-        record
-            .pending_left_out
-            .insert(archive_url_key(&url), fetched);
+        let key = archive_url_key(&url);
+        record.pending_waiting.remove(&key);
+        record.pending_left_out.insert(key, fetched);
         engine_info!(
             "[morning-archive] left_out target={} url={} reason={ARTICLE_UNAVAILABLE}",
             target.display(),
@@ -666,9 +778,7 @@ pub(super) fn prepared(
 
     let purpose = if doc_count == 0 {
         finish_without_publication(state, request_id);
-        record.pending_until_utc = None;
-        record.pending_under_tracking = false;
-        record.left_out.append(&mut record.pending_left_out);
+        record.commit_articles();
         result.status = Status::NothingNew;
         result.window = None;
         SavePurpose::NothingNew(result)

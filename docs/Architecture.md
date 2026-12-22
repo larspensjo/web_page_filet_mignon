@@ -288,10 +288,12 @@ supplies evidence even for an equal or older window start. Null or invalid
 observations leave saved evidence intact.
 
 Publication intent includes new omissions and marks that this build started
-the publication. The reducer reconciles a pending bound against the target's
+the publication. The same intent stages new waits and carried publication
+marks in `pending_waiting`. It stages ordinary selection omissions separately
+in `pending_passed_over`. The reducer reconciles a pending bound against the target's
 validated trailing index. A match recovers the last-published bound and
-omissions and advances an earlier desktop checkpoint. A mismatch clears the
-intent and its omissions. Neither operation creates consumer evidence.
+omissions, waits and retirements and advances an earlier desktop checkpoint. A mismatch
+discards the provisional changes and preserves earlier waits. Neither operation creates consumer evidence.
 A superseding archive can replay an unconfirmed span with its reported
 omissions removed, and the publish worker keeps the old bytes. A start past
 a dated omission retires its URL because the new window excludes it by date.
@@ -310,17 +312,32 @@ failure, AI access refusal, AI unavailability, LLM quota, credit or rate-limit
 halt, then total failure of this run's source intake. A failed configuration
 reload or article-list load in any wave gives `saved_results_unavailable`.
 A stopped worker, a system-failure halt or other remaining AI unavailability
-gives `ai_unavailable`. After the source check, a waiting article also gives
-`ai_unavailable` until the morning record can carry articles forward.
+gives `ai_unavailable`. Individual waiting articles allow publication.
 
 The morning tracks system-only failures separately by archive URL. Success
 removes a wait. A content failure in either order makes the article an
 ordinary failure with all failed stages in pipeline order. For an unsettled
 in-window article, the reducer compares the fetch timestamp with the export
 request instant before rounding the archive bound. At seven days or more it
-names the failure as usual. A younger article waits, as does one without a
-usable fetch date. A wait currently blocks the entire morning so the next
-run can retry the same window.
+names a still-failing article as usual. A younger article waits. An undated
+article counts from its first saved wait. The batch logs and prints the
+waiting count and URLs before its result line.
+
+The reducer resolves morning membership once per target. Each URL in
+`waiting` can cross the lower date bound. Initial loads and refreshes pass
+that membership to the corpus matcher. Saved results use it for the window
+flag, keeping recent desktop-only rows out of morning selection. The same
+rule governs unfinished work, signal folds, priorities, annotations and
+export coverage. Read hints use the earliest carried fetch date or a full
+read for an undated carry. The archive bounds stay unchanged.
+
+A published carry keeps the earliest window end that included it, even
+when a later replay supersedes the first copy. Only consumer evidence
+reaching that end retires it as delivered. Confirmed undated carries need
+a separate URL set to prevent a repeat. A missing saved article ends its wait
+with a named `article_unavailable` omission. Ordinary selection omissions
+count toward coverage and leave the waiting list on completion or an empty
+save without entering `left_out`. Age alone never removes a published carry.
 
 The gate blocks selection and omission recording before any publication write.
 A run that passes the gate uses the desktop
@@ -338,11 +355,11 @@ fetch date from saved results. The reducer saves all omissions in the intent
 and waits for acknowledgement before releasing publication. A successful
 publication saves its bound in `since_utc` and the last-published field,
 records completion of confirmation tracking, moves pending omissions to
-`left_out` and clears the intent in one write. Startup reconciliation uses
+`left_out`, commits waits and clears the intent in one write. Startup reconciliation uses
 the same saved omissions when the target index matches the pending bound.
 
 An empty selection or zero surviving documents gives `nothing_new`. The reducer
-saves the omissions and clears any intent without moving the checkpoint or
+saves waits and omissions and clears any intent without moving the checkpoint or
 replacing the target. As with a failed publication, `begin_export(..., true, ...)`
 has already cleared signal-candidate overrides if preparation started. Desktop
 Archive still prepares and writes in a single worker request.

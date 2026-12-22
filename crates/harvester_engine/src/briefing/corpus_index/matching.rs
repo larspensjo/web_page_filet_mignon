@@ -134,6 +134,7 @@ impl<'a> ArticleMatcher<'a> {
         &self,
         entries: &[TriageLoadEntry],
         since: Option<DateTime<Utc>>,
+        membership: &crate::MorningMembership,
         request_id: Option<u64>,
     ) -> Vec<usize> {
         let mut matched: Vec<_> = entries.iter().map(|_| Match::Unmatched).collect();
@@ -258,6 +259,24 @@ impl<'a> ArticleMatcher<'a> {
             engine_warn!(
                 "[corpus-index]{request} {unmatched} completed job(s) in the load window or without a fetch time could not be matched to an article file. {outside_window} completed job(s) outside the load window could not be matched to an article file. {already_claimed} completed job(s) resolved to an article file already matched to another job.{names}"
             );
+        }
+        // Waiting records can outlive job history. Append only exact carried
+        // members, after matching so no completed job loses its place.
+        if !membership.carried.is_empty() {
+            let mut extra: Vec<_> = self
+                .exact
+                .values()
+                .filter(|article| {
+                    article.inside_window
+                        && !claimed.contains(article.url)
+                        && membership
+                            .carried
+                            .contains_key(&crate::archive_url_key(article.url))
+                })
+                .map(|article| article.index)
+                .collect();
+            extra.sort_unstable();
+            selected.extend(extra);
         }
         selected
     }

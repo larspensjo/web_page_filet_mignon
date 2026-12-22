@@ -4,11 +4,19 @@ use crate::{state::ModelDispatchHalt, StartupReadinessStatus};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt,
     path::{Path, PathBuf},
     time::SystemTime,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingArticle {
+    pub fetched_utc: Option<DateTime<Utc>>,
+    pub first_wait_utc: DateTime<Utc>,
+    /// Earliest publication containing this URL, including a superseded copy.
+    pub published_until_utc: Option<DateTime<Utc>>,
+}
 
 pub type PortfolioRecords = BTreeMap<String, PortfolioRecord>;
 
@@ -44,6 +52,16 @@ pub struct PortfolioRecord {
     pub left_out: BTreeMap<String, Option<DateTime<Utc>>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pending_left_out: BTreeMap<String, Option<DateTime<Utc>>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub waiting: BTreeMap<String, WaitingArticle>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pending_waiting: BTreeMap<String, WaitingArticle>,
+    // Ordinary selection omissions end the wait without recording a failure.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub pending_passed_over: BTreeSet<String>,
+    // Date bounds alone cannot exclude a confirmed undated carry from future windows.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub confirmed_undated: BTreeSet<String>,
 }
 
 impl PortfolioRecord {
@@ -54,6 +72,17 @@ impl PortfolioRecord {
     ) {
         self.last_archive_until_utc = Some(until_utc);
         self.confirmation_tracked |= started_under_tracking;
+        self.commit_articles();
+    }
+
+    pub(crate) fn commit_articles(&mut self) {
+        self.waiting.append(&mut self.pending_waiting);
+        for url in self.pending_left_out.keys() {
+            self.waiting.remove(url);
+        }
+        for url in std::mem::take(&mut self.pending_passed_over) {
+            self.waiting.remove(&url);
+        }
         self.pending_until_utc = None;
         self.pending_under_tracking = false;
         self.left_out.append(&mut self.pending_left_out);
@@ -253,6 +282,7 @@ pub enum PreviousArchiveDisposition {
 pub struct ExternalArchiveTarget {
     pub path: PathBuf,
     pub disposition: PreviousArchiveDisposition,
+    pub membership: harvester_engine::MorningMembership,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -312,6 +342,8 @@ pub fn resolve_window(
         }
     }
     record.pending_left_out.clear();
+    record.pending_waiting.clear();
+    record.pending_passed_over.clear();
     let sidecar = seen.sidecar.valid_until(now);
     let last_archive = record.last_archive_until_utc;
     let within_last_archive = |until| last_archive.is_none_or(|last| until <= last);
@@ -351,6 +383,16 @@ pub fn resolve_window(
     record
         .left_out
         .retain(|_, fetched| fetched.is_none_or(|fetched| fetched >= since_utc));
+    record.waiting.retain(|url, article| {
+        let confirmed = article
+            .published_until_utc
+            .zip(evidence)
+            .is_some_and(|(published, until)| until >= published);
+        if confirmed && article.fetched_utc.is_none() {
+            record.confirmed_undated.insert(url.clone());
+        }
+        !confirmed
+    });
     let (disposition, previous_superseded) = match seen.archive {
         ObservedArchive::Absent => (PreviousArchiveDisposition::None, false),
         ObservedArchive::Present { stamp, index } => {

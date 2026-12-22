@@ -3214,3 +3214,11 @@ Change: Classify failures before reducing replies. Stop new requests on the thir
 Lessons Learned: Triage startup can be skipped. Reset both failure counters at run creation. Rounding the export bound can age an article past a week early, so use the request instant.
 Prevention: Test both sides of the seven-day cutoff, partial stage recovery, an empty first wave and healthy retries after isolated HTTP 501 and repeated HTTP 503 failures. Compare archive, sidecar and checkpoint bytes across each failure. Check notices for provider bodies and test key scrubbing through `complete()` with a malformed HTTP 200 reply.
 Refs: crates/harvester_core/src/update/morning.rs, failure_cause_table, isolated_http_501_holds_the_morning_back, three_http_503_failures_halt_and_retry_the_next_morning
+
+## 2026-12-22 - Carry waiting articles across confirmed morning windows
+Type: Implementation
+Context: One temporary failure held back the whole morning. Moving the window without remembering that URL would lose the article.
+Change: Persist waits with the publication intent or empty result. Apply the same lower-bound exception to loads, selection and export. Keep the first published bound through replay until confirmation or a named omission. Under option A, ordinary selection omissions count in coverage and leave the waiting list on completion without entering `left_out`. Name a missing saved article `article_unavailable`.
+Lessons Learned: A saved result can be recent enough for the desktop while outside the morning window. A confirmed undated carry needs a durable exclusion. A pruned article never reaches selection, so check the waiting list against saved results.
+Prevention: Exercise two confirmed windows, supersession, lost replies, failed completion saves, refreshed loads, fold membership and the exact seven-day cutoff. Check coverage and replay after a low priority or manual exclusion, rollback on intent mismatch and retirement after pruning.
+Refs: crates/harvester_core/src/morning_archive.rs, carried_membership_spans_every_layer, waiting_article_reaches_next_confirmed_archive, unconfirmed_carried_article_replays_in_superseding_archive, carried_article_below_cutoff_counts_only_in_coverage, pruned_waiting_article_is_named_once_and_retired

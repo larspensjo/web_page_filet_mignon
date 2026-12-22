@@ -284,9 +284,30 @@ pub(super) fn prepare_morning_request(
     window: ArchiveWindow,
     record: &PortfolioRecord,
 ) -> Effect {
-    let signal = state.signal_candidate_selection_matching(|url| {
-        !record.left_out.contains_key(&archive_url_key(url))
+    let mut signal = state.signal_candidate_selection_matching(|url| {
+        let key = archive_url_key(url);
+        !record.left_out.contains_key(&key)
+            && !record.pending_left_out.contains_key(&key)
+            && !record.pending_waiting.contains_key(&key)
     });
+    // Preserve a previously published carry even if current cache keys or
+    // selection settings changed since the unconfirmed publication.
+    for (url, carry) in &record.waiting {
+        if carry.published_until_utc.is_some()
+            && !record.pending_left_out.contains_key(url)
+            && !signal
+                .selected_urls
+                .iter()
+                .any(|selected| archive_url_key(selected) == *url)
+            && !signal
+                .folds
+                .values()
+                .flatten()
+                .any(|member| archive_url_key(&member.url) == *url)
+        {
+            signal.selected_urls.push(url.clone());
+        }
+    }
     let basename = target
         .path
         .file_name()
@@ -403,7 +424,11 @@ fn window_archive_selection(
         ordered_urls,
         mut folds,
     } = selection;
-    let in_window = |url: &str| window.contains(state.archive_fetched_utc(url));
+    let in_window = |url: &str| {
+        state
+            .morning_membership()
+            .contains(window, url, state.archive_fetched_utc(url))
+    };
     folds.retain(|_, members| {
         members.retain(|member| in_window(&member.url));
         !members.is_empty()
@@ -471,7 +496,14 @@ fn build_priority_snapshot(
 ) -> std::collections::HashMap<String, u8> {
     state
         .saved_results_entries()
-        .filter(|entry| entry.in_window && window.contains(entry.article.fetched_utc.as_deref()))
+        .filter(|entry| {
+            entry.in_window
+                && state.morning_membership().contains(
+                    window,
+                    &entry.article.url,
+                    entry.article.fetched_utc.as_deref(),
+                )
+        })
         .filter_map(|entry| {
             entry
                 .triage

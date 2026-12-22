@@ -1096,8 +1096,117 @@ fn isolated_http_400_leaves_out_only_the_failed_article() {
 }
 
 #[test]
-fn isolated_http_501_holds_the_morning_back() {
-    assert_outage_retry("triage-http-501", 2);
+fn isolated_http_501_waits_for_a_later_morning() {
+    let (fixture, _) = isolated_wait("triage-http-501");
+    assert!(!fixture
+        .log()
+        .contains(r#"article dispatch halted kind="system_failure""#));
+    assert!(fixture.portfolio().left_out.is_empty());
+    assert!(fixture.portfolio().waiting.contains_key(WAITING_URL));
+}
+
+const WAITING_URL: &str = "https://carry-over.synthetic/article-1";
+
+fn isolated_wait(mode: &str) -> (Fixture, archive_out_support::Run) {
+    let fixture = Fixture::with_outage_articles(2);
+    let run = fixture.run(mode);
+    let result = run.result(0, "exported", None);
+    assert_eq!(result["left_out"], serde_json::json!([]));
+    assert_eq!(result["articles"], 1);
+    assert!(fixture.archive().contains(archive_out_support::URL));
+    assert!(!fixture.archive().contains(WAITING_URL));
+    (fixture, run)
+}
+
+fn retry_waiting() -> (Fixture, serde_json::Value) {
+    let (fixture, first) = isolated_wait("isolated-503+normal");
+    let result = first.result(0, "exported", None);
+    assert!(!fixture.portfolio().left_out.contains_key(WAITING_URL));
+    fixture.confirm(result["until_utc"].as_str().unwrap());
+    let retry = fixture.run("carry-retry").result(0, "exported", None);
+    assert_eq!(retry["since_utc"], result["until_utc"]);
+    assert_eq!(retry["articles"], 1);
+    assert_eq!(retry["left_out"], serde_json::json!([]));
+    assert!(fixture.archive().contains(WAITING_URL));
+    assert!(!fixture.archive().contains(archive_out_support::URL));
+    (fixture, retry)
+}
+
+#[test]
+fn waiting_article_reaches_next_confirmed_archive() {
+    let (fixture, retry) = retry_waiting();
+    fixture.confirm(retry["until_utc"].as_str().unwrap());
+    fixture.run("replay-carry").result(10, "nothing_new", None);
+    assert!(!fixture.portfolio().waiting.contains_key(WAITING_URL));
+    assert_eq!(
+        fixture
+            .log()
+            .lines()
+            .filter(|line| line.contains("retired") && line.contains(WAITING_URL))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn pruned_waiting_article_is_named_once_and_retired() {
+    let (fixture, first) = isolated_wait("isolated-503+normal");
+    let result = first.result(0, "exported", None);
+    fixture.confirm(result["until_utc"].as_str().unwrap());
+    fs::remove_file(fixture.output.join("article-1.md")).unwrap();
+    let retry = fixture.run("carry-retry").result(10, "nothing_new", None);
+    assert_eq!(
+        retry["left_out"],
+        serde_json::json!([{
+            "url": WAITING_URL, "title": null, "reason": "article_unavailable"
+        }])
+    );
+    assert!(!fixture.portfolio().waiting.contains_key(WAITING_URL));
+    let replay = fixture.run("replay-carry").result(10, "nothing_new", None);
+    assert_eq!(replay["left_out"], serde_json::json!([]));
+}
+
+#[test]
+fn unconfirmed_carried_article_replays_in_superseding_archive() {
+    let (fixture, retry) = retry_waiting();
+    let replay = fixture.run("replay-carry").result(0, "exported", None);
+    assert_eq!(replay["since_utc"], retry["since_utc"]);
+    assert_eq!(replay["previous_superseded"], true);
+    assert_eq!(replay["articles"], 1);
+    assert!(fixture.archive().contains(WAITING_URL));
+    assert!(!fixture.archive().contains(archive_out_support::URL));
+}
+
+#[test]
+fn waiting_articles_survive_every_completion_path() {
+    for (mode, reason) in [
+        ("normal", None),
+        ("drop-success", Some("export_ack_lost")),
+        ("completion-record-failure", Some("checkpoint_not_saved")),
+    ] {
+        let fixture = Fixture::with_outage_articles(2);
+        let result = fixture
+            .run(&format!("isolated-503+{mode}"))
+            .result(0, "exported", reason);
+        assert_eq!(result["left_out"], serde_json::json!([]));
+        fixture
+            .run("interrupt-before")
+            .result(20, "cycle_failed", Some("interrupted"));
+        assert!(fixture.portfolio().pending_until_utc.is_none());
+        assert!(fixture.portfolio().left_out.is_empty());
+        assert!(fixture.portfolio().waiting.contains_key(WAITING_URL));
+    }
+}
+
+#[test]
+fn waiting_articles_are_printed_before_the_result_line() {
+    let (fixture, run) = isolated_wait("isolated-503+normal");
+    let notice = "1 article waits for a later morning";
+    let before = run.stdout.split_once("HARVESTER_RESULT ").unwrap().0;
+    for output in [before, &fixture.log()] {
+        assert!(output.contains(notice));
+        assert!(output.split_once(notice).unwrap().1.contains(WAITING_URL));
+    }
 }
 
 #[test]

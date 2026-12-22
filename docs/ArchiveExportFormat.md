@@ -12,6 +12,11 @@ time rounded up to a whole second. `since` keeps its exact instant, including
 fractional seconds. The request builder and exporter use the same parsed-time
 comparison. A malformed date in valid article frontmatter stays in the window.
 
+A morning export also covers carried articles from that target's waiting
+record. A document or folded member can therefore predate `window_since_utc`.
+Its original fetch date is preserved, so `fetched_from` can precede the window.
+The upper bound still applies. Desktop exports have no carry exception.
+
 ## Document block
 
 Each block begins with `===== DOC START =====`. Its canonical header ends at
@@ -106,8 +111,11 @@ against the export window. An out-of-window representative gives its position
 to the first in-window folded member in that same order.
 The promoted article uses its own annotations and summary and lists the other
 members with their original reasons. The promoted member represents the
-selection, even if its own URL appears later in the selection. Neither URL is
-reported as unavailable. A group with no surviving member writes and counts
+selection, even if its own URL appears later in the selection. For an ordinary
+group neither URL is reported as unavailable. If promotion removes a carried representative's
+URL or the whole group is lost, the morning reports each missing carried
+URL as `article_unavailable` so it cannot be mistaken for a published carry.
+A group with no surviving member writes and counts
 nothing in the archive. The morning result names the selected URL in that case.
 
 ## Body escaping and trust boundary
@@ -167,7 +175,10 @@ position.
 The coverage fields begin immediately after `fetched_to`. `window_count` is
 the number of canonical URLs in the exporter's document map after both fetch
 bounds and URL deduplication, including articles under `linked/`, before the
-selected documents are removed. The upper bound narrows this population by
+selected documents are removed. Morning coverage includes each carried URL
+with readable frontmatter once, including those older than the start.
+An undated carry already confirmed by the consumer stays out. The upper
+bound narrows this population by
 excluding dates at or after `until`. An unparseable `fetched_utc` passes the
 bounds. Linked pages are included in this population and usually increase
 `unavailable` because they are outside triage.
@@ -252,14 +263,18 @@ target in place. NTFS metadata durability across power loss is outside the
 contract.
 
 Morning publication first saves the intended window and any known omissions.
-The worker prepares the archive in memory without touching the target. If a
-document survives, Harvester saves the intent again with all unavailable URLs
+That intent also saves new waits and provisional publication marks in
+`pending_waiting` and stages the end of waits for ordinary selection omissions
+in `pending_passed_over`. The worker prepares the archive in memory without touching
+the target. If a document survives, Harvester saves the intent again with all unavailable URLs
 and waits for acknowledgement before allowing the worker to replace the target.
 A failed intent save prevents publication. If no document survives, Harvester
 discards the preparation, clears the intent and records all omissions in one
 write without advancing the checkpoint. Startup completes a pending intent
 only if the target index matches its window end. Otherwise it clears that
-intent and its provisional omissions.
+intent and its provisional omissions, waits and retirements. A matching index, a normal
+publication reply and recovery of a lost publication reply all commit the
+same changes. Both forms of `nothing_new` save waits, retirements and omissions together.
 
 For morning publication, replacing a windowed archive without a kept copy
 requires recorded consumer confirmation at or after the archive's
@@ -310,6 +325,21 @@ missed completion save. Runs that publish nothing and publication intents
 from older builds leave migration pending. An older build can still read the
 window start. If it saves the record, the added fields are dropped and the
 next publication with the newer build keeps a copy again.
+
+Each target's `waiting` map uses canonical URLs. It records the fetch time,
+the first wait and the earliest published window end containing the article.
+A later start alone cannot retire a wait. Replays keep the article until
+consumer evidence reaches that end, including a late confirmation of a
+superseded copy. A confirmed undated carry stays in `confirmed_undated`
+because the date filter cannot prevent a repeat. Naming an article in
+`left_out` ends its wait. Older records default to empty waiting lists.
+
+**Do not downgrade.** A pre-Phase-5 build that saves the record drops
+`waiting`, `pending_waiting`, `pending_passed_over` and `confirmed_undated`.
+Waiting articles fetched before the window start are then lost without
+being named. The morning branch must never move back below Phase 5.
+Do not run a pre-Phase-5 desktop build on the same output folder while
+any article waits.
 
 Older per-target records with a `strikes` field
 load with that field ignored.
@@ -379,7 +409,12 @@ uses `[]` for zero items.
 
 An in-window article is left out if it lacks current triage, a required
 summary, or a required score. Pre-triage exclusions and articles below the
-priority cutoff are ordinary selection omissions. An item's `reason` is
+priority cutoff are ordinary selection omissions. A carried article passed
+over by normal selection counts in `window_count` and its bucket of
+`unexported_by_priority`. Its wait ends when publication completes or the
+`nothing_new` record is saved. It never appears in `left_out`, even on replay.
+A carry whose saved article is gone is named `article_unavailable`.
+For missing processing results the `reason` is
 `not_finished` when this run recorded no stage failure. Otherwise it is
 `failed:` followed by the failed stages, joined with `+` in pipeline order
 (`triage`, `summary`, `scoring`). Each failed stage appears once and the
@@ -414,8 +449,8 @@ reason takes precedence.
 | Exit code | Status | Effect |
 | --- | --- | --- |
 | 0 | `exported` | Archive published. After a failed completion save, the next run reconciles the publication if it can read the saved intent. |
-| 10 | `nothing_new` | The selection was empty or no selected document survived preparation. The target, sidecar and desktop checkpoint stay in place. The per-target record marks any reported articles as left out. |
-| 20 | `cycle_failed` | A run-level failure held back publication. The ordered gate checks `interrupted`, `runtime_state_unreadable`, `result_store_unavailable`, `saved_results_unavailable`, `source_registry_unreadable`, `ai_access_refused`, `ai_unavailable`, `quota_halted`, then `total_failure` of source polls. A final temporary check reports `ai_unavailable` for any waiting article. |
+| 10 | `nothing_new` | The selection was empty or no selected document survived preparation. The target, sidecar and desktop checkpoint stay in place. The per-target record saves waits and marks any reported omissions as left out. |
+| 20 | `cycle_failed` | A run-level failure held back publication. The ordered gate checks `interrupted`, `runtime_state_unreadable`, `result_store_unavailable`, `saved_results_unavailable`, `source_registry_unreadable`, `ai_access_refused`, `ai_unavailable`, `quota_halted`, then `total_failure` of source polls. |
 | 21 | `export_failed` | The new archive was not published. A failed intent save reports `record_not_saved`. |
 | 22 | `locked` | Another host holds the output folder lock. |
 | 23 | `update_failed` | The morning launcher could not prepare the checkout. Reasons include `no_morning_branch`, `morning_not_on_main`, `clone_failed`, `checkout_foreign`, `checkout_dirty`, `checkout_diverged`, and `fast_forward_failed`. |
@@ -429,15 +464,15 @@ This includes a halt after three article requests end in connection or
 system failures without an intervening success. Content failures neither
 count toward that limit nor reset it.
 
-Until the record can carry waiting articles forward, even one waiting article
-blocks an otherwise publishable morning with `cycle_failed` and `ai_unavailable`.
-If multiple stages are waiting for one URL, a successful retry clears only
-the stage that succeeded. An unsettled article with only system failures waits for its first seven days
-from fetch, measured at the export request. Missing or invalid fetch dates
-count as newly fetched. The run leaves the window unchanged and records no
-omissions. At seven days or later an isolated system failure is named
-`failed:<stages>` like a content failure. A content failure in the same run
-also makes the article an ordinary failure.
+An unsettled article with only system failures waits for its first seven days
+from fetch, measured at the export request. Missing or invalid dates start the
+clock at the first saved wait. Success clears only the recovered stage. Other
+articles can publish. Waiting URLs are absent from `left_out`. The batch
+prints and logs `1 article waits for a later morning` or
+`N articles wait for a later morning` and the original URLs before the
+unchanged result line. At seven days a still-failing article is named
+`failed:<stages>`. A content failure is named immediately. A published
+carry remains eligible for replay regardless of age.
 
 If outstanding model requests receive neither a completion nor a usage update
 for 15 minutes, processing ends with `cycle_stalled` before publication.

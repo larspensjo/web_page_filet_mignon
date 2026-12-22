@@ -1409,6 +1409,7 @@ fn unreadable_morning_article_is_skipped_during_preparation() {
         harvester_engine::ArchiveTarget::External { path: &target },
         &[url.into()],
         fixture_window(None),
+        &Default::default(),
         false,
         &Default::default(),
         &Default::default(),

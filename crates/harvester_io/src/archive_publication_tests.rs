@@ -60,6 +60,7 @@ fn archive_publication_replaces_observed_target_and_can_publish_to_an_absent_tar
         ArchiveTarget::External { path: &target },
         &[],
         ArchiveWindow::from_submission(None, "2026-11-27T07:00:00Z".parse().unwrap()),
+        &Default::default(),
         false,
         &Default::default(),
         &Default::default(),

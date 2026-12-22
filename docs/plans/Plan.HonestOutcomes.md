@@ -1,6 +1,6 @@
 # Plan: long URLs, run-level AI failures and plain-batch outcomes (source review finding 9 and the FalseSuccess follow-ups)
 
-**Status: revision 2, reviewed draft (2026-12-20). Phase 1 fully green and committed (2026-12-20). Phase 2 fully green and committed (2026-12-21). Phase 3 fully green and committed (2026-12-22). Phase 4 fully green and committed (2026-12-22). Decisions 1 and 2 settled
+**Status: revision 2, reviewed draft (2026-12-20). Phase 1 fully green and committed (2026-12-20). Phase 2 fully green and committed (2026-12-21). Phase 3 fully green and committed (2026-12-22). Phase 4 fully green and committed (2026-12-22). Phase 5 fully green and committed (2026-12-22); the plan is complete. Decisions 1 and 2 settled
 (delegated by Lars to Claude, 2026-12-20); decision 3 (Decision Log texts) is approved phase by
 phase when each phase starts.** Written from `main` at `1aa8c36`. Sources: `docs/SourceReview.md`
 finding 9 (12 December, `3b6f79b`), the "Out of scope" list of `docs/plans/Plan.FalseSuccess.md`,
@@ -582,10 +582,14 @@ with their failed stages.
 
 ### Entry for Phase 5
 
-> **2026-12-2x - A waiting article goes into a later morning archive**
-> Decision: An article that waits after a connection or system failure shall stay in the morning target's record and go into a later morning archive once processed, even if it was fetched before that archive's start; it stays in every replay until the portfolio confirms an archive that contains it. Never drop a waiting article from the record before it is in a confirmed archive or named as left out.
-> Context: The morning start moves past an article once an archive is confirmed, so a waiting article would otherwise be processed later but never reach a brief.
-> Consequences: Refines 2026-11-27 "Archive windows are half-open": an archive can hold a carried article older than its start, and still no article is in two confirmed archives. Refines 2026-12-19 "A selected article the archive cannot include is left out and named": the morning checkpoint may pass an article that waits in the target's record, because the record keeps it for a later archive. Neither entry is edited.
+Shortened at Lars's request (2026-12-22: "Decision log is fine, but too verbose. Shorten it, and then start phase 5."). After the Phase 5 review the clause "or passed over by the normal selection like any other article" was added for option A below; Lars answered that question, shown with this exact text, "You decide" (2026-12-22), so option A and this text stand.
+
+**Phase 5 review decision (2026-12-22, delegated by Lars: "You decide"): option A.** A processed carried article that the normal selection passes over (below the cutoff, excluded by hand, blocked domain) is treated like any other low-priority article: counted in that archive's coverage numbers, never listed in `left_out`, and its wait ends when that publication completes. No `not_selected` token. A carried article whose saved result is gone is named `article_unavailable`.
+
+> **2026-12-22 - A waiting article goes into a later morning archive**
+> Decision: An article waiting after a connection or system failure goes into a later morning archive once processed, even if it was fetched before that archive's start. Never drop it before it is in an archive the portfolio confirmed, named as left out, or passed over by the normal selection like any other article; never put an article in two confirmed archives.
+> Context: The morning start moves on once an archive is confirmed, so a waiting article would otherwise never reach a brief.
+> Consequences: Refines 2026-11-27 "Archive windows are half-open" and 2026-12-19 "A selected article the archive cannot include is left out and named"; neither is edited.
 
 ## Phases
 
@@ -915,6 +919,40 @@ replay), README, EngineeringDiary, DecisionLog entry for Phase 5.
 
 External testing recommended: Lars or the AI_portfolio side confirms that AI_portfolio accepts an
 archive document older than `window_since_utc` before the morning branch takes this phase.
+
+**2026-12-22 implementation note.** A passing morning now saves waits with
+the intent or empty result. The first publication end survives replays so a
+late confirmation can retire the carry. Confirmed undated carries need a
+URL exclusion. Under option A, ordinary selection omissions count toward
+coverage and never enter `left_out`. The intent stages these URLs in
+`pending_passed_over`. Completion or a `nothing_new` save ends their waits.
+A mismatched intent preserves the waits. A missing saved article is named
+`article_unavailable`. All five original planted faults and the review fault
+that kept a passed-over article waiting were caught and reverted.
+The result fields and IPC schema 22 are unchanged.
+Consumer acceptance of older documents remains an external check.
+
+**Do not downgrade.** When a pre-Phase-5 build saves the record it drops
+`waiting`, `pending_waiting`, `pending_passed_over` and `confirmed_undated`.
+Waiting articles fetched before the window start are lost without being
+named. The morning branch must never move back below Phase 5. A pre-Phase-5
+desktop build must never run on the same output folder while anything waits.
+
+**2026-12-22 verification note.** Implemented by Codex GPT-6.3-Astra; reviewed by a separate Claude
+Opus 5.5 agent: approve after fixes. It traced every path and found no way to lose a waiting article
+silently or put one in two confirmed archives. Should-fix: a processed carry that was excluded by hand
+or whose saved result was gone stayed in `waiting` forever. The review also questioned Codex's
+`not_selected` deviation from WA5; Lars delegated the choice ("You decide") and option A (the plan's
+version, see "Entry for Phase 5") was applied by Codex together with the fix and the nits (retirement
+log lines, original URLs and plural in the waiting notice, the older-build warning). On the final tree,
+run by the primary: `cargo test --workspace` without the seven timing tests, 1,911 passed, 0 failed,
+1 ignored; both clippy checks (incl. `-p harvester_ui`), `cargo fmt --check` and `git diff --check`
+clean. Timing tests, run once when the machine had been quiet for a minute (12:53:34, CPU 4 %):
+`cargo test -p harvester_ui_bridge` 12:53-12:54, all six `host_drain_cost` tests and
+`driver_flushes_the_trailing_snapshot_without_another_message` passed; no budget changed, no rerun.
+Desktop IPC schema stays 22. **Phase 5 is fully green.** Still unverified externally: that AI_portfolio
+accepts an archive document older than `window_since_utc`; confirm before the morning branch takes
+Phases 4 and 5. Never move the morning branch back below Phase 5.
 
 ## Resource needs
 

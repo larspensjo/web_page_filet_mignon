@@ -345,6 +345,7 @@ fn incremental_load_prepares_only_arrivals_then_rebudgets_all_held_articles() {
         "https://example.com/b".to_string(),
     ];
     let load = |id, held| Effect::LoadArticlesForTriage {
+        membership: Default::default(),
         request_id: id,
         ordered_entries: urls
             .iter()
@@ -789,6 +790,7 @@ fn load_articles_for_triage_respects_since_utc_filter() {
         .with_timezone(&chrono::Utc);
 
     runner.enqueue(vec![Effect::LoadArticlesForTriage {
+        membership: Default::default(),
         held: Vec::new(),
         request_id: 1,
         ordered_entries: ["https://example.com/old", "https://example.com/new"]
@@ -1222,6 +1224,7 @@ fn archive_requested_uses_read_hints_from_the_triage_load() {
         .unwrap();
     let (runner, rx) = runner_with_receiver(&output);
     runner.enqueue(vec![Effect::LoadArticlesForTriage {
+        membership: Default::default(),
         request_id: 1,
         ordered_entries: vec![harvester_engine::TriageLoadEntry::Url(new_url.into())],
         since_utc: Some(since),

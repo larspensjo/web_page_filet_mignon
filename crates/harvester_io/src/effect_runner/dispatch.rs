@@ -241,6 +241,7 @@ impl EffectRunner {
                             ArchiveTarget::External { path: &path },
                             &ordered_urls,
                             window,
+                            &external.membership,
                             use_summaries,
                             &summaries,
                             &annotations,
@@ -485,6 +486,7 @@ impl EffectRunner {
                 held,
                 request_id,
                 ordered_entries,
+                membership,
                 since_utc,
             } => {
                 let msg_tx = self.msg_tx.clone();
@@ -501,6 +503,7 @@ impl EffectRunner {
                         request_id,
                         ordered_entries,
                         since_utc,
+                        membership,
                         msg_tx,
                         output_dir,
                         registry,

@@ -22,6 +22,7 @@ pub(super) fn run_triage_refresh_load(
     request_id: u64,
     ordered_entries: Vec<TriageLoadEntry>,
     since_utc: Option<chrono::DateTime<chrono::Utc>>,
+    membership: harvester_engine::MorningMembership,
     msg_tx: mpsc::Sender<Msg>,
     output_dir: PathBuf,
     registry: Arc<RwLock<PromptRegistry>>,
@@ -51,6 +52,7 @@ pub(super) fn run_triage_refresh_load(
         &guard,
         &ordered_entries,
         since_utc,
+        &membership,
         &held,
         Some(request_id),
         |progress| {

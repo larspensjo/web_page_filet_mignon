@@ -324,3 +324,179 @@ fn progress_is_monotonic_and_ends_at_the_listed_total() {
     assert_eq!(last.files_checked, last.files_total);
     assert!(progress.iter().all(|p| p.files_total == 71));
 }
+
+const CARRIED: &str = "https://example.com/carried";
+const OLD: &str = "2026-10-25T09:00:00Z";
+fn morning_membership() -> harvester_engine::MorningMembership {
+    harvester_engine::MorningMembership {
+        carried: [(CARRIED.to_owned(), Some(date(OLD)))].into(),
+        ..Default::default()
+    }
+}
+
+fn morning_articles(dir: &Path) -> Vec<String> {
+    let mut urls = Vec::new();
+    for (name, url, fetched) in [
+        ("carried.md", CARRIED, OLD),
+        ("old.md", "https://example.com/other", OLD),
+        ("new.md", "https://example.com/new", SINCE),
+    ] {
+        article(dir, name, url, fetched);
+        urls.push(url.to_owned());
+    }
+    urls
+}
+
+#[test]
+fn carried_membership_spans_every_layer() {
+    let dir = tempdir().unwrap();
+    let urls = morning_articles(dir.path());
+    let mut index = CorpusScanIndex::default();
+    let registry = PromptRegistry::with_defaults();
+    let entries: Vec<_> = urls
+        .iter()
+        .cloned()
+        .map(harvester_engine::TriageLoadEntry::Url)
+        .collect();
+    let mut held = Vec::new();
+    for wave in 1..=2 {
+        let (delta, _) = index
+            .load_delta(
+                dir.path(),
+                20000,
+                &registry,
+                &entries,
+                Some(date(SINCE)),
+                &morning_membership(),
+                &held,
+                Some(wave),
+                |_| {},
+            )
+            .unwrap();
+        let members: Vec<_> = delta.members.iter().map(|a| a.url.as_str()).collect();
+        assert_eq!(members, [CARRIED, "https://example.com/new"], "load {wave}");
+        held = delta
+            .members
+            .into_iter()
+            .map(|a| harvester_engine::HeldArticle {
+                url: a.url,
+                content_hash: a.content_hash,
+                preparation_budget: delta.preparation_budget,
+            })
+            .collect();
+    }
+    let (without_jobs, _) = index
+        .load_delta(
+            dir.path(),
+            20000,
+            &registry,
+            &[],
+            Some(date(SINCE)),
+            &morning_membership(),
+            &held,
+            Some(3),
+            |_| {},
+        )
+        .unwrap();
+    assert_eq!(without_jobs.members.len(), 1);
+    assert_eq!(without_jobs.members[0].url, CARRIED);
+}
+
+#[test]
+fn export_includes_a_carried_article_before_the_window() {
+    let dir = tempdir().unwrap();
+    let urls = morning_articles(dir.path());
+    let mut index = CorpusScanIndex::default();
+    index
+        .load_url_delta(
+            dir.path(),
+            20000,
+            &PromptRegistry::with_defaults(),
+            &urls,
+            None,
+            &[],
+            |_| {},
+        )
+        .unwrap();
+    let target = dir.path().join("archive.md");
+    let archive = harvester_engine::prepare_triage_archive_with(
+        dir.path(),
+        harvester_engine::ArchiveTarget::External { path: &target },
+        &urls[..2],
+        harvester_engine::ArchiveWindow::from_submission(
+            Some(date(SINCE)),
+            date("2026-11-02T00:00:00Z"),
+        ),
+        &morning_membership(),
+        false,
+        &HashMap::new(),
+        &HashMap::new(),
+        &HashMap::new(),
+        None,
+        Some(&index.archive_read_hints()),
+        &mut |_| {},
+    )
+    .unwrap();
+    let (summary, text) = archive
+        .publish(|_, text| Ok::<_, ()>(text.to_owned()))
+        .unwrap();
+    assert!(text.contains(CARRIED), "carried document missing");
+    assert!(!text.contains(&urls[1]));
+    assert_eq!(summary.doc_count, 1);
+    assert_eq!(summary.window_count, Some(2));
+    assert_eq!(
+        summary.window_count.unwrap(),
+        summary.doc_count
+            + summary
+                .unexported_by_priority
+                .unwrap()
+                .iter()
+                .sum::<usize>()
+    );
+}
+
+#[test]
+fn promotion_cannot_mark_a_missing_carry_as_published() {
+    let dir = tempdir().unwrap();
+    let target = dir.path().join("archive.md");
+    let other = "https://example.com/other";
+    article(dir.path(), "other.md", other, SINCE);
+    for (representative, member, count) in [
+        (CARRIED, other, 1),
+        ("https://example.com/lost", CARRIED, 0),
+    ] {
+        let folds = [(
+            representative.to_owned(),
+            vec![harvester_engine::ArchiveFoldedArticle {
+                url: member.to_owned(),
+                reason: harvester_engine::ArchiveFoldReason::SameEvent,
+                signal_key: None,
+            }],
+        )]
+        .into();
+        let archive = harvester_engine::prepare_triage_archive_with(
+            dir.path(),
+            harvester_engine::ArchiveTarget::External { path: &target },
+            &[representative.into()],
+            harvester_engine::ArchiveWindow::from_submission(
+                Some(date(SINCE)),
+                date("2026-11-02T00:00:00Z"),
+            ),
+            &morning_membership(),
+            false,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            Some(&folds),
+            None,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(archive.summary().doc_count, count);
+        assert!(archive
+            .summary()
+            .unavailable
+            .iter()
+            .any(|url| url == CARRIED));
+    }
+}

@@ -249,6 +249,7 @@ impl CorpusScanIndex {
             registry,
             &entries,
             since,
+            &crate::MorningMembership::default(),
             held,
             None,
             on_progress,
@@ -265,6 +266,7 @@ impl CorpusScanIndex {
         registry: &PromptRegistry,
         ordered_entries: &[TriageLoadEntry],
         since: Option<DateTime<Utc>>,
+        membership: &crate::MorningMembership,
         held: &[HeldArticle],
         request_id: Option<u64>,
         mut on_progress: impl FnMut(ArticleScanProgress),
@@ -352,9 +354,7 @@ impl CorpusScanIndex {
                         malformed_dates += 1;
                     }
                 }
-                let inside_window = since
-                    .zip(fetched)
-                    .is_none_or(|(since, fetched)| fetched >= since);
+                let inside_window = membership.includes(since, &member.url, fetched);
                 matcher.index(i, &member.url, fetched, inside_window);
             }
         }
@@ -370,7 +370,7 @@ impl CorpusScanIndex {
                 malformed_dates
             );
         }
-        let selected = matcher.select(ordered_entries, since, request_id);
+        let selected = matcher.select(ordered_entries, since, membership, request_id);
         let mut reprepare = Vec::new();
         for &i in &selected {
             let path = &paths[i];

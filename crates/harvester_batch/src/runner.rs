@@ -405,6 +405,25 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
                 archive::cycle_failure(&state, reason)
             }
         };
+        let waiting = state.batch_archive_waiting_urls();
+        if !waiting.is_empty() {
+            progress.suspend_for_output();
+            let phrase = if waiting.len() == 1 {
+                "article waits"
+            } else {
+                "articles wait"
+            };
+            let line = format!(
+                "[morning-archive] {} {phrase} for a later morning",
+                waiting.len()
+            );
+            engine_info!("{line}");
+            println!("{line}");
+            for url in waiting {
+                engine_info!("[morning-archive] waiting url={url}");
+                println!("  {url}");
+            }
+        }
         result.cost_microdollars = cycle_started.then(|| state.llm_quota().usage.cost_microdollars);
         (Some(result), Ok(()))
     } else {

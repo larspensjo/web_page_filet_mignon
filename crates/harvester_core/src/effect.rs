@@ -103,6 +103,7 @@ pub enum Effect {
     },
     ResetCorpusScanIndex,
     LoadArticlesForTriage {
+        membership: harvester_engine::MorningMembership,
         held: Vec<harvester_engine::HeldArticle>,
         request_id: u64,
         ordered_entries: Vec<harvester_engine::TriageLoadEntry>,

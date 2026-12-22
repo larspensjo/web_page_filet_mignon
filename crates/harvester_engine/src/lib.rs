@@ -54,7 +54,8 @@ pub use export::{
     build_triage_archive, build_triage_archive_with, format_archive_timestamp,
     is_safe_archive_basename, prepare_triage_archive_with, ArchiveDocAnnotations,
     ArchiveFoldReason, ArchiveFoldReport, ArchiveFoldedArticle, ArchiveReadProgress, ArchiveTarget,
-    ArchiveWindow, ExportError, ExportSummary, PreparedArchive, MAX_FALLBACK_BODY_CHARS,
+    ArchiveWindow, ExportError, ExportSummary, MorningMembership, PreparedArchive,
+    MAX_FALLBACK_BODY_CHARS,
 };
 pub use extract::{ExtractedContent, Extractor, ReadabilityLikeExtractor};
 pub use fetch::{FetchSettings, Fetcher, ProgressSink, ReqwestFetcher, RetrySettings};

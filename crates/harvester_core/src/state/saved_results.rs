@@ -182,10 +182,9 @@ impl AppState {
                 .map(|date| date.with_timezone(&chrono::Utc));
             // Window membership follows the corpus scan/export frontmatter rule.
             // Job timestamps govern only the time-scoped job lists.
-            let in_window = match self.briefing_since_utc() {
-                Some(since) => fetched.is_none_or(|date| date >= since),
-                None => true,
-            };
+            let in_window =
+                self.morning_membership()
+                    .includes(self.briefing_since_utc(), &url_key, fetched);
             let job = jobs.get(&url_key).copied();
             let fetched = job.map(|job| job.fetched_utc).unwrap_or(fetched);
             let recent = fetched

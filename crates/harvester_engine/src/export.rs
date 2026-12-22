@@ -80,7 +80,7 @@ struct FoldedHeader<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportSummary {
     pub doc_count: usize,
-    /// Selected URLs with neither their own document nor a promoted member.
+    /// Lost selections, plus carried URLs absent even after fold promotion.
     pub unavailable: Vec<String>,
     /// Number of listed files whose contents were read, including non-articles.
     pub files_read: usize,
@@ -138,6 +138,49 @@ pub struct ArchiveReadProgress {
 pub enum ArchiveTarget<'a> {
     InOutput { basename: &'a str },
     External { path: &'a Path },
+}
+
+/// Exceptions to the lower bound for one resolved morning target.
+/// Desktop callers use the empty default. Keys are canonical archive URLs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MorningMembership {
+    pub carried: BTreeMap<String, Option<DateTime<Utc>>>,
+    pub confirmed_undated: std::collections::BTreeSet<String>,
+}
+
+impl MorningMembership {
+    pub fn includes(
+        &self,
+        since: Option<DateTime<Utc>>,
+        url: &str,
+        fetched: Option<DateTime<Utc>>,
+    ) -> bool {
+        if !self.confirmed_undated.is_empty()
+            && self.confirmed_undated.contains(&archive_url_key(url))
+        {
+            return false;
+        }
+        since.zip(fetched).is_none_or(|(since, date)| date >= since)
+            || (!self.carried.is_empty() && self.carried.contains_key(&archive_url_key(url)))
+    }
+
+    pub fn contains(&self, window: ArchiveWindow, url: &str, raw: Option<&str>) -> bool {
+        if self.carried.is_empty() && self.confirmed_undated.is_empty() {
+            return window.contains(raw);
+        }
+        let fetched = raw
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|date| date.with_timezone(&Utc));
+        fetched.is_none_or(|date| date < window.until_utc())
+            && self.includes(window.since_utc(), url, fetched)
+    }
+
+    fn read_since(&self, since: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        // With no usable carried date the hints cannot prove a safe lower bound.
+        self.carried
+            .values()
+            .try_fold(since, |bound, date| date.map(|d| bound.min(d)))
+    }
 }
 
 /// The exact fetch-time bounds of an archive request.
@@ -298,6 +341,7 @@ pub fn build_triage_archive_with(
         target,
         ordered_urls,
         window,
+        &MorningMembership::default(),
         use_summaries,
         summaries,
         annotations,
@@ -316,6 +360,7 @@ pub fn prepare_triage_archive_with(
     target: ArchiveTarget<'_>,
     ordered_urls: &[String],
     window: ArchiveWindow,
+    membership: &MorningMembership,
     use_summaries: bool,
     summaries: &HashMap<String, String>,
     annotations: &HashMap<String, ArchiveDocAnnotations>,
@@ -329,6 +374,7 @@ pub fn prepare_triage_archive_with(
         target,
         ordered_urls,
         window,
+        membership,
         use_summaries,
         summaries,
         annotations,
@@ -347,6 +393,7 @@ fn prepare_with_reader(
     target: ArchiveTarget<'_>,
     ordered_urls: &[String],
     window: ArchiveWindow,
+    membership: &MorningMembership,
     use_summaries: bool,
     summaries: &HashMap<String, String>,
     annotations: &HashMap<String, ArchiveDocAnnotations>,
@@ -397,7 +444,9 @@ fn prepare_with_reader(
         })
     };
     report_progress(0);
-    let cutoff_with_hints = since_utc.zip(hints);
+    let cutoff_with_hints = since_utc
+        .and_then(|since| membership.read_since(since))
+        .zip(hints);
     for (index, path) in entries.into_iter().enumerate() {
         trace.last_file = Some(path.clone());
         if index % 1_000 == 0 {
@@ -418,7 +467,7 @@ fn prepare_with_reader(
                 }
             };
             if let Some((_, meta)) = document {
-                if window.contains(Some(&meta.fetched_utc)) {
+                if membership.contains(window, &meta.url, Some(&meta.fetched_utc)) {
                     let normalized = archive_url_key(&meta.url);
                     docs_by_url.entry(normalized).or_insert(meta);
                 }
@@ -463,6 +512,11 @@ fn prepare_with_reader(
                     .find(|key| docs_by_url.contains_key(key) && !selected.contains(key))
             });
             if let Some(promoted) = &promoted {
+                // Promotion represents the group, but the missing representative's
+                // URL is absent. A carry needs an explicit disposition of its own.
+                if membership.carried.contains_key(&normalized) {
+                    unavailable.push(url.clone());
+                }
                 engine_warn!(
                     "[archive-export] promoting folded article lost_url={} promoted_url={}",
                     normalized,
@@ -470,6 +524,17 @@ fn prepare_with_reader(
                 );
             } else {
                 unavailable.push(url.clone());
+                unavailable.extend(
+                    members
+                        .into_iter()
+                        .flatten()
+                        .filter(|member| {
+                            membership
+                                .carried
+                                .contains_key(&archive_url_key(&member.url))
+                        })
+                        .map(|member| member.url.clone()),
+                );
                 engine_warn!(
                     "[archive-export] no surviving article for selected url={}",
                     normalized
@@ -971,6 +1036,7 @@ mod tests {
             target,
             &[URL.into()],
             ArchiveWindow::from_submission(None, "2026-02-01T00:00:00Z".parse().unwrap()),
+            &MorningMembership::default(),
             false,
             &HashMap::new(),
             &HashMap::new(),

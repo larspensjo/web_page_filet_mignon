@@ -110,6 +110,7 @@ pub(super) fn resume(state: &mut AppState) -> Vec<Effect> {
             let request_id = state.pre_triage_coordinator.begin_preparation_load();
             state.set_triage_in_flight(request_id);
             return vec![Effect::LoadArticlesForTriage {
+                membership: state.morning_membership().clone(),
                 request_id,
                 ordered_entries: entries,
                 since_utc: state.briefing_since_utc(),
@@ -170,6 +171,7 @@ pub(super) fn resume(state: &mut AppState) -> Vec<Effect> {
         .unwrap()
         .preparation_requested = true;
     vec![Effect::LoadArticlesForTriage {
+        membership: state.morning_membership().clone(),
         request_id,
         ordered_entries: entries,
         since_utc: state.briefing_since_utc(),

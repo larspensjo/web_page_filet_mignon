@@ -66,6 +66,7 @@ fn load_redirected_jobs(
             &PromptRegistry::with_defaults(),
             &entries,
             since.map(|date| date.parse().unwrap()),
+            &Default::default(),
             &[],
             request_id,
             |_| {},

@@ -569,6 +569,7 @@ fn full_checkpoint_round_trips_through_pre_change_shape() {
         pending_under_tracking: true,
         left_out: [("dated".into(), Some(end)), ("undated".into(), None)].into(),
         pending_left_out: [("pending".into(), Some(pending))].into(),
+        ..Default::default()
     };
     let second = PortfolioRecord {
         window_start_utc: Some(start),
@@ -672,6 +673,7 @@ fn seeded_start_publication_keeps_old_bytes() {
         basename: "archive.md".into(),
         external: Some(ExternalArchiveTarget {
             path: target.clone(),
+            membership: Default::default(),
             disposition: resolved.disposition,
         }),
         ordered_urls: vec![URL.into()],

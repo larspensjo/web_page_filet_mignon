@@ -1066,10 +1066,22 @@ pub(crate) fn save_portfolio_record(
     record: &PortfolioRecord,
     checkpoint: CheckpointWrite,
 ) -> Result<(), String> {
+    let mut retired = Vec::new();
     edit_checkpoint(path, CheckpointEditPolicy::PortfolioRefuse, |persisted| {
+        if let Some(previous) = persisted.portfolio.get(key) {
+            for url in previous.waiting.keys() {
+                if !record.waiting.contains_key(url) {
+                    retired.push(url.clone());
+                }
+            }
+        }
         merge_portfolio_record(persisted, key, record, checkpoint)
-    })
-    .map(|_| ())
+    })?;
+    // Log only durable retirements, including those recovered on startup.
+    for url in retired {
+        engine_info!("[morning-archive] retired carry target={key} url={url}");
+    }
+    Ok(())
 }
 
 fn edit_checkpoint(

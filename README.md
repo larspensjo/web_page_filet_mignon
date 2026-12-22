@@ -133,11 +133,18 @@ gives `cycle_failed` with reason `quota_halted`.
 
 Three connection or system failures without a successful article request
 stop new AI requests for the run. The morning reports `cycle_failed` (exit 20)
-with `ai_unavailable`. Try another run later. For now, even one article
-waiting on a system failure holds back the whole morning so the next run
-can retry the same window. No archive is published and no omissions are
-recorded. After seven days from fetch, an isolated system failure is named
-in `left_out`. A missing or unreadable fetch date keeps the article waiting.
+with `ai_unavailable`. Try another run later.
+
+An isolated connection or system failure lets other articles go through.
+Before the result line, the batch prints how many articles are waiting and
+lists their URLs. A waiting article can appear in a later morning archive
+even if it predates that archive's start. It stays eligible for replay until
+the portfolio confirms an archive containing it. If processing still fails
+after seven days from fetch (or from the first wait for an undated article),
+the run names it in `left_out`. A recovered article that falls below the
+cutoff or is excluded counts toward archive coverage and leaves the waiting
+list without appearing in `left_out`. If its saved article is gone, the run
+names it as `article_unavailable`.
 Content failures such as validation errors still appear in `left_out`.
 
 If the AI worker stops, the morning run reports `cycle_failed` (exit 20) with

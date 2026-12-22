@@ -190,6 +190,7 @@ pub(super) fn dispatch_pre_triage_if_due(
         ordered_urls.len()
     );
     vec![Effect::LoadArticlesForTriage {
+        membership: state.morning_membership().clone(),
         held: state.pre_triage().held_articles(),
         request_id,
         ordered_entries: state.triage_load_entries(ordered_urls),
