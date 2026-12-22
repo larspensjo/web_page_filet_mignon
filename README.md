@@ -129,8 +129,19 @@ as left out for that target. If the AI provider refuses the API key (HTTP 401 or
 the run ends with `cycle_failed` (exit 20) and reason `ai_access_refused`.
 It publishes nothing and records no new omissions. Check the key and start
 another run to retry unfinished articles. A quota, provider-credit, or repeated rate-limit halt
-gives `cycle_failed` with reason `quota_halted`. A morning run whose saved history
-could not be read ends `cycle_failed` (exit 20) with `runtime_state_unreadable` and
+gives `cycle_failed` with reason `quota_halted`.
+
+If the AI worker stops, the morning run reports `cycle_failed` (exit 20) with
+`ai_unavailable`. Restart Harvester to restore AI. If processing cannot load
+its configuration or article list, even partway through a run, the reason is
+`saved_results_unavailable`. Both failures preserve the previous archive,
+sidecar and checkpoint and record no articles as left out. A healthy run
+can retry them. After 15 minutes without a model reply while requests are
+outstanding, the morning run ends `cycle_failed` (exit 20) with reason
+`cycle_stalled`; an interrupted run reports `interrupted` instead.
+
+A morning run whose saved history could not be read ends `cycle_failed`
+(exit 20) with `runtime_state_unreadable` and
 publishes nothing. A missing or unreadable source list also ends the morning run
 with `cycle_failed` (exit 20) and reason `source_registry_unreadable`. The archive,
 processed sidecar and checkpoint are preserved as they stood after startup

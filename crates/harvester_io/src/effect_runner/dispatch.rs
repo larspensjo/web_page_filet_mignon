@@ -396,16 +396,15 @@ impl EffectRunner {
                             extra_template_vars,
                         },
                     ));
-                    if let Err(err) = handle.send(cmd) {
+                    if handle.send(cmd).is_err() {
                         engine_warn!(
-                            "LLM completion request failed to dispatch: request_id={} error={:?}",
-                            request_id,
-                            err
+                            "LLM completion request failed to dispatch: request_id={}",
+                            request_id
                         );
                         self.send_llm_message(Msg::LlmCompleted {
                             request_id,
-                            result: LlmResultKind::Failed {
-                                reason: "LLM worker unavailable".to_string(),
+                            result: LlmResultKind::SystemFailure {
+                                reason: harvester_core::SystemFailureReason::WorkerUnavailable,
                             },
                             metadata: None,
                         });
@@ -423,10 +422,13 @@ impl EffectRunner {
                     );
                     self.send_llm_message(Msg::LlmCompleted {
                         request_id,
-                        result: LlmResultKind::Failed {
-                            reason: "LLM not configured".to_string(),
+                        result: LlmResultKind::SystemFailure {
+                            reason: harvester_core::SystemFailureReason::WorkerUnavailable,
                         },
                         metadata: None,
+                    });
+                    let _ = self.msg_tx.send(Msg::LlmWorkerStopped {
+                        reason: "LLM not configured".into(),
                     });
                 }
             }

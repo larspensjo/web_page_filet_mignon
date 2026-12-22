@@ -116,7 +116,7 @@ pub struct RunFailures {
     pub source_failure_message: Option<String>,
     pub processing_failure: Option<String>,
     pub halt_notice: Option<String>,
-    // Phase 3 adds the stopped AI worker notice separately from dispatch halts.
+    pub ai_stopped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,6 +136,8 @@ pub struct RunProgress {
     /// Sources that failed to poll this run, with their error, in arrival order.
     pub(crate) source_failures: Vec<(String, String)>,
     pub(crate) processing_failure: Option<String>,
+    pub(crate) ai_stopped: bool,
+    pub(crate) settled_halt_notice: Option<String>,
     pub(crate) terminal: bool,
 }
 
@@ -196,6 +198,8 @@ impl RunProgress {
             downloads_deferred: 0,
             source_failures: Vec::new(),
             processing_failure: None,
+            ai_stopped: false,
+            settled_halt_notice: None,
             terminal: false,
         }
     }
@@ -430,8 +434,7 @@ pub enum RunState {
 pub struct RunCompletionNotice {
     pub new_result_count: usize,
     pub completed_at_utc: DateTime<Utc>,
-    /// Set when the run ended with AI work stopped by a budget or provider
-    /// limit, so the run does not read as a normal completion.
+    /// Set when a worker failure or model dispatch halt ended AI work.
     pub ai_stopped_message: Option<String>,
     /// Set when sources failed to poll during the run, grouped by error.
     pub source_failure_message: Option<String>,

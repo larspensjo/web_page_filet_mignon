@@ -1357,3 +1357,41 @@ fn interrupt_before_publish_discards_the_prepared_archive() {
     run.result(20, "cycle_failed", Some("interrupted"));
     assert_eq!(fixture.checkpoint_since().as_deref(), Some(SINCE));
 }
+
+#[test]
+fn worker_dies_mid_run_and_next_run_exports_carried_article() {
+    assert_run_failure_keeps_article("worker-dies", "ai_unavailable");
+}
+
+#[test]
+fn processing_start_failure_records_nothing() {
+    assert_run_failure_keeps_article("processing-fails", "saved_results_unavailable");
+}
+
+fn assert_run_failure_keeps_article(mode: &str, reason: &str) {
+    let fixture = Fixture::with_article();
+    let until = "2026-09-19T00:00:00Z";
+    fixture.seed_target(SINCE, until);
+    fixture.seed_record(until);
+    fixture.confirm(until);
+    fixture
+        .run("interrupt-before")
+        .result(20, "cycle_failed", Some("interrupted"));
+    let target = fs::read(&fixture.target).unwrap();
+    let sidecar = fs::read(fixture.sidecar()).unwrap();
+    let checkpoint = fs::read(&fixture.checkpoint).unwrap();
+    let record = fixture.portfolio();
+    let failed = fixture.run(mode);
+    let result = failed.result(20, "cycle_failed", Some(reason));
+    assert_eq!(result["left_out"], serde_json::json!([]));
+    assert_eq!(fs::read(&fixture.target).unwrap(), target);
+    assert_eq!(fs::read(fixture.sidecar()).unwrap(), sidecar);
+    assert_eq!(fs::read(&fixture.checkpoint).unwrap(), checkpoint);
+    assert_eq!(fixture.portfolio(), record);
+    assert!(fixture.kept().is_empty());
+    assert_eq!(
+        fixture.run("normal").result(0, "exported", None)["articles"],
+        1
+    );
+    assert!(fixture.archive().contains(archive_out_support::URL));
+}

@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 mod ai_availability;
+pub(crate) use ai_availability::WORKER_STOPPED;
 mod archive_meter;
 mod startup_readiness;
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -108,6 +109,7 @@ pub enum AiUnavailableReason {
     ResultStoreUnavailable,
     MissingApiKey,
     NoTriageModel,
+    ModelWorkerStopped,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

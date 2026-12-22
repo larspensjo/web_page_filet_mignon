@@ -3198,3 +3198,11 @@ Change: The classifier and summary read the same reducer-owned failures. Only ru
 Lessons Learned: Zero stage counts can mean that work never started. Download-only runs also refresh articles, so a failed read alone cannot establish that processing failed.
 Prevention: Check exit codes and summary text together. Fail a refresh both without AI and after AI startup. Exercise idle AI runs, provider halts, a new run after failure, partial poll failure and a successful pending download alongside failed polls.
 Refs: crates/harvester_core/src/state/run_progress.rs, crates/harvester_batch/src/runner/tests/outcomes.rs, processing_failure_belongs_to_one_run
+
+## 2026-12-22 - Keep unfinished articles when the AI worker or processing fails
+Type: Bug Fix
+Context: Worker loss could strand requests indefinitely. Failed configuration and later article reads both saved unfinished articles as morning omissions.
+Change: Drain worker replies before settling unanswered requests, preserve charged usage and block publication on worker loss or processing failure. Bound model silence in batch processing.
+Lessons Learned: A failed send says nothing about replies still in transit. A successful startup check says nothing about later article loads.
+Prevention: Exercise queued successes, panic accounting, tracker poisoning and both processing failures. Compare publication files byte for byte and retry the same article on a healthy run.
+Refs: crates/harvester_engine/src/llm/handle.rs, worker_death_is_announced_after_queued_replies, worker_dies_mid_run_and_next_run_exports_carried_article, processing_start_failure_records_nothing

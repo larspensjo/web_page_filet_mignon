@@ -1,7 +1,14 @@
 use super::{AiAvailability, AiUnavailableReason, AppState};
 use harvester_engine::llm::prompt::PromptId;
 
+pub(crate) const WORKER_STOPPED: &str =
+    "AI features unavailable: the AI worker stopped unexpectedly. Restart the Harvester.";
+
 impl AppState {
+    pub(crate) fn worker_stopped(&self) -> bool {
+        self.ai_unavailable_reason() == Some(AiUnavailableReason::ModelWorkerStopped)
+    }
+
     pub fn result_store_failure(&self) -> Option<&str> {
         self.result_store_failure.as_deref()
     }
@@ -12,9 +19,11 @@ impl AppState {
             Some(previous) => previous,
             _ => reason,
         });
-        self.ai_availability = AiAvailability::Unavailable {
-            reason: AiUnavailableReason::ResultStoreUnavailable,
-        };
+        if !self.worker_stopped() {
+            self.ai_availability = AiAvailability::Unavailable {
+                reason: AiUnavailableReason::ResultStoreUnavailable,
+            };
+        }
         self.llm_quota.ai_available = false;
         self.mark_dirty();
     }
@@ -34,7 +43,15 @@ impl AppState {
     }
 
     pub(crate) fn set_ai_availability(&mut self, availability: AiAvailability) {
-        if self.result_store_failure.is_some() {
+        if self.worker_stopped()
+            || (self.result_store_failure.is_some()
+                && !matches!(
+                    availability,
+                    AiAvailability::Unavailable {
+                        reason: AiUnavailableReason::ModelWorkerStopped
+                    }
+                ))
+        {
             return;
         }
         self.llm_quota.ai_available = self.result_store_failure.is_none()
@@ -51,7 +68,8 @@ impl AppState {
         match (&self.ai_availability, triage_model_available) {
             (
                 AiAvailability::Unavailable {
-                    reason: AiUnavailableReason::MissingApiKey,
+                    reason:
+                        AiUnavailableReason::MissingApiKey | AiUnavailableReason::ModelWorkerStopped,
                 },
                 _,
             ) => {}
@@ -75,24 +93,18 @@ impl AppState {
         }
     }
 
-    fn ai_unavailable_reason_text(&self) -> Option<&'static str> {
-        match self.ai_unavailable_reason() {
-            Some(AiUnavailableReason::ResultStoreUnavailable) => {
-                Some("saved results store unavailable")
-            }
-            Some(AiUnavailableReason::MissingApiKey) => {
-                Some("OpenAI key is unavailable (Harvester/OpenAI)")
-            }
-            Some(AiUnavailableReason::NoTriageModel) => Some("no triage model is available"),
-            None => None,
-        }
-    }
-
     pub(super) fn ai_unavailable_message(&self) -> Option<String> {
-        if let Some(reason) = self.result_store_failure() {
-            return Some(format!("AI features unavailable: saved results could not be opened: {reason}. Restore the file from backup or move it aside, then restart."));
-        }
-        self.ai_unavailable_reason_text()
-            .map(|reason| format!("AI features unavailable: {reason}"))
+        let reason = match self.ai_unavailable_reason()? {
+            AiUnavailableReason::ResultStoreUnavailable => {
+                if let Some(reason) = self.result_store_failure() {
+                    return Some(format!("AI features unavailable: saved results could not be opened: {reason}. Restore the file from backup or move it aside, then restart."));
+                }
+                "saved results store unavailable"
+            }
+            AiUnavailableReason::MissingApiKey => "OpenAI key is unavailable (Harvester/OpenAI)",
+            AiUnavailableReason::NoTriageModel => "no triage model is available",
+            AiUnavailableReason::ModelWorkerStopped => return Some(WORKER_STOPPED.into()),
+        };
+        Some(format!("AI features unavailable: {reason}"))
     }
 }

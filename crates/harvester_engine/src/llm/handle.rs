@@ -1,6 +1,9 @@
 use std::{
     path::{Path, PathBuf},
-    sync::{mpsc, Arc, Mutex, RwLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex, RwLock, Weak,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -101,17 +104,21 @@ fn persist_record_with_observer(
 }
 
 /// Handle allowing effect runners to submit requests to the worker.
+#[derive(Clone)]
 pub struct LlmHandle {
-    cmd_tx: mpsc::Sender<LlmCommand>,
+    commands: Arc<CommandPort>,
     event_rx: Arc<Mutex<mpsc::Receiver<LlmEvent>>>,
 }
 
-impl Clone for LlmHandle {
-    fn clone(&self) -> Self {
-        Self {
-            cmd_tx: self.cmd_tx.clone(),
-            event_rx: Arc::clone(&self.event_rx),
-        }
+struct CommandPort {
+    sender: Mutex<Option<mpsc::Sender<LlmCommand>>>,
+    stop_requested: Arc<AtomicBool>,
+}
+
+impl Drop for CommandPort {
+    fn drop(&mut self) {
+        // Set this before dropping the last sender wakes the worker.
+        self.stop_requested.store(true, Ordering::Release);
     }
 }
 
@@ -119,15 +126,44 @@ impl LlmHandle {
     pub fn new(config: LlmConfig) -> Self {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
-        let event_rx = Arc::new(Mutex::new(event_rx));
+        let handle = Self::from_channels(cmd_tx, event_rx);
+        let port = Arc::downgrade(&handle.commands);
+        thread::spawn(move || worker_loop(cmd_rx, event_tx, config, port));
+        handle
+    }
 
-        thread::spawn(move || worker_loop(cmd_rx, event_tx, config));
+    /// Channel boundary for hosts providing a substitute worker in contract tests.
+    #[doc(hidden)]
+    pub fn from_channels(
+        cmd_tx: mpsc::Sender<LlmCommand>,
+        event_rx: mpsc::Receiver<LlmEvent>,
+    ) -> Self {
+        Self {
+            commands: Arc::new(CommandPort {
+                sender: Mutex::new(Some(cmd_tx)),
+                stop_requested: Arc::new(AtomicBool::new(false)),
+            }),
+            event_rx: Arc::new(Mutex::new(event_rx)),
+        }
+    }
 
-        Self { cmd_tx, event_rx }
+    pub fn stop_requested(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.commands.stop_requested)
     }
 
     pub fn send(&self, cmd: LlmCommand) -> Result<(), mpsc::SendError<LlmCommand>> {
-        self.cmd_tx.send(cmd)
+        let mut sender = self.commands.sender.lock().unwrap();
+        if matches!(cmd, LlmCommand::Stop) {
+            self.commands.stop_requested.store(true, Ordering::Release);
+            return match sender.take() {
+                Some(tx) => tx.send(cmd),
+                None => Err(mpsc::SendError(cmd)),
+            };
+        }
+        match sender.as_ref() {
+            Some(tx) => tx.send(cmd),
+            None => Err(mpsc::SendError(cmd)),
+        }
     }
 
     pub fn event_receiver(&self) -> Arc<Mutex<mpsc::Receiver<LlmEvent>>> {
@@ -138,24 +174,21 @@ impl LlmHandle {
     /// Returns immutable copy; blocks briefly to query the worker thread.
     pub fn usage_totals(&self) -> Option<LlmUsageTotals> {
         let (response_tx, response_rx) = mpsc::channel();
-        self.cmd_tx
-            .send(LlmCommand::GetUsageTotals { response_tx })
-            .ok()?;
+        self.send(LlmCommand::GetUsageTotals { response_tx }).ok()?;
         response_rx.recv().ok()
     }
 
     /// Start a new run's usage allowance. Requests sent after this call count
     /// against the fresh run quotas.
     pub fn reset_usage(&self) {
-        let _ = self.cmd_tx.send(LlmCommand::ResetUsage);
+        let _ = self.send(LlmCommand::ResetUsage);
     }
 
     /// Send a stop signal and drop the sender, causing the worker thread to drain all
     /// in-flight requests and shut down cleanly.
     pub fn drain_and_stop(self) {
         // Sending Stop signals the worker to break its receive loop after draining.
-        let _ = self.cmd_tx.send(LlmCommand::Stop);
-        // cmd_tx is dropped here, which also closes the channel.
+        let _ = self.send(LlmCommand::Stop);
     }
 }
 
@@ -259,6 +292,9 @@ pub fn prepare_completion(
 /// Typed error categories surfaced by the worker.
 #[derive(Debug)]
 pub enum LlmCompletionError {
+    WorkerFault {
+        stopping: bool,
+    },
     ProviderError {
         error: LlmError,
         failure_metadata: Option<LlmFailureMetadata>,
@@ -310,6 +346,25 @@ pub enum LlmEvent {
     },
 }
 
+fn lock_tracker(tracker: &Mutex<LlmQuotaTracker>) -> std::sync::MutexGuard<'_, LlmQuotaTracker> {
+    tracker
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+struct Reservation<'a> {
+    tracker: &'a Mutex<LlmQuotaTracker>,
+    outstanding: bool,
+}
+
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        if self.outstanding {
+            lock_tracker(self.tracker).release_call();
+        }
+    }
+}
+
 fn send_llm_completed(
     event_tx: &mpsc::Sender<LlmEvent>,
     request_id: u64,
@@ -318,7 +373,7 @@ fn send_llm_completed(
 ) {
     // Keep each pair adjacent and send snapshots in tracker order, even when
     // several requests finish together. The I/O bridge relies on this pairing.
-    let tracker = quota_tracker.lock().unwrap();
+    let tracker = lock_tracker(quota_tracker);
     let _ = event_tx.send(LlmEvent::Completed { request_id, result });
     send_llm_usage_update(event_tx, &tracker);
 }
@@ -331,16 +386,38 @@ fn send_llm_usage_update(event_tx: &mpsc::Sender<LlmEvent>, tracker: &LlmQuotaTr
     });
 }
 
+// Wake an idle receiver and drain every command accepted before this point.
+fn close_commands(port: &Weak<CommandPort>) {
+    if let Some(port) = port.upgrade() {
+        port.sender.lock().unwrap().take();
+    }
+}
+
 fn worker_loop(
     cmd_rx: mpsc::Receiver<LlmCommand>,
     event_tx: mpsc::Sender<LlmEvent>,
     config: LlmConfig,
+    port: Weak<CommandPort>,
 ) {
     let max_concurrent = config
         .max_concurrent_requests
         .clamp(1, super::MAX_LLM_CONCURRENT_REQUESTS);
-    let runtime = Runtime::new().expect("failed to build tokio runtime for LLM worker");
     let quota_tracker = Arc::new(Mutex::new(LlmQuotaTracker::new(config.quotas.clone())));
+    let Ok(runtime) = Runtime::new() else {
+        engine_error!("[llm-worker] runtime creation failed");
+        close_commands(&port);
+        for cmd in cmd_rx {
+            if let LlmCommand::Complete(request) = cmd {
+                send_llm_completed(
+                    &event_tx,
+                    request.request_id,
+                    Err(LlmCompletionError::WorkerFault { stopping: true }),
+                    &quota_tracker,
+                );
+            }
+        }
+        return;
+    };
     let config = Arc::new(config);
     let semaphore = Arc::new(Semaphore::new(max_concurrent));
 
@@ -350,16 +427,17 @@ fn worker_loop(
         match cmd {
             LlmCommand::Stop => break,
             LlmCommand::GetUsageTotals { response_tx } => {
-                let totals = quota_tracker.lock().unwrap().totals();
+                let totals = lock_tracker(&quota_tracker).totals();
                 let _ = response_tx.send(totals);
             }
             LlmCommand::ResetUsage => {
-                let mut tracker = quota_tracker.lock().unwrap();
+                let mut tracker = lock_tracker(&quota_tracker);
                 tracker.reset_usage();
                 send_llm_usage_update(&event_tx, &tracker);
                 engine_info!("[model-budget] run usage reset");
             }
-            LlmCommand::Complete(_) => {
+            LlmCommand::Complete(command) => {
+                let request_id = command.request_id;
                 // Acquire a semaphore permit synchronously, bounding concurrency.
                 let permit = runtime
                     .block_on(semaphore.clone().acquire_owned())
@@ -368,12 +446,28 @@ fn worker_loop(
                 let quota = quota_tracker.clone();
                 let cfg = config.clone();
                 let ev_tx = event_tx.clone();
-
-                let handle = runtime.spawn(async move {
-                    let _permit = permit; // held for the lifetime of this request
-                    handle_completion_concurrent(cmd, &cfg, &quota, &ev_tx).await;
+                let commands = port.clone();
+                let task_tracker = quota.clone();
+                let task = runtime.spawn(async move {
+                    handle_completion_concurrent(*command, &cfg, &task_tracker).await
                 });
-                join_handles.push(handle);
+                // Only this guard sends a reply. Never include a panic payload in a log or reply.
+                join_handles.push(runtime.spawn(async move {
+                    let _permit = permit;
+                    let result = match task.await {
+                        Ok(reply) => reply,
+                        Err(_) => {
+                            engine_warn!("[llm-worker] request_id={} task failed", request_id);
+                            Err(LlmCompletionError::WorkerFault {
+                                stopping: quota.is_poisoned(),
+                            })
+                        }
+                    };
+                    if quota.is_poisoned() {
+                        close_commands(&commands);
+                    }
+                    send_llm_completed(&ev_tx, request_id, result, &quota);
+                }));
             }
         }
     }
@@ -411,15 +505,16 @@ fn shutdown_runtime(runtime: Runtime) {
     runtime.shutdown_timeout(LLM_RUNTIME_SHUTDOWN_TIMEOUT);
 }
 
+// Keep the event's owned error (including validation metadata) intact.
+#[allow(clippy::result_large_err)]
 async fn handle_completion_concurrent(
-    command: LlmCommand,
-    config: &Arc<LlmConfig>,
+    command: LlmCompletionCommand,
+    config: &LlmConfig,
     quota_tracker: &Mutex<LlmQuotaTracker>,
-    event_tx: &mpsc::Sender<LlmEvent>,
-) {
-    let LlmCommand::Complete(command) = command else {
-        return;
-    };
+) -> Result<LlmCompletionResult, LlmCompletionError> {
+    if quota_tracker.is_poisoned() {
+        return Err(LlmCompletionError::WorkerFault { stopping: true });
+    }
     let LlmCompletionCommand {
         request_id,
         prompt_id,
@@ -427,7 +522,7 @@ async fn handle_completion_concurrent(
         input_content,
         context,
         extra_template_vars,
-    } = *command;
+    } = command;
 
     // Capture wall clock before any work so the full span is covered.
     let start_at = Instant::now();
@@ -440,8 +535,7 @@ async fn handle_completion_concurrent(
             size: input_bytes,
             limit: max_bytes,
         };
-        send_llm_completed(event_tx, request_id, Err(err), quota_tracker);
-        return;
+        return Err(err);
     }
 
     engine_info!(
@@ -451,29 +545,32 @@ async fn handle_completion_concurrent(
         input_bytes
     );
 
-    // Pre-call quota reservation: atomically check and reserve call slot.
+    // Declare outside the lock scope: on unwind unlock before releasing the slot.
+    let mut reservation = Reservation {
+        tracker: quota_tracker,
+        outstanding: false,
+    };
     {
-        let mut tracker = quota_tracker.lock().unwrap();
+        let mut tracker = lock_tracker(quota_tracker);
+        if quota_tracker.is_poisoned() {
+            return Err(LlmCompletionError::WorkerFault { stopping: true });
+        }
         if let Err(failure) = tracker.reserve_call() {
-            // Completion reporting also reads usage. Release this guard before
-            // reporting rejection so concurrent requests can drain normally.
-            drop(tracker);
             engine_warn!(
                 "[llm-quota] request_id={} rejected=pre-call reason={}",
                 request_id,
                 failure
             );
-            send_llm_completed(
-                event_tx,
-                request_id,
-                Err(LlmCompletionError::QuotaExhausted {
-                    description: failure.to_string(),
-                    origin: QuotaOrigin::SessionBudget,
-                    failure_metadata: None,
-                }),
-                quota_tracker,
-            );
-            return;
+            return Err(LlmCompletionError::QuotaExhausted {
+                description: failure.to_string(),
+                origin: QuotaOrigin::SessionBudget,
+                failure_metadata: None,
+            });
+        }
+        reservation.outstanding = true;
+        #[cfg(test)]
+        if config.session_id == "test-poison-tracker" {
+            panic!("test tracker poison");
         }
         engine_info!(
             "[llm-quota] request_id={} pre-call reservation accepted calls={}",
@@ -482,7 +579,7 @@ async fn handle_completion_concurrent(
         );
     }
 
-    let prepared = match prepare_completion(
+    let prepared = prepare_completion(
         &LlmCompletionCommand {
             request_id,
             prompt_id,
@@ -492,14 +589,7 @@ async fn handle_completion_concurrent(
             extra_template_vars,
         },
         config,
-    ) {
-        Ok(prepared) => prepared,
-        Err(err) => {
-            quota_tracker.lock().unwrap().release_call();
-            send_llm_completed(event_tx, request_id, Err(err), quota_tracker);
-            return;
-        }
-    };
+    )?;
     let PreparedCompletion {
         model,
         system_message,
@@ -565,7 +655,6 @@ async fn handle_completion_concurrent(
             transient_attempt,
             rate_limit_retries
         );
-        quota_tracker.lock().unwrap().release_call();
         let failure_metadata = LlmFailureMetadata {
             rate_limit_retries,
             prompt_id,
@@ -575,13 +664,7 @@ async fn handle_completion_concurrent(
             wall_ms: Some(wall_ms),
             timestamp_utc: timestamp_utc.clone(),
         };
-        send_llm_completed(
-            event_tx,
-            request_id,
-            Err(map_provider_failure(err, failure_metadata)),
-            quota_tracker,
-        );
-        return;
+        return Err(map_provider_failure(err, failure_metadata));
     }
 
     let response = run_result.unwrap();
@@ -599,10 +682,11 @@ async fn handle_completion_concurrent(
 
     // Post-call: record actual token/cost usage and check token/cost limits.
     {
-        let mut tracker = quota_tracker.lock().unwrap();
-        if let Err(failure) =
-            tracker.record_call_usage(usage.input_tokens as u64, usage.output_tokens as u64, cost)
-        {
+        let mut tracker = lock_tracker(quota_tracker);
+        let charge =
+            tracker.record_call_usage(usage.input_tokens as u64, usage.output_tokens as u64, cost);
+        reservation.outstanding = false;
+        if let Err(failure) = charge {
             engine_warn!(
                 "[llm-quota] request_id={} budget exceeded, keeping response reason={}",
                 request_id,
@@ -676,16 +760,10 @@ async fn handle_completion_concurrent(
                     wall_ms: Some(wall_ms),
                     timestamp_utc: timestamp_utc.clone(),
                 };
-                send_llm_completed(
-                    event_tx,
-                    request_id,
-                    Err(LlmCompletionError::PersistenceFailed {
-                        detail: err.to_string(),
-                        failure_metadata: Some(failure_metadata),
-                    }),
-                    quota_tracker,
-                );
-                return;
+                return Err(LlmCompletionError::PersistenceFailed {
+                    detail: err.to_string(),
+                    failure_metadata: Some(failure_metadata),
+                });
             }
 
             let mut metadata = LlmRunMetadata::new(LlmRunMetadataInit {
@@ -725,7 +803,7 @@ async fn handle_completion_concurrent(
                 metadata,
             };
 
-            send_llm_completed(event_tx, request_id, Ok(result), quota_tracker);
+            Ok(result)
         }
         Err(validation_error) => {
             let reason = validation_error.to_string();
@@ -756,16 +834,10 @@ async fn handle_completion_concurrent(
                     wall_ms: Some(wall_ms),
                     timestamp_utc: timestamp_utc.clone(),
                 };
-                send_llm_completed(
-                    event_tx,
-                    request_id,
-                    Err(LlmCompletionError::PersistenceFailed {
-                        detail: err.to_string(),
-                        failure_metadata: Some(failure_metadata),
-                    }),
-                    quota_tracker,
-                );
-                return;
+                return Err(LlmCompletionError::PersistenceFailed {
+                    detail: err.to_string(),
+                    failure_metadata: Some(failure_metadata),
+                });
             }
 
             let failure_metadata = LlmFailureMetadata {
@@ -777,16 +849,11 @@ async fn handle_completion_concurrent(
                 wall_ms: Some(wall_ms),
                 timestamp_utc: timestamp_utc.clone(),
             };
-            send_llm_completed(
-                event_tx,
-                request_id,
-                Err(LlmCompletionError::ValidationFailed {
-                    reason,
-                    raw_response,
-                    failure_metadata: Some(failure_metadata),
-                }),
-                quota_tracker,
-            );
+            Err(LlmCompletionError::ValidationFailed {
+                reason,
+                raw_response,
+                failure_metadata: Some(failure_metadata),
+            })
         }
     }
 }
@@ -940,6 +1007,137 @@ mod tests {
     use super::*;
     use crate::llm::mock_provider::MockLlmProvider;
     use crate::llm::OPENAI_MODEL_GPT_4O_MINI;
+
+    struct PanicOnce(AtomicBool, MockLlmProvider);
+
+    #[async_trait::async_trait]
+    impl crate::llm::LlmProvider for PanicOnce {
+        async fn complete(
+            &self,
+            request: &LlmRequest,
+        ) -> Result<openai_provider_kit::LlmResponse, LlmError> {
+            if self.0.swap(false, Ordering::SeqCst) {
+                panic!("mock request panic");
+            }
+            self.1.complete(request).await
+        }
+        fn provider_name(&self) -> &str {
+            "panic-once"
+        }
+    }
+
+    fn request(id: u64) -> LlmCommand {
+        LlmCommand::Complete(Box::new(LlmCompletionCommand {
+            request_id: id,
+            prompt_id: PromptId::ArticleTriage,
+            prompt_version: None,
+            input_content: "fixture".into(),
+            context: vec![],
+            extra_template_vars: vec![],
+        }))
+    }
+
+    fn panic_fixture(after_charge: bool) -> (tempfile::TempDir, LlmHandle) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = test_llm_config();
+        config.output_dir = dir.path().to_owned();
+        let provider = MockLlmProvider::new();
+        provider.queue_response(Ok(openai_provider_kit::LlmResponse::new(
+            r#"{"category":"news","priority":1,"tags":[],"rationale":"ok"}"#,
+            openai_provider_kit::TokenUsage::new(12, 7),
+            config.default_model.clone(),
+            openai_provider_kit::FinishReason::Stop,
+        )));
+        config.provider = Arc::new(PanicOnce(AtomicBool::new(!after_charge), provider));
+        if after_charge {
+            config.replay_write_observer = Some(Arc::new(|_, _, _| panic!("after charge")));
+        }
+        let handle = LlmHandle::new(config);
+        handle.send(request(1)).unwrap();
+        (dir, handle)
+    }
+
+    fn reply(handle: &LlmHandle, id: u64, fault_stopping: Option<bool>) -> LlmUsageTotals {
+        let events = handle.event_receiver();
+        let next = || {
+            events
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .expect("worker reply")
+        };
+        let LlmEvent::Completed { request_id, result } = next() else {
+            panic!("missing completion")
+        };
+        assert_eq!(request_id, id);
+        if let Some(expected) = fault_stopping {
+            assert!(
+                matches!(result, Err(LlmCompletionError::WorkerFault { stopping }) if stopping == expected)
+            );
+        } else {
+            assert!(result.is_ok());
+        }
+        let LlmEvent::UsageUpdated { usage, .. } = next() else {
+            panic!("missing usage")
+        };
+        usage
+    }
+
+    #[test]
+    fn panicking_request_is_answered_as_a_worker_fault() {
+        let (_dir, handle) = panic_fixture(false);
+        reply(&handle, 1, Some(false));
+        handle.send(request(2)).unwrap();
+        assert_eq!(reply(&handle, 2, None).calls, 1);
+        let events = handle.event_receiver();
+        handle.drain_and_stop();
+        assert!(matches!(
+            events.lock().unwrap().recv_timeout(Duration::from_secs(5)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+    }
+
+    #[test]
+    fn panic_before_charge_releases_the_reservation() {
+        let (_dir, handle) = panic_fixture(false);
+        assert_eq!(reply(&handle, 1, Some(false)).calls, 0);
+    }
+
+    #[test]
+    fn panic_after_charge_keeps_the_usage() {
+        let (_dir, handle) = panic_fixture(true);
+        let usage = reply(&handle, 1, Some(false));
+        assert_eq!(
+            (usage.calls, usage.input_tokens, usage.output_tokens),
+            (1, 12, 7)
+        );
+    }
+
+    #[test]
+    fn poisoned_tracker_still_answers_and_stops_the_worker() {
+        let mut config = test_llm_config();
+        config.session_id = "test-poison-tracker".into();
+        let (tx, rx) = mpsc::channel();
+        let (events, replies) = mpsc::channel();
+        let handle = LlmHandle::from_channels(tx, replies);
+        let port = Arc::downgrade(&handle.commands);
+        // Both accepted before the fault, with a single permit.
+        handle.send(request(1)).unwrap();
+        handle.send(request(2)).unwrap();
+        thread::spawn(move || worker_loop(rx, events, config, port));
+        assert_eq!(reply(&handle, 1, Some(true)).calls, 0);
+        assert_eq!(reply(&handle, 2, Some(true)).calls, 0);
+        assert!(matches!(
+            handle
+                .event_receiver()
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert!(!handle.stop_requested().load(Ordering::Acquire));
+        assert!(handle.send(request(3)).is_err());
+    }
 
     fn stub_failure_metadata() -> LlmFailureMetadata {
         LlmFailureMetadata {

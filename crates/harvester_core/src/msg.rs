@@ -175,6 +175,7 @@ pub enum Msg {
     ArticleLinksLoaded { job_id: crate::JobId, url: String, links: Result<Vec<ExtractedLink>, String> },
     /// Tauri desktop window resize debounce completed. Carries logical inner dimensions.
     DesktopWindowResizeCompleted { inner_width: i32, inner_height: i32 },
+    LlmWorkerStopped { reason: String },
     /// A completion result came back from the worker.
     LlmCompleted {
         request_id: u64,
@@ -358,6 +359,7 @@ impl Msg {
             Self::BlacklistNotice { .. } => "BlacklistNotice",
             Self::RuntimeStateReappeared { .. } => "RuntimeStateReappeared",
             Self::DesktopWindowResizeCompleted { .. } => "DesktopWindowResizeCompleted",
+            Self::LlmWorkerStopped { .. } => "LlmWorkerStopped",
             Self::LlmCompleted { .. } => "LlmCompleted",
             Self::LlmQuotaConfigured { .. } => "LlmQuotaConfigured",
             Self::LlmQuotaUsageUpdated { .. } => "LlmQuotaUsageUpdated",
@@ -440,7 +442,29 @@ pub enum LlmResultKind {
     AccessRefused {
         reason: String,
     },
+    SystemFailure {
+        reason: SystemFailureReason,
+    },
     Failed {
         reason: String,
     },
+}
+
+/// A rejected command can be the last reply before the forwarder drains.
+/// Distinguish that from a task fault on a worker still taking requests.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SystemFailureReason {
+    WorkerFault { stopping: bool },
+    WorkerUnavailable,
+    WorkerStopped(String),
+}
+
+impl SystemFailureReason {
+    pub(crate) fn message(&self) -> &str {
+        match self {
+            Self::WorkerFault { .. } => "AI worker fault",
+            Self::WorkerUnavailable => "AI worker unavailable",
+            Self::WorkerStopped(reason) => reason,
+        }
+    }
 }

@@ -136,6 +136,11 @@ separate operations. The command-line and import loops use a 60-second monotonic
 no-progress watchdog: a received message or in-flight operation restarts its
 deadline. Quiet downloads do not exhaust an iteration cap. A stalled loop logs
 its pipeline/import operation and phase through `engine_logging` before failing.
+Batch processing, including its interrupt drain, also tracks time while article
+model requests are outstanding. A completion or usage update restarts the
+15-minute deadline. Other activity cannot extend it. Silence ends processing
+as a stall (`cycle_stalled` for an uninterrupted morning). Downloads alone,
+import and publication retain their own watchdog rules.
 An accepted Stop moves the run to Stopping, disarms model dispatch, closes intake,
 and withdraws never-dispatched Pending entries from triage, summary, and scoring
 without failing them. The engine cancels queued downloads while the in-flight
@@ -161,10 +166,14 @@ when the scan count is positive and equals the failure count. A successful poll
 adds no success. The summary groups source errors even for a partial failure.
 For runs admitted with AI, run progress keeps the first processing failure,
 including a failed configuration reload or article-list read in any wave.
+A processing failure stops model dispatch for the rest of that run, on the
+desktop too: queued model work fails with the failure's reason, and replies
+already in flight are still stored.
 Download-only runs also refresh the article list. Failure of that refresh
 does not count as a processing failure. The summary prints the processing
-failure and the session's current model dispatch halt notice when present.
-Each counts as a failure. A new run request clears both.
+failure and the model halt or worker restart notice when present. Each counts
+as a failure. Settlement freezes the run's notice so later interactive work
+cannot alter it. The next run starts with fresh failure facts.
 
 Failures with no new successes give exit 1. Mixed results, absent progress,
 idle runs and deferrals alone give exit 0, subject to the separate source-list,
@@ -296,9 +305,13 @@ publication keeps the previous archive even with valid consumer evidence.
 Missing tracking fields from an older writer restore as unconfirmed.
 
 The morning gate checks interruption, withheld runtime-state saving, result-store
-refusal, startup readiness, source registry failure, AI access refusal, LLM quota, credit or rate-limit
-halt, then total failure of this run's source intake. An access refusal blocks
-the run before selection or omission recording. A run that passes the gate uses the desktop
+refusal, startup readiness and this run's processing failure, source registry
+failure, AI access refusal, AI unavailability, LLM quota, credit or rate-limit
+halt, then total failure of this run's source intake. A failed configuration
+reload or article-list load in any wave gives `saved_results_unavailable`.
+A stopped worker or other remaining AI unavailability gives `ai_unavailable`.
+The gate blocks selection and omission recording before any publication write.
+A run that passes the gate uses the desktop
 archive's signal selection and request builder with summaries enabled. The
 saved-results projection supplies in-window articles missing required current
 results, including files the pipeline never loaded. The version 2 result line
@@ -579,6 +592,11 @@ response and other responses already in flight keep their slots, count once and
 go through normal validation and replay storage. Their usage can take the reported
 totals above the limits, including the morning result's `cost_usd`.
 
+A guard awaits each request task and sends its answer, including a fixed
+worker fault on panic. Unwinding releases only an uncharged reservation.
+Tracker locks recover the last usage even if poisoned. Poison closes command
+intake and queued requests receive faults while outstanding calls drain.
+
 The worker sends each completion and its usage snapshot together, in that order.
 The snapshot identifies the first token or cost limit exceeded until the next reset.
 The I/O bridge forwards usage to the reducer first so the final completion cannot
@@ -586,6 +604,19 @@ settle the run or dispatch more work before the halt and cost are visible. The
 marker stops article-model dispatch until the next run starts, even when the
 response has no article owner. The worker and reducer each count quota resets,
 so the reducer ignores both usage and halt markers from an earlier generation.
+The forwarder drains the reply channel and flushes any held completion before
+reporting an unexpected closure. Explicit shutdown and last-handle drop mark
+the closure as expected. A failed send answers only the unsent request.
+If that answer or a tracker fault is the last reply, the run can settle
+before channel closure. A typed reason immediately blocks further dispatch
+and publication for the run, preserving every other request owner. A task
+panic on a healthy worker fails only that request.
+With no worker configured, I/O also reports the stop because no forwarder exists.
+The reducer disables AI until restart, retains usage and saved replies, then
+settles remaining owners through normal completion handling without saving
+a result. The active run's worker halt outranks all halts except access refusal.
+Metadata reloads and new runs preserve the session's restart notice.
+
 A refused reservation follows the existing call-count refusal path (`SessionBudget`).
 Provider credit exhaustion, an access refusal (HTTP 401 or 403) and three
 consecutive requests that exhaust their rate-limit retries also halt dispatch.
@@ -600,6 +631,7 @@ result can replace that refusal. A run quota still takes precedence over
 credit and rate-limit halts. Pending work fails without a saved result, so
 the next run can retry it. In-flight requests can finish.
 The access-refusal notice asks the user to check the API key and start another run.
+If the worker also stopped, the desktop and plain batch instead advise restarting Harvester.
 A run that settles while halted carries the halt's
 explanation in its completion notice (`ai_stopped_message`), which the desktop shows as
 "Run stopped early" in the warning colour instead of a normal completion. Sources that

@@ -88,8 +88,7 @@ impl AppState {
     }
 
     /// Source and processing failures of the active or most recently settled run.
-    /// The halt notice reflects the session's current halt, cleared when a
-    /// request starts a new run.
+    /// Freeze the halt at settlement so interactive work cannot change this run.
     pub fn run_failures(&self) -> crate::RunFailures {
         let Some(run) = self.run_progress() else {
             return crate::RunFailures::default();
@@ -99,7 +98,20 @@ impl AppState {
             all_sources_failed: scanned > 0 && scanned == failed,
             source_failure_message: run.source_failure_message(),
             processing_failure: run.processing_failure.clone(),
-            halt_notice: self.model_dispatch_halt_notice(),
+            ai_stopped: run.ai_stopped,
+            halt_notice: if run.terminal {
+                run.settled_halt_notice.clone()
+            } else {
+                self.run_halt_notice()
+            },
+        }
+    }
+
+    pub(crate) fn run_halt_notice(&self) -> Option<String> {
+        if self.run_progress().is_some_and(|run| run.ai_stopped) {
+            Some(super::WORKER_STOPPED.into())
+        } else {
+            self.model_dispatch_halt_notice()
         }
     }
 

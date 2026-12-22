@@ -25,6 +25,14 @@ pub(super) fn dispatch_model_work(state: &mut AppState, effects: &mut Vec<Effect
     if let Some(reason) = state
         .result_store_failure()
         .or_else(|| state.model_dispatch_halt_reason())
+        .or_else(|| (!state.triage_ai_available()).then_some("AI unavailable"))
+        .or_else(|| {
+            state
+                .run_progress()
+                .filter(|run| !run.is_terminal())?
+                .processing_failure
+                .as_deref()
+        })
         .map(str::to_owned)
     {
         if state.triage().pending_count() > 0 {

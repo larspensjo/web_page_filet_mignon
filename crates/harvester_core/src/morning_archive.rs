@@ -425,6 +425,7 @@ pub enum BatchArchiveReason {
     SavedResultsUnavailable,
     SourceRegistryUnreadable,
     AiAccessRefused,
+    AiUnavailable,
     QuotaHalted,
     TotalFailure,
     ExportWriteFailed,
@@ -442,6 +443,7 @@ impl BatchArchiveReason {
             Self::ResultStoreUnavailable => "result_store_unavailable",
             Self::SavedResultsUnavailable => "saved_results_unavailable",
             Self::SourceRegistryUnreadable => "source_registry_unreadable",
+            Self::AiUnavailable => "ai_unavailable",
             Self::AiAccessRefused => AI_ACCESS_REFUSED,
             Self::QuotaHalted => "quota_halted",
             Self::TotalFailure => "total_failure",
@@ -479,6 +481,8 @@ pub(crate) struct GateFacts<'a> {
     pub runtime_state_withheld: bool,
     pub result_store_refused: bool,
     pub readiness: StartupReadinessStatus,
+    pub processing_failed: bool,
+    pub ai_available: bool,
     pub source_registry_failed: bool,
     pub model_halt: Option<&'a ModelDispatchHalt>,
     pub sources_scanned: usize,
@@ -493,12 +497,16 @@ pub(crate) fn morning_block_reason(facts: GateFacts<'_>) -> Option<BatchArchiveR
         Some(R::RuntimeStateUnreadable)
     } else if facts.result_store_refused {
         Some(R::ResultStoreUnavailable)
-    } else if facts.readiness != StartupReadinessStatus::Ready {
+    } else if facts.processing_failed || facts.readiness != StartupReadinessStatus::Ready {
         Some(R::SavedResultsUnavailable)
     } else if facts.source_registry_failed {
         Some(R::SourceRegistryUnreadable)
     } else if matches!(facts.model_halt, Some(ModelDispatchHalt::AccessRefused(_))) {
         Some(R::AiAccessRefused)
+    } else if !facts.ai_available
+        || matches!(facts.model_halt, Some(ModelDispatchHalt::WorkerStopped))
+    {
+        Some(R::AiUnavailable)
     } else if facts.model_halt.is_some() {
         Some(R::QuotaHalted)
     } else if facts.sources_scanned > 0 && facts.sources_scanned == facts.failed_sources {

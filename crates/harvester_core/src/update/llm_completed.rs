@@ -47,6 +47,22 @@ pub(super) fn handle(
             || metadata.as_ref().is_some_and(|m| m.rate_limit_retries > 0);
         state.note_article_model_pressure(request_id, rate_limited);
     }
+    // A terminal fault or failed send can settle the last article before
+    // the forwarder finishes. Block refill and publication now, but leave
+    // every other owner intact until the forwarder's stop message arrives.
+    if pending
+        && state.run_progress_is_active()
+        && matches!(
+            result,
+            LlmResultKind::SystemFailure {
+                reason: crate::SystemFailureReason::WorkerUnavailable
+                    | crate::SystemFailureReason::WorkerFault { stopping: true }
+            }
+        )
+    {
+        state.run_progress_mut().unwrap().ai_stopped = true;
+        state.halt_model_dispatch(ModelDispatchHalt::WorkerStopped);
+    }
     record_llm_result(state, request_id, &result);
     if let Some(run_metadata) = metadata.as_ref() {
         state.record_llm_usage_from_metadata(run_metadata);
@@ -152,6 +168,9 @@ fn note_owned_quota(state: &mut AppState, result: &LlmResultKind) {
 
 fn record_llm_result(state: &mut AppState, request_id: u64, result: &LlmResultKind) {
     let new_state = match result {
+        LlmResultKind::SystemFailure { reason } => LlmRequestState::Failed {
+            reason: reason.message().into(),
+        },
         LlmResultKind::Success {
             output_json,
             input_tokens,
@@ -185,6 +204,9 @@ fn record_llm_result(state: &mut AppState, request_id: u64, result: &LlmResultKi
 
 fn handle_summary_completion(state: &mut AppState, article_idx: usize, result: &LlmResultKind) {
     match result {
+        LlmResultKind::SystemFailure { reason } => state
+            .briefing_mut()
+            .fail_article(article_idx, reason.message().into()),
         LlmResultKind::Success {
             output_json,
             input_tokens,
@@ -304,6 +326,9 @@ fn handle_summary_completion(state: &mut AppState, article_idx: usize, result: &
 
 fn handle_triage_completion(state: &mut AppState, article_idx: usize, result: &LlmResultKind) {
     match result {
+        LlmResultKind::SystemFailure { reason } => state
+            .triage_mut()
+            .fail_article(article_idx, reason.message().into()),
         LlmResultKind::Success {
             output_json,
             input_tokens,

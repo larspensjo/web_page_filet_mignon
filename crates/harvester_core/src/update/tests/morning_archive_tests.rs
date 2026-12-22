@@ -1747,6 +1747,8 @@ fn morning_gate_orders_refusal_against_other_run_failures() {
         runtime_state_withheld: false,
         result_store_refused: false,
         readiness: Readiness::Ready,
+        processing_failed: false,
+        ai_available: true,
         source_registry_failed: false,
         model_halt: Some(&crate::state::ModelDispatchHalt::AccessRefused(
             "denied".into(),
@@ -2893,4 +2895,163 @@ fn no_survivor_save_failure_reports_record_not_saved() {
 #[test]
 fn survivor_intent_save_failure_reports_record_not_saved() {
     check_prepared_save_failure(true, BatchArchiveStatus::ExportFailed);
+}
+
+#[test]
+fn morning_processing_failure_at_start() {
+    check_processing_failure(false);
+}
+
+#[test]
+fn morning_processing_failure_on_later_load() {
+    check_processing_failure(true);
+}
+
+fn check_processing_failure(later: bool) {
+    let f = Fixture::new(&[
+        ("low", Some(1), false, None),
+        ("missing", None, false, None),
+    ]);
+    let stored = persisted(A, record(START, Some(LAST), None));
+    let (state, _) = set_up(
+        metadata_replies(f.hydrate()),
+        stored,
+        observation(SidecarObservation::Missing, None),
+        true,
+    );
+    let state = load_window_with_projection(state, &f.articles[..1], &f.articles, START);
+    let (state, effects) = crate::update(
+        state,
+        Msg::PipelineRunRequested {
+            scope: crate::PipelineRunScope::Full,
+        },
+    );
+    let state = crate::update(state, Msg::PollStarted { total: 1 }).0;
+    let state = if later {
+        let (state, _) = crate::fixture_support::complete_processing_start(state, effects, 100_000);
+        assert!(state.processing_start.is_none());
+        let mut state = crate::update(
+            state,
+            Msg::EvaluatePreTriageRefresh {
+                ordered_urls: f.articles.iter().map(|a| a.url.clone()).collect(),
+                triggered_by_job_done: true,
+            },
+        )
+        .0;
+        for _ in 0..200 {
+            state = crate::update(state, Msg::tick_at(now())).0;
+            if state.triage_in_flight_request_id().is_some() {
+                break;
+            }
+        }
+        let request_id = state.triage_in_flight_request_id().unwrap();
+        crate::update(
+            state,
+            Msg::TriageArticlesLoadFailed {
+                request_id,
+                reason: "load".into(),
+            },
+        )
+        .0
+    } else {
+        let request_id = state
+            .processing_start
+            .as_ref()
+            .unwrap()
+            .configuration_request
+            .unwrap();
+        crate::update(
+            state,
+            Msg::ProcessingConfigurationFailed {
+                request_id,
+                reason: "configuration".into(),
+            },
+        )
+        .0
+    };
+    let state = crate::update(state, Msg::AllSourcesPollEnded).0;
+    assert!(state.run_progress().unwrap().is_terminal());
+    assert!(state.run_failures().processing_failure.is_some());
+    let (state, effects) = request(state, now());
+    assert!(effects.is_empty());
+    assert_outcome(
+        &state,
+        BatchArchiveStatus::CycleFailed,
+        Some(BatchArchiveReason::SavedResultsUnavailable),
+    );
+    assert!(state.batch_archive_outcome().unwrap().left_out.is_empty());
+}
+
+#[test]
+fn morning_gate_orders_ai_unavailable_and_emits_no_effects() {
+    use crate::state::ModelDispatchHalt as H;
+    use BatchArchiveReason as R;
+    let facts = GateFacts {
+        interrupted: false,
+        runtime_state_withheld: false,
+        result_store_refused: false,
+        readiness: Readiness::Ready,
+        processing_failed: false,
+        source_registry_failed: false,
+        ai_available: false,
+        model_halt: None,
+        sources_scanned: 1,
+        failed_sources: 0,
+    };
+    for (input, expected) in [
+        (facts, R::AiUnavailable),
+        (
+            GateFacts {
+                runtime_state_withheld: true,
+                ..facts
+            },
+            R::RuntimeStateUnreadable,
+        ),
+        (
+            GateFacts {
+                processing_failed: true,
+                ..facts
+            },
+            R::SavedResultsUnavailable,
+        ),
+        (
+            GateFacts {
+                source_registry_failed: true,
+                ..facts
+            },
+            R::SourceRegistryUnreadable,
+        ),
+        (
+            GateFacts {
+                model_halt: Some(&H::AccessRefused("denied".into())),
+                ..facts
+            },
+            R::AiAccessRefused,
+        ),
+        (
+            GateFacts {
+                model_halt: Some(&H::RunQuota("quota".into())),
+                ..facts
+            },
+            R::AiUnavailable,
+        ),
+        (
+            GateFacts {
+                ai_available: true,
+                model_halt: Some(&H::WorkerStopped),
+                ..facts
+            },
+            R::AiUnavailable,
+        ),
+    ] {
+        assert_eq!(morning_block_reason(input), Some(expected));
+    }
+    let state = normal(&Fixture::selected());
+    let (state, _) = update(
+        state,
+        Msg::LlmWorkerStopped {
+            reason: "AI worker stopped".into(),
+        },
+    );
+    assert_cycle_failed(state, R::AiUnavailable);
 }

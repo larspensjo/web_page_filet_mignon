@@ -89,6 +89,7 @@ pub(super) fn classify_cycle_outcome(
     let has_failures = stages.iter().any(|stage| stage.failed > 0)
         || failures.all_sources_failed
         || failures.processing_failure.is_some()
+        || failures.ai_stopped
         || failures.halt_notice.is_some();
     let has_successes = stages.iter().any(|stage| stage.success > 0);
 
@@ -338,6 +339,7 @@ pub(super) fn run_dispatch_loop_with_state_observer(
         shutdown_flag,
         options,
         progress,
+        Instant::now,
     )?;
     Ok(classify_cycle_outcome(
         state.run_progress(),
@@ -346,7 +348,7 @@ pub(super) fn run_dispatch_loop_with_state_observer(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_dispatch_loop_with_sink_inner(
+pub(super) fn run_dispatch_loop_with_sink_inner(
     state: &mut AppState,
     msg_rx: &mpsc::Receiver<Msg>,
     effect_sink: &mut dyn FnMut(Vec<harvester_core::Effect>),
@@ -354,6 +356,7 @@ fn run_dispatch_loop_with_sink_inner(
     shutdown_flag: &Arc<AtomicBool>,
     options: DispatchLoopOptions,
     mut progress: Option<&mut LiveSystemBatchProgress>,
+    mut model_clock: impl FnMut() -> Instant,
 ) -> Result<(), DispatchError> {
     let timeout = options.receive_timeout;
     let mut iterations = 0;
@@ -361,6 +364,8 @@ fn run_dispatch_loop_with_sink_inner(
     let mut cycle_start_work = CycleStartWorkReporter::default();
     let mut watchdog = NoProgressWatchdog::with_timeout(Instant::now(), options.watchdog_timeout);
     let mut stopping = false;
+    const MODEL_SILENCE: Duration = Duration::from_secs(15 * 60);
+    let mut waiting_since = (state.article_model_requests_in_flight() > 0).then(&mut model_clock);
 
     if let Some(line) = cycle_start_work.pending_count_line(state) {
         if let Some(p) = progress.as_deref_mut() {
@@ -410,6 +415,12 @@ fn run_dispatch_loop_with_sink_inner(
                 }
 
                 for msg in inbox {
+                    if matches!(
+                        msg,
+                        Msg::LlmCompleted { .. } | Msg::LlmQuotaUsageUpdated { .. }
+                    ) {
+                        waiting_since = None;
+                    }
                     if should_log_batch_msg(&msg) {
                         engine_debug!("[batch] Processing message: {}", summarize_batch_msg(&msg));
                     }
@@ -478,6 +489,24 @@ fn run_dispatch_loop_with_sink_inner(
             }
             if let Some(p) = progress.as_deref_mut() {
                 p.resume(state, state.llm_quota().usage.cost_microdollars);
+            }
+        }
+
+        let outstanding = state.article_model_requests_in_flight();
+        if outstanding == 0 {
+            waiting_since = None;
+        } else {
+            let now = model_clock();
+            if now.saturating_duration_since(*waiting_since.get_or_insert(now)) >= MODEL_SILENCE {
+                let reason = format!(
+                    "No model reply for 15 minutes with {outstanding} requests outstanding"
+                );
+                engine_logging::engine_warn!("[batch] {}", reason);
+                return Err(if stopping {
+                    DispatchError::InterruptedDrainStalled(reason)
+                } else {
+                    DispatchError::Fatal(reason)
+                });
             }
         }
 

@@ -43,7 +43,7 @@ pub use llm_quota_view::{
     build_llm_quota_view, LlmQuotaLimits, LlmQuotaSeverity, LlmQuotaState, LlmQuotaUsage,
     LlmQuotaView,
 };
-pub use msg::{LlmResultKind, Msg, RuntimeStateFailure, RuntimeStateSnapshot};
+pub use msg::{LlmResultKind, Msg, RuntimeStateFailure, RuntimeStateSnapshot, SystemFailureReason};
 pub use poll_stats_fmt::format_poll_stats;
 pub use pre_triage_filter::{
     ArticleFilterEntry, ArticleFilterKey, AutoVerdict, FilterReason, ManualDecision,

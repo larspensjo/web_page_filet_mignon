@@ -102,8 +102,9 @@ pub(super) fn handle_articles_load_failed(
     state.clear_triage_in_flight();
     state.pre_triage_coordinator.complete_request(request_id);
     super::processing::fail(state, reason);
-    // Do NOT fail the TriageSession — a background refresh error should not
-    // destroy the user's active triage session.
+    // The session itself is kept, but `processing::fail` marks the active run's
+    // processing as failed (for a run admitted with AI), so model dispatch stops
+    // for the rest of that run and its queued items fail; replies in flight are kept.
     state.set_pre_triage(PreTriageSession::default());
     if matches!(
         state.startup_inputs.initial_article_window,

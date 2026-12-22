@@ -381,3 +381,82 @@ fn every_plain_download_is_tracked() {
     assert_eq!((downloads.total, downloads.failed), (2, 2));
     assert_eq!(exit, 1);
 }
+
+#[test]
+fn worker_stopped_plain_run_exits_1_and_says_why() {
+    let (state, effects) = begin_processing(AppState::new());
+    let (state, _) =
+        harvester_core::fixture_support::complete_processing_start(state, effects, 100_000);
+    let (state, _) = update(
+        state,
+        Msg::LlmWorkerStopped {
+            reason: "AI worker stopped".into(),
+        },
+    );
+    assert!(state.run_failures().ai_stopped);
+    let (exit, text) = finish_poll(state);
+    assert_eq!(exit, 1, "{text}");
+    assert!(text.contains(
+        "AI features unavailable: the AI worker stopped unexpectedly. Restart the Harvester."
+    ));
+}
+
+#[test]
+fn silent_model_requests_stall_after_15_minutes() {
+    use super::super::dispatch_loop::{run_dispatch_loop_with_sink_inner, DispatchError};
+    for stopping in [false, true] {
+        let (state, effects) = begin_processing(AppState::new());
+        let (state, _) = update(state, Msg::AllSourcesPollEnded);
+        let (state, _) = harvester_core::fixture_support::complete_processing_configuration(
+            state, effects, 100_000,
+        );
+        let request_id = state.triage_in_flight_request_id().unwrap();
+        let (mut state, _) = update(
+            state,
+            Msg::TriageArticlesLoaded {
+                request_id,
+                delta: harvester_engine::TriageArticleDelta::full_window(
+                    vec![test_loaded_article(1)],
+                    100_000,
+                ),
+            },
+        );
+        assert_eq!(state.article_model_requests_in_flight(), 1);
+        let (tx, rx) = mpsc::channel();
+        let start = std::time::Instant::now();
+        let mut seconds = [0, 899, 900, 1799, 1800].into_iter();
+        let error = run_dispatch_loop_with_sink_inner(
+            &mut state,
+            &rx,
+            &mut |_| {},
+            &mut |_, _, _| {},
+            &Arc::new(AtomicBool::new(stopping)),
+            DispatchLoopOptions {
+                receive_timeout: Duration::ZERO,
+                ..DispatchLoopOptions::batch()
+            },
+            None,
+            || {
+                let elapsed = seconds.next().expect("model deadline missed");
+                if elapsed == 899 {
+                    tx.send(Msg::LlmQuotaUsageUpdated {
+                        reset_generation: 1,
+                        usage: Default::default(),
+                        budget_exceeded: None,
+                    })
+                    .unwrap();
+                } else {
+                    tx.send(Msg::PipelineRunAdvance).unwrap();
+                }
+                start + Duration::from_secs(elapsed)
+            },
+        )
+        .unwrap_err();
+        assert_eq!(seconds.next(), None);
+        assert_eq!(
+            matches!(error, DispatchError::InterruptedDrainStalled(_)),
+            stopping
+        );
+        assert!(String::from(error).contains("No model reply for 15 minutes"));
+    }
+}

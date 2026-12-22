@@ -38,6 +38,49 @@ pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
     {
         return (state, Vec::new());
     }
+    if let Msg::LlmWorkerStopped { ref reason } = msg {
+        if state.worker_stopped() {
+            return (state, Vec::new());
+        }
+        state.set_ai_availability(crate::AiAvailability::Unavailable {
+            reason: crate::AiUnavailableReason::ModelWorkerStopped,
+        });
+        if state.run_progress_is_active() {
+            state.run_progress_mut().unwrap().ai_stopped = true;
+            state.processing_start = None;
+            if let Some(run) = state.pipeline_admission.as_mut() {
+                run.armed = false;
+            }
+            state.halt_model_dispatch(crate::state::ModelDispatchHalt::WorkerStopped);
+        }
+        state.mark_dirty();
+        // The forwarder has drained all genuine replies. Apply each missing
+        // reply through the usual progress, owner and settlement paths.
+        let mut pending: Vec<_> = state.pending_llm_request_ids().collect();
+        pending.sort_unstable();
+        let mut effects = Vec::new();
+        for request_id in pending {
+            let (next, emitted) = reduce_one(
+                state,
+                Msg::LlmCompleted {
+                    request_id,
+                    result: crate::LlmResultKind::SystemFailure {
+                        reason: crate::SystemFailureReason::WorkerStopped(reason.clone()),
+                    },
+                    metadata: None,
+                },
+            );
+            state = next;
+            effects.extend(emitted);
+        }
+        let (state, emitted) = reduce_one(state, msg);
+        effects.extend(emitted);
+        return (state, effects);
+    }
+    reduce_one(state, msg)
+}
+
+fn reduce_one(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
     state.record_startup_reply(&msg);
     let view_change_requested = matches!(
         &msg,
@@ -346,6 +389,7 @@ pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
             }]
         }
 
+        Msg::LlmWorkerStopped { .. } => Vec::new(),
         Msg::LlmCompleted {
             request_id,
             result,

@@ -403,7 +403,8 @@ remain recorded because they have no date by which to age out.
 The morning run logs and prints each failed source before the result line.
 The byte-exact [formatter fixtures](../crates/harvester_batch/tests/fixtures/result_line/)
 cover `exported` with two omissions, `cycle_failed` with `ai_access_refused`,
-`quota_halted` or `runtime_state_unreadable`, and `nothing_new` with an omission. Each
+`ai_unavailable`, `quota_halted`, `source_registry_unreadable` or
+`runtime_state_unreadable`, and `nothing_new` with an omission. Each
 file is one UTF-8 line with no BOM and a trailing LF.
 
 For `exported`, a results flush failure supplies `results_not_saved` only when
@@ -414,12 +415,20 @@ reason takes precedence.
 | --- | --- | --- |
 | 0 | `exported` | Archive published. After a failed completion save, the next run reconciles the publication if it can read the saved intent. |
 | 10 | `nothing_new` | The selection was empty or no selected document survived preparation. The target, sidecar and desktop checkpoint stay in place. The per-target record marks any reported articles as left out. |
-| 20 | `cycle_failed` | A run-level failure held back publication. The ordered gate checks `interrupted`, `runtime_state_unreadable`, `result_store_unavailable`, `saved_results_unavailable`, `source_registry_unreadable`, `ai_access_refused`, `quota_halted`, then `total_failure` of source polls. |
+| 20 | `cycle_failed` | A run-level failure held back publication. The ordered gate checks `interrupted`, `runtime_state_unreadable`, `result_store_unavailable`, `saved_results_unavailable`, `source_registry_unreadable`, `ai_access_refused`, `ai_unavailable`, `quota_halted`, then `total_failure` of source polls. |
 | 21 | `export_failed` | The new archive was not published. A failed intent save reports `record_not_saved`. |
 | 22 | `locked` | Another host holds the output folder lock. |
 | 23 | `update_failed` | The morning launcher could not prepare the checkout. Reasons include `no_morning_branch`, `morning_not_on_main`, `clone_failed`, `checkout_foreign`, `checkout_dirty`, `checkout_diverged`, and `fast_forward_failed`. |
 | 24 | `build_failed` | The morning launcher could not build or start the executable. Reasons are `cargo_failed`, `binary_missing`, and `child_start_failed`. |
 | 2 | `usage_error` | The arguments, stored OpenAI key or initial window are unusable. The launcher uses `invalid_arguments` or `invalid_archive_out` for argument refusals. |
+
+A failed processing configuration reload or article-list load in any wave
+gives `saved_results_unavailable` at the readiness check. A stopped AI worker
+or other AI unavailability that passes the earlier checks gives `ai_unavailable`.
+If outstanding model requests receive neither a completion nor a usage update
+for 15 minutes, processing ends with `cycle_stalled` before publication.
+All three failures leave `left_out` empty and preserve the archive, sidecar,
+record and checkpoint as they stood after startup reconciliation.
 
 A missing or unreadable source list yields `source_registry_unreadable`.
 Publication and omission recording are skipped. The archive, processed sidecar

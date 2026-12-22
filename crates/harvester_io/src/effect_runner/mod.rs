@@ -37,6 +37,7 @@ fn forward_llm_events(
     receiver: &Mutex<mpsc::Receiver<harvester_engine::llm::LlmEvent>>,
     llm_tx: &mpsc::Sender<Msg>,
     timeline: &Mutex<crate::run_timeline::RunTimeline>,
+    stop_requested: &AtomicBool,
 ) {
     // The worker sends adjacent completion/usage pairs, or usage alone
     // on reset. Reduce usage first so the last completion cannot settle
@@ -71,6 +72,12 @@ fn forward_llm_events(
     }
     if let Some(completion) = pending_completion {
         let _ = llm_tx.send(completion);
+    }
+    if !stop_requested.load(std::sync::atomic::Ordering::Acquire) {
+        engine_warn!("[llm-forwarder] worker reply channel closed unexpectedly");
+        let _ = llm_tx.send(Msg::LlmWorkerStopped {
+            reason: "AI worker stopped".into(),
+        });
     }
 }
 
@@ -568,7 +575,10 @@ impl EffectRunner {
             let llm_tx = msg_tx.clone();
             let receiver = llm_handle.event_receiver();
             let timeline = Arc::clone(&self.timeline);
-            thread::spawn(move || forward_llm_events(&receiver, &llm_tx, &timeline));
+            let stop_requested = llm_handle.stop_requested();
+            thread::spawn(move || {
+                forward_llm_events(&receiver, &llm_tx, &timeline, &stop_requested)
+            });
         }
     }
 

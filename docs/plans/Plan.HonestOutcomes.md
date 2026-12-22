@@ -1,6 +1,6 @@
 # Plan: long URLs, run-level AI failures and plain-batch outcomes (source review finding 9 and the FalseSuccess follow-ups)
 
-**Status: revision 2, reviewed draft (2026-12-20). Phase 1 fully green and committed (2026-12-20). Phase 2 fully green and committed (2026-12-21). Decisions 1 and 2 settled
+**Status: revision 2, reviewed draft (2026-12-20). Phase 1 fully green and committed (2026-12-20). Phase 2 fully green and committed (2026-12-21). Phase 3 fully green and committed (2026-12-22). Decisions 1 and 2 settled
 (delegated by Lars to Claude, 2026-12-20); decision 3 (Decision Log texts) is approved phase by
 phase when each phase starts.** Written from `main` at `1aa8c36`. Sources: `docs/SourceReview.md`
 finding 9 (12 December, `3b6f79b`), the "Out of scope" list of `docs/plans/Plan.FalseSuccess.md`,
@@ -568,7 +568,7 @@ with their failed stages.
 
 ### Entry for Phase 3
 
-> **2026-12-2x - A run whose AI cannot run fails as a whole**
+> **2026-12-22 - A run whose AI cannot run fails as a whole**
 > Decision: A run whose AI worker has stopped, or whose processing could not start, shall stop sending model requests and count as failed as a whole; a morning run in that state shall publish nothing and record no article as left out, and no run shall wait forever for an answer from a stopped worker. Never let a stopped AI worker or a failed processing start mark an article as left out, and never discard an answer the worker already sent.
 > Context: A stopped worker left requests unanswered and the run waited forever; a processing start that failed listed every article as unfinished and left them out for good.
 > Consequences: Applies 2026-12-18 "A refused AI key fails the run as a whole" to these causes; that entry is not edited.
@@ -772,6 +772,31 @@ gate, model backstop), README (morning failures), EngineeringDiary, DecisionLog 
 Timing tests: the completion reduce changes, so the quiet-window run is required.
 
 External testing: none practical; a stopped worker cannot be caused from outside without code.
+
+**2026-12-22 implementation note.** Both scout 3 tests reproduced a saved
+omission. The gate now blocks both failures and worker loss. Worker replies
+drain before synthetic failures. A terminal fault or failed send can settle
+the last article before the stop announcement, so its typed reason blocks
+refill and publication without settling any other request. The run retains
+its own restart notice after settlement. The two morning contracts verify unchanged files and a
+successful retry. The seven timing tests remain for the quiet window.
+
+**2026-12-22 verification note.** Implemented by Codex GPT-6.3-Astra; reviewed by a separate Claude
+Opus 5.5 agent: approve after fixes. It judged the terminal fault reason necessary (without it the
+morning gate could publish with an article left out before the stop is announced) and freezing the
+settled run's notice sound; found no lock held across a send, no deadlock and no discarded reply.
+Should-fix, applied by the primary: a processing failure from a later wave's article-list read now
+stops model dispatch for the rest of the run, desktop included (queued work fails with the reason,
+replies in flight are stored); this follows the approved entry and is now pinned by
+`processing_failure_mid_run_stops_dispatch_but_keeps_in_flight_replies` (a planted fault that skips
+the check fails it) and stated in Architecture; the `triage.rs` comment is corrected. Nits applied: a
+repeated `WorkerStopped` halt is no longer logged again; README says `cycle_failed` with reason
+`cycle_stalled`. On the final tree: `cargo test --workspace` without the seven timing tests,
+1,867 passed, 0 failed, 1 ignored; both clippy checks (incl. `-p harvester_ui`), `cargo fmt --check`
+and `git diff --check` clean. Timing tests, run once when the machine had been quiet for a minute
+(09:10:51, CPU 5 %): `cargo test -p harvester_ui_bridge` 09:10-09:11, all six `host_drain_cost` tests
+and `driver_flushes_the_trailing_snapshot_without_another_message` passed; no budget changed, no
+rerun. Desktop IPC schema stays 22, so no IPC probe. **Phase 3 is fully green.**
 
 ### Phase 4: connection or system failures wait, and three in a row fail the run (SF1-SF9)
 

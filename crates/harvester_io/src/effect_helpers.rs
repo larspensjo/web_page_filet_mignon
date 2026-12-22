@@ -340,6 +340,12 @@ pub fn map_llm_event(event: LlmEvent) -> Msg {
                     },
                     failure_metadata.map(LlmRunMetadata::from),
                 ),
+                Err(LlmCompletionError::WorkerFault { stopping }) => (
+                    LlmResultKind::SystemFailure {
+                        reason: harvester_core::SystemFailureReason::WorkerFault { stopping },
+                    },
+                    None,
+                ),
                 Err(error) => (
                     LlmResultKind::Failed {
                         reason: llm_error_reason(error),
@@ -572,7 +578,9 @@ fn llm_error_reason(error: LlmCompletionError) -> String {
             format!("template rendering failed: {}", detail)
         }
 
-        LlmCompletionError::ValidationFailed { .. } => unreachable!(),
+        LlmCompletionError::WorkerFault { .. } | LlmCompletionError::ValidationFailed { .. } => {
+            unreachable!()
+        }
     }
 }
 

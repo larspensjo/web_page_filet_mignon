@@ -65,6 +65,15 @@ fn result_line_matches_ai_access_refused_fixture() {
 }
 
 #[test]
+fn result_line_matches_ai_unavailable_fixture() {
+    let line = cycle_failed_line(BatchArchiveReason::AiUnavailable);
+    assert_eq!(
+        format!("{line}\n").as_bytes(),
+        include_bytes!("../../tests/fixtures/result_line/ai_unavailable.txt")
+    );
+}
+
+#[test]
 fn result_line_matches_quota_halted_and_nothing_new_fixtures() {
     let quota = BatchArchiveReason::QuotaHalted;
     assert_eq!(

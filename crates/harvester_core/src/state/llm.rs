@@ -100,7 +100,8 @@ impl AppState {
         let replace = match (self.model_dispatch_halt(), &halt) {
             (None, _) => true,
             (Some(AccessRefused(_)), _) => false,
-            (_, AccessRefused(_)) => true,
+            (Some(WorkerStopped), WorkerStopped) => false,
+            (_, AccessRefused(_) | WorkerStopped) => true,
             (Some(ProviderCredits(_) | RateLimit(_)), RunQuota(_)) => true,
             _ => false,
         };
@@ -135,6 +136,7 @@ impl AppState {
     /// User-facing explanation for a run that ended with model dispatch halted.
     pub(crate) fn model_dispatch_halt_notice(&self) -> Option<String> {
         self.model_dispatch_halt_reason.as_ref().map(|halt| match halt {
+            ModelDispatchHalt::WorkerStopped => super::WORKER_STOPPED.into(),
             ModelDispatchHalt::RunQuota(reason) => format!(
                 "AI budget for this run used up ({reason}). Start another run to process the rest."
             ),
@@ -259,11 +261,13 @@ pub(crate) enum ModelDispatchHalt {
     AccessRefused(String),
     ProviderCredits(String),
     RateLimit(String),
+    WorkerStopped,
 }
 
 impl ModelDispatchHalt {
     fn reason(&self) -> &str {
         match self {
+            Self::WorkerStopped => "AI worker stopped",
             Self::RunQuota(reason)
             | Self::AccessRefused(reason)
             | Self::ProviderCredits(reason)
@@ -273,6 +277,7 @@ impl ModelDispatchHalt {
 
     fn kind(&self) -> &'static str {
         match self {
+            Self::WorkerStopped => "worker_stopped",
             Self::RunQuota(_) => "run_quota",
             Self::AccessRefused(_) => crate::morning_archive::AI_ACCESS_REFUSED,
             Self::ProviderCredits(_) => "provider_credits",

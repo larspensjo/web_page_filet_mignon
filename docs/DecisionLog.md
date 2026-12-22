@@ -581,3 +581,8 @@ Consequences: Refines 2026-10-30 "LLM quotas apply per pipeline run, and a halte
 Decision: An article file shall carry the full URL of its article, however long; titles keep their length limit. Never shorten a URL when storing an article.
 Context: Two long URLs that differed only after 500 characters were stored as the same URL, and the archive kept only one of the two articles; an imported page's URL could also be cut at its first hyphen.
 Consequences: The corpus format version stays 1, because readers already accept any length.
+
+## 2026-12-22 - A run whose AI cannot run fails as a whole
+Decision: A run whose AI worker has stopped, or whose processing could not start, shall stop sending model requests and count as failed as a whole; a morning run in that state shall publish nothing and record no article as left out, and no run shall wait forever for an answer from a stopped worker. Never let a stopped AI worker or a failed processing start mark an article as left out, and never discard an answer the worker already sent.
+Context: A stopped worker left requests unanswered and the run waited forever; a processing start that failed listed every article as unfinished and left them out for good.
+Consequences: Applies 2026-12-18 "A refused AI key fails the run as a whole" to these causes; that entry is not edited.

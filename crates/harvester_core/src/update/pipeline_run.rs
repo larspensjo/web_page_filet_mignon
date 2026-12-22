@@ -261,6 +261,7 @@ fn settle_run(state: &mut AppState) {
         .as_ref()
         .map_or(0, |admission| admission.reused[2].len());
     log_scoring_reuse(state);
+    let ai_stopped_message = state.run_halt_notice();
     let Some(run) = state.run_progress_mut() else {
         return;
     };
@@ -271,6 +272,7 @@ fn settle_run(state: &mut AppState) {
     // Only a run that polled reports a source-list problem; a Resume run, or one
     // that skipped the poll, must not repeat a problem from an earlier poll.
     let run_polled = run.stage(PipelineStage::ScanningSources).status != StageStatus::Pending;
+    run.settled_halt_notice = ai_stopped_message.clone();
     run.settle(now);
     let source_poll_failure_message = run.source_failure_message();
     let deferred = run.downloads_deferred;
@@ -279,7 +281,7 @@ fn settle_run(state: &mut AppState) {
         admission.armed = false;
     }
     state.finalize_summary_cache_run();
-    let ai_stopped_message = state.model_dispatch_halt_notice();
+
     let source_failure_message = state
         .source_registry_failure_message()
         .filter(|_| run_polled)
@@ -306,12 +308,14 @@ fn settle_run(state: &mut AppState) {
 
 fn settle_stopped_run(state: &mut AppState) {
     log_scoring_reuse(state);
+    let ai_stopped_message = state.run_halt_notice();
     let now = state.last_observed_utc();
     let run_summary = state
         .run_progress()
         .map(|run| (run.run_id, run.downloads_deferred));
     if let Some(run) = state.run_progress_mut() {
         if !run.terminal {
+            run.settled_halt_notice = ai_stopped_message;
             run.settle(now);
         }
     }
@@ -668,6 +672,9 @@ fn job_outcome(result: &JobResultKind) -> ActivityOutcome {
 fn llm_outcome(result: &LlmResultKind) -> ActivityOutcome {
     match result {
         LlmResultKind::Success { .. } => ActivityOutcome::Succeeded,
+        LlmResultKind::SystemFailure { reason } => ActivityOutcome::Failed {
+            reason: bounded_reason(reason.message()),
+        },
         LlmResultKind::ValidationFailed { reason, .. }
         | LlmResultKind::QuotaExhausted { reason, .. }
         | LlmResultKind::AccessRefused { reason }

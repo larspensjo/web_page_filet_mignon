@@ -598,21 +598,51 @@ impl ContractFixture for HostServices {
                         });
                         observer
                     });
-                let (mut runner, config) = build_effect_runner_with_provider(
-                    paths,
-                    io_tx,
-                    args.llm_concurrency,
-                    defaults,
-                    provider,
-                    Box::new(NoOpPlatformHandler),
-                    if runtime_refusal {
-                        // The fixture picks the first save boundary in either order.
-                        Box::new(NoOpRuntimePersistenceSink)
-                    } else {
-                        Box::new(PersistenceWorker::new(writers, paths.state_path.clone()))
-                    },
-                    file_observer,
-                );
+                let (mut runner, config) = if mode == "worker-dies" {
+                    use harvester_engine::llm::{LlmCommand, LlmHandle};
+                    use harvester_io::host_bootstrap::{
+                        effective_model_map, llm_config_with_provider,
+                    };
+                    let (config, registry) =
+                        llm_config_with_provider(paths, args.llm_concurrency, defaults, provider);
+                    let (commands, inbox) = mpsc::channel();
+                    let (events, replies) = mpsc::channel();
+                    thread::spawn(move || {
+                        while let Ok(command) = inbox.recv_timeout(Duration::from_secs(10)) {
+                            if matches!(command, LlmCommand::Complete(_)) {
+                                break;
+                            }
+                        }
+                        drop(events);
+                    });
+                    let runner = harvester_io::EffectRunner::new_with_llm(
+                        paths.clone(),
+                        io_tx,
+                        LlmHandle::from_channels(commands, replies),
+                        config.max_input_bytes,
+                        registry,
+                        effective_model_map(&config),
+                        Box::new(NoOpPlatformHandler),
+                        Box::new(PersistenceWorker::new(writers, paths.state_path.clone())),
+                    );
+                    (runner, config)
+                } else {
+                    build_effect_runner_with_provider(
+                        paths,
+                        io_tx,
+                        args.llm_concurrency,
+                        defaults,
+                        provider,
+                        Box::new(NoOpPlatformHandler),
+                        if runtime_refusal {
+                            // The fixture picks the first save boundary in either order.
+                            Box::new(NoOpRuntimePersistenceSink)
+                        } else {
+                            Box::new(PersistenceWorker::new(writers, paths.state_path.clone()))
+                        },
+                        file_observer,
+                    )
+                };
                 if mode == "cycle-disconnected" || flush_fails {
                     runner = runner.with_result_sink(Box::new(FlushObserver {
                         flag: paths.output_dir.join("flush-called"),
@@ -805,6 +835,12 @@ fn forward_replies(
             return;
         }
         let msg = match (mode, msg) {
+            ("processing-fails", Msg::ProcessingConfigurationLoaded { request_id, .. }) => {
+                Msg::ProcessingConfigurationFailed {
+                    request_id,
+                    reason: "missing context".into(),
+                }
+            }
             ("startup-watchdog", Msg::LlmMetadataLoaded { .. })
             | ("drop-prepared", Msg::BatchArchivePrepared { .. })
             | ("drop-success", Msg::BatchArchivePublished { .. })
