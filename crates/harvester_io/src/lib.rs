@@ -1,5 +1,6 @@
 //! Harvester IO: shared runtime paths, effect execution, and persistence.
 
+mod archive_history;
 pub mod archive_observation;
 pub mod archive_publication;
 mod article_links;
@@ -47,7 +48,9 @@ pub use run_lock::{
     acquire_lock, LockGuard, LockIdentity, COMMAND_LINE_LOCK_IDENTITY, DESKTOP_LOCK_IDENTITY,
     LOCK_FILENAME,
 };
-pub use runtime_paths::{default_sources_path, RuntimePaths, DEFAULT_SOURCES_FILENAME};
+pub use runtime_paths::{
+    default_sources_path, RuntimePaths, ARCHIVE_HISTORY_DIR, DEFAULT_SOURCES_FILENAME,
+};
 pub use seen_set_store::{
     load_brave_search_log, load_brave_seen_set, load_seen_set, persist_brave_metadata,
     persist_brave_search_log, persist_brave_seen_set, persist_seen_set, BraveMetadataEntry,

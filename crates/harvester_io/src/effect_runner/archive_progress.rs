@@ -1,8 +1,10 @@
 use super::ArchiveReceipts;
 use crate::archive_publication::{ArchivePublication, ArchivePublicationObserver, PublishStep};
+use engine_logging::engine_warn;
 use harvester_core::{morning_archive::PreviousArchiveDisposition, Msg};
 use harvester_engine::{ArchiveWindow, PreparedArchive};
 use std::{
+    path::Path,
     sync::{Arc, Mutex},
     time::Instant,
 };
@@ -115,7 +117,7 @@ pub(super) struct PreparedPublication {
 }
 
 impl PreparedPublication {
-    pub(super) fn publish(self, job: PublicationJob) -> Msg {
+    pub(super) fn publish(self, output_dir: &Path, job: PublicationJob) -> Msg {
         let request_id = self.request_id;
         let supersedes = |previous_start| {
             self.window
@@ -130,6 +132,20 @@ impl PreparedPublication {
                 self.disposition,
                 |step, publication| job.observe(step, publication),
             )
+            .inspect(|_| {
+                // The archive is already out, so a failed copy must not change the result.
+                if let Err(error) = crate::archive_history::keep_copy(
+                    output_dir,
+                    target,
+                    self.window.until_utc(),
+                    markdown.as_bytes(),
+                ) {
+                    engine_warn!(
+                        "[morning-archive] target={} history copy not kept: {error}",
+                        target.display()
+                    );
+                }
+            })
         });
         match result {
             Ok((summary, publication)) => Msg::BatchArchivePublished {

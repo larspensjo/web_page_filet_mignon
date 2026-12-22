@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_SOURCES_FILENAME: &str = ".sources.ron";
+/// Private folder with a copy of every published morning archive.
+pub const ARCHIVE_HISTORY_DIR: &str = ".archive_history";
 
 /// Return the default source registry path for an output directory.
 pub fn default_sources_path(output_dir: &Path) -> PathBuf {

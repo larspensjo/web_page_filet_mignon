@@ -298,6 +298,12 @@ After interruption, the next publication attempts to remove matching temporary
 files whose modification time is more than one hour old. It logs each removal
 and continues if a stale file cannot be deleted.
 
+After a morning archive replaces the target, Harvester writes the same bytes to
+`output/.archive_history/<stem>-<YYYYMMDDTHHMMSS.mmmZ>.md`, stamped with the
+window end, with `-2`, `-3` and so on if the name is taken. This copy is private
+to Harvester and separate from the kept copy above. If it fails, Harvester logs
+a warning and the result line is unchanged. A failed publication leaves no copy.
+
 The portfolio consumer owns `<target>.processed`, for example
 `archive.md.processed`. Its `until_utc`, `doc_count`, and `commit` describe an
 archive the consumer processed. Harvester records a parseable, non-null

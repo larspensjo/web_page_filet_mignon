@@ -26,7 +26,7 @@ Current marker shape:
       "archive.md",
       "archive-*.md"
     ],
-    "internal_state": [".*.ron", ".*.jsonl", ".article_links/", "llm_results/", "logs/"]
+    "internal_state": [".*.ron", ".*.jsonl", ".article_links/", ".archive_history/", "llm_results/", "logs/"]
   }
 }
 ```
@@ -62,14 +62,15 @@ signature `===== ARCHIVE INDEX =====`.
 
 ## Private Files
 
-Hidden `.ron` and `.jsonl` files, `.article_links/`, `llm_results/`, and `logs/` are outside the
+Hidden `.ron` and `.jsonl` files, `.article_links/`, `.archive_history/`, `llm_results/`, and `logs/` are outside the
 public corpus contract. External readers must not depend on them. The
 `.sources.ron` file is the user-editable source registry; it lives in the output
 folder so corpus backups preserve ingestion configuration as well as state.
 
 `.source_log-YYYY-MM.jsonl` records what each source offered and what became of
-it. It is private and Harvester never deletes it. The existing pattern `.*.jsonl`
-covers it, so `CORPUS_SCHEMA_VERSION` does not change.
+it. `.archive_history/` holds a copy of every published morning archive. Both are
+private, are never read as articles, and are never deleted by Harvester. Listing
+the folder is compatible and does not change `CORPUS_SCHEMA_VERSION`.
 
 Paid results live in `.triage_cache.jsonl`, `.summary_cache.jsonl`, and
 `.signal_candidate_cache.jsonl`. Their RON predecessors remain untouched backups.

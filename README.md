@@ -241,6 +241,14 @@ The Harvester tools operate on an `output/` directory containing harvested artic
 - `.summary_cache.ron`
 - `.triage_cache.ron`
 - `.source_log-YYYY-MM.jsonl`, which source offered each link and what became of it
+- `.archive_history/`, a copy of every published morning archive
+
+To see what each source contributed and how much the archive grew, run the
+read-only report. Its help text describes the classes file.
+
+```powershell
+.\scripts\Show-SourceReport.ps1 -OutputDirectory output -From 2027-01-11 -To 2027-01-24 -Classes <file>
+```
 
 To check a new source list before using it, without polling anything:
 

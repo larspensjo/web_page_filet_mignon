@@ -90,7 +90,7 @@ read-only state rather than message names. Poisoned diagnostics locks recover
 without interrupting completion forwarding. Observation adds no reducer state
 or effects and does not change scheduling, retry policy, or output bytes.
 
-### Source record
+### Source record and archive history
 
 Every host writes a private record of where each link came from and what became
 of it: `output/.source_log-YYYY-MM.jsonl` (UTC month), one JSON object per line,
@@ -116,6 +116,10 @@ separate `PersistenceSink` operation that does nothing in the no-write sink.
 A source with `max_urls_per_poll: 0` is in trial mode: it is polled and
 recorded, passes nothing on and marks nothing as seen. A trial search is still a
 paid request.
+
+After publishing a morning archive, the worker that published it writes the same
+bytes to `output/.archive_history/`. A failed copy is only a warning.
+`scripts/Show-SourceReport.ps1` joins the record and the copies per source and day.
 
 ### Reducer-owned pipeline lifecycle
 

@@ -1687,7 +1687,7 @@ fn cli_exclusion_write_failure_still_exits_0_and_says_so() {
 }
 
 #[test]
-fn a_morning_run_records_its_result() {
+fn a_morning_run_records_its_result_and_keeps_a_copy_of_the_archive() {
     let fixture = Fixture::with_article();
     let result = fixture.run("normal").result(0, "exported", None);
 
@@ -1711,8 +1711,17 @@ fn a_morning_run_records_its_result() {
         1
     );
 
+    let copies = fixture.history();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(
+        fs::read(&copies[0]).unwrap(),
+        fs::read(&fixture.target).unwrap()
+    );
+
     fixture.confirm(result["until_utc"].as_str().unwrap());
+    // The next morning must not read the kept copy as an article.
     fixture.run("normal").result(10, "nothing_new", None);
+    assert_eq!(fixture.history().len(), 1);
     assert_eq!(
         fixture.source_record().last().unwrap()["status"],
         "nothing_new"
@@ -1720,11 +1729,31 @@ fn a_morning_run_records_its_result() {
 }
 
 #[test]
-fn a_failed_publication_is_recorded_as_failed() {
+fn a_replayed_window_adds_a_second_copy() {
+    let fixture = Fixture::with_article();
+    fixture.run("normal").result(0, "exported", None);
+    // The consumer has not confirmed the first archive, so the window repeats.
+    fixture.run("normal").result(0, "exported", None);
+    assert_eq!(fixture.history().len(), 2);
+}
+
+#[test]
+fn a_copy_that_cannot_be_kept_leaves_the_result_unchanged() {
+    let fixture = Fixture::with_article();
+    // A file in the folder's place makes every copy fail.
+    fs::write(fixture.output.join(".archive_history"), "in the way").unwrap();
+    fixture.run("normal").result(0, "exported", None);
+    assert!(fixture.archive().contains("A canned summary"));
+    assert!(fixture.log().contains("history copy not kept"));
+}
+
+#[test]
+fn a_failed_publication_keeps_no_copy_and_is_recorded_as_failed() {
     let fixture = Fixture::with_article();
     fixture
         .run("export-failure")
         .result(21, "export_failed", Some("export_write_failed"));
+    assert!(fixture.history().is_empty());
     let record = fixture.source_record();
     assert_eq!(record.last().unwrap()["outcome"], "failed");
 }

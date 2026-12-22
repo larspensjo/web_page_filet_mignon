@@ -33,6 +33,7 @@ pub fn build_corpus_manifest(written_at_utc: &str) -> Value {
             "internal_state": [
                 ".*.ron",
                 ".*.jsonl",
+                ".archive_history/",
                 ".article_links/",
                 "llm_results/",
                 "logs/"
@@ -67,6 +68,10 @@ mod tests {
             .as_array()
             .unwrap()
             .contains(&json!(".article_links/")));
+        assert!(manifest["layout"]["internal_state"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(".archive_history/")));
         assert!(manifest["layout"]["internal_state"]
             .as_array()
             .unwrap()

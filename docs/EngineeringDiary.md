@@ -3230,3 +3230,11 @@ Change: Record the durable checkpoint with each exclusion. Prune after successfu
 Lessons Learned: The desktop can show an optimistic date and the morning can start earlier than the shared checkpoint. Neither value establishes a durable move. An older reader applies every key left on disk.
 Prevention: Check a real retry against a control archive, delayed writes at process exit, reversed save replies, startup recovery and a version 1 reader after CLI edits.
 Refs: crates/harvester_core/src/update/signal_candidate.rs, crates/harvester_io/src/effect_runner/overrides.rs, excluded_story_stays_out_of_the_retry, checkpoint_save_replies_apply_in_write_order
+
+## 2026-12-22 - Record where links come from and keep every morning archive
+Type: Implementation
+Context: An audit could not tell why important stories were never found. Skipped links were only written to a log that each batch start empties, and the next morning replaced the archive. (Plan.NewsCoverage phases 1 and 2)
+Change: Every host appends each offered link and its outcome to a private monthly record. The reducer returns intake, download and readability outcomes as one effect; the poll worker writes offers directly; a thread of its own owns the file. Each published morning archive is copied to a private history folder. A read-only report joins both per source and day. A poll limit of zero now leaves no memory for feeds either, so it can serve as trial mode.
+Lessons Learned: Items without an address were marked as seen even at limit zero. The archive's `tokens` field counts the original article, so growth must be measured on the archive text. One refusing feed is not a failed run; an unreadable source list is. Two archives can share a window end, so match copies to runs in order.
+Prevention: Planted faults cover the dropped blocked outcome, a failing writer, reused run names, trial memory and a wrong archive copy. A batch test follows shared, redirected, refused and held-over links through two runs.
+Refs: crates/harvester_io/src/source_log.rs, crates/harvester_core/src/activity_record.rs, crates/harvester_io/src/archive_history.rs, scripts/Show-SourceReport.ps1, every_link_has_a_complete_path_across_two_runs, trial_feed_poll_leaves_no_memory_even_for_items_without_an_address

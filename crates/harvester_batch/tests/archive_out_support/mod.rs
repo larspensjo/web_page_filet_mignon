@@ -274,6 +274,14 @@ impl Fixture {
             .collect()
     }
 
+    pub fn history(&self) -> Vec<PathBuf> {
+        let mut copies: Vec<_> = fs::read_dir(self.output.join(".archive_history"))
+            .map(|entries| entries.map(|entry| entry.unwrap().path()).collect())
+            .unwrap_or_default();
+        copies.sort();
+        copies
+    }
+
     pub fn archive(&self) -> String {
         fs::read_to_string(&self.target).unwrap()
     }

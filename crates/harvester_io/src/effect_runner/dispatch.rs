@@ -160,9 +160,10 @@ impl EffectRunner {
                     self.archive_publication_observer.clone(),
                 );
                 let msg_tx = self.msg_tx.clone();
+                let output_dir = self.paths.output_dir.clone();
                 thread::spawn(move || {
                     let path = prepared.archive.summary().output_path.clone();
-                    let reply = prepared.publish(job);
+                    let reply = prepared.publish(&output_dir, job);
                     if msg_tx.send(reply).is_err() {
                         engine_warn!("[morning-archive] target={} publication acknowledgement lost request_id={request_id}", path.display());
                     }
