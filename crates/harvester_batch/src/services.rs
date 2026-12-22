@@ -6,7 +6,8 @@ use harvester_io::{
         build_effect_runner, read_startup_key_outcomes, EffectRunnerBuild, HostKeys,
         HostLlmDefaults,
     },
-    EffectRunner, NoOpPlatformHandler, PersistenceWorker, PersistenceWriters, RuntimePaths,
+    EffectRunner, NoOpPlatformHandler, PersistenceWorker, PersistenceWriters, RunKind,
+    RuntimePaths, SourceLog,
 };
 use std::{sync::mpsc, time::Duration};
 
@@ -32,6 +33,26 @@ pub struct HostServices {
     pub(crate) dispatch_options: DispatchLoopOptions,
 }
 
+/// The runtime saver, with the record of where links came from. An import run
+/// takes in saved pages instead of polling, so it keeps no record.
+#[doc(hidden)]
+pub fn persistence_sink(
+    paths: &RuntimePaths,
+    args: &Args,
+    writers: PersistenceWriters,
+) -> PersistenceWorker {
+    let worker = PersistenceWorker::new(writers, paths.state_path.clone());
+    if args.import_saved_web_dir.is_some() {
+        return worker;
+    }
+    let (kind, commit) = if args.archive_out.is_some() {
+        (RunKind::Morning, crate::read_morning_commit())
+    } else {
+        (RunKind::Plain, None)
+    };
+    worker.with_source_log(SourceLog::start(paths, kind, commit))
+}
+
 impl HostServices {
     pub fn production(use_stored_keys: bool) -> Self {
         Self::with_stored_access(StoredKeyAccess::from_launch_flag(use_stored_keys))
@@ -47,7 +68,7 @@ impl HostServices {
                     args.llm_concurrency,
                     defaults,
                     Box::new(NoOpPlatformHandler),
-                    Box::new(PersistenceWorker::new(writers, paths.state_path.clone())),
+                    Box::new(persistence_sink(paths, args, writers)),
                     keys,
                     crate::runner::BATCH_AI_DISABLED_WARNING,
                 )

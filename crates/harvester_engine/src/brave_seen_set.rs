@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
 
+use crate::source_poll::LinkOffer;
+
 const MAX_ENTRIES: usize = 10_000;
 const EVICT_BATCH: usize = MAX_ENTRIES / 5;
 
@@ -76,25 +78,29 @@ impl BraveSeenSet {
         unseen
     }
 
-    /// Emit at most `limit` unseen URLs, marking only those emitted as seen.
-    /// New URLs beyond the limit are left for the next poll.
-    pub fn filter_unseen_limited(
+    /// Pass on at most `limit` unseen URLs, marking only those as seen.
+    /// New URLs beyond the limit are left for the next poll. A limit of zero
+    /// is a trial. Returns one outcome per URL, in order.
+    pub fn offer_limited<'a>(
         &mut self,
-        urls: Vec<String>,
+        urls: impl IntoIterator<Item = &'a str>,
         limit: usize,
-    ) -> (Vec<String>, usize) {
-        let mut selected = Vec::new();
-        let mut dedup_filtered = 0;
-        for url in urls {
-            let normalized = normalize_url_for_dedupe(&url);
-            if self.is_seen(&normalized) {
-                dedup_filtered += 1;
-            } else if selected.len() < limit {
-                self.mark_seen(&normalized);
-                selected.push(url);
-            }
-        }
-        (selected, dedup_filtered)
+    ) -> Vec<LinkOffer> {
+        let mut passed_on = 0;
+        urls.into_iter()
+            .map(|url| {
+                let normalized = normalize_url_for_dedupe(url);
+                if self.is_seen(&normalized) {
+                    LinkOffer::Repeat
+                } else if passed_on < limit {
+                    self.mark_seen(&normalized);
+                    passed_on += 1;
+                    LinkOffer::PassedOn
+                } else {
+                    LinkOffer::beyond(limit)
+                }
+            })
+            .collect()
     }
 
     fn evict_oldest(&mut self) {
@@ -203,21 +209,28 @@ mod tests {
 
     #[test]
     fn limited_poll_leaves_urls_after_the_limit_for_the_next_poll() {
+        use LinkOffer::{HeldBack, PassedOn, Repeat};
         let mut set = BraveSeenSet::new();
-        let urls = || {
-            vec![
-                "https://example.com/1".to_string(),
-                "https://example.com/2".to_string(),
-                "https://example.com/3".to_string(),
-            ]
-        };
+        let urls = [
+            "https://example.com/1",
+            "https://example.com/2",
+            "https://example.com/3",
+        ];
 
-        let (first, first_dedup) = set.filter_unseen_limited(urls(), 1);
-        assert_eq!(first, ["https://example.com/1"]);
-        assert_eq!(first_dedup, 0);
+        assert_eq!(set.offer_limited(urls, 1), [PassedOn, HeldBack, HeldBack]);
+        assert_eq!(set.offer_limited(urls, 1), [Repeat, PassedOn, HeldBack]);
+    }
 
-        let (second, second_dedup) = set.filter_unseen_limited(urls(), 1);
-        assert_eq!(second, ["https://example.com/2"]);
-        assert_eq!(second_dedup, 1);
+    #[test]
+    fn trial_poll_reports_new_links_and_marks_nothing() {
+        let mut set = BraveSeenSet::new();
+        set.mark_seen("https://example.com/known");
+        let before = set.clone();
+
+        assert_eq!(
+            set.offer_limited(["https://example.com/known", "https://example.com/new"], 0),
+            [LinkOffer::Repeat, LinkOffer::Trial]
+        );
+        assert_eq!(set, before);
     }
 }

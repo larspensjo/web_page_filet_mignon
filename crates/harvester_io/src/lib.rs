@@ -20,6 +20,7 @@ mod seen_set_store;
 pub mod signal_candidate_cache_store;
 pub mod signal_candidate_overrides_store;
 mod source_loader;
+mod source_log;
 mod summary_cache_store;
 #[cfg(test)]
 mod test_logs;
@@ -56,6 +57,7 @@ pub use signal_candidate_overrides_store::{
     load as load_signal_candidate_overrides, save as save_signal_candidate_overrides,
 };
 pub use source_loader::{load_sources, LoadedSources, SourceRegistryLoad};
+pub use source_log::{source_fingerprint, MorningEnd, PollRequest, RunKind, SourceLog};
 pub use summary_cache_store::load_summary_cache;
 #[cfg(test)]
 pub(crate) use summary_cache_store::persist_summary_cache;

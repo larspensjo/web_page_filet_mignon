@@ -113,7 +113,7 @@ fn unarmed_full_run_settles_and_next_full_polls_again() {
         },
     );
     assert_eq!(
-        effects,
+        crate::update::test_support::without_records(effects),
         vec![Effect::ResetRunQuotas, Effect::PollAllSources]
     );
     assert!(!state.pipeline_run_armed());
@@ -143,7 +143,7 @@ fn unarmed_full_run_settles_and_next_full_polls_again() {
         },
     );
     assert_eq!(
-        effects,
+        crate::update::test_support::without_records(effects),
         vec![Effect::ResetRunQuotas, Effect::PollAllSources]
     );
     assert!(!state.run_progress().unwrap().terminal);
@@ -1022,7 +1022,7 @@ fn poll_only_run_becomes_terminal_when_source_poll_settles() {
         },
     );
     assert_eq!(
-        effects,
+        crate::update::test_support::without_records(effects),
         vec![Effect::ResetRunQuotas, Effect::PollAllSources]
     );
     let state = crate::update::test_support::update(state, Msg::PollStarted { total: 1 }).0;
@@ -1778,7 +1778,10 @@ fn run_budget_halt_is_reported_and_cleared_by_the_next_run() {
             scope: crate::PipelineRunScope::Resume,
         },
     );
-    assert_eq!(effects.first(), Some(&Effect::ResetRunQuotas));
+    assert_eq!(
+        crate::update::test_support::without_records(effects).first(),
+        Some(&Effect::ResetRunQuotas)
+    );
     assert!(state.model_dispatch_halt_reason().is_none());
     assert_eq!(state.llm_quota().usage, crate::LlmQuotaUsage::default());
     assert!(state.run_completion_notice().is_none());

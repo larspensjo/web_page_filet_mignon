@@ -1,4 +1,4 @@
-use crate::{AppState, Effect, SessionState};
+use crate::{ActivityRecord, AppState, Effect, IntakeOrigin, IntakeOutcome, SessionState};
 use engine_logging::{engine_info, engine_warn};
 
 pub(super) fn handle_poll_sources_clicked(state: &mut AppState) -> Vec<Effect> {
@@ -34,13 +34,22 @@ pub(super) fn handle_source_poll_completed(
 ) -> Vec<Effect> {
     engine_info!("[source-poll] {} returned {} urls", source_id, urls.len());
     state.record_source_poll(&source_id, urls.len());
-    let (effects, job_ids, emitted) = if state.pipeline_intake_open() {
+    let (mut effects, job_ids, emitted, links) = if state.pipeline_intake_open() {
         let ingest = state.ingest_urls(urls, chrono::Utc::now());
-        (ingest.effects, ingest.enqueued_job_ids, ingest.enqueued)
+        (
+            ingest.effects,
+            ingest.enqueued_job_ids,
+            ingest.enqueued,
+            ingest.outcomes,
+        )
     } else {
         // Seen-sets are persisted by the poll worker, so preserve these URLs
         // in reducer-owned runtime state for the next Full run.
         let received = urls.len();
+        let links = urls
+            .iter()
+            .map(|url| (url.clone(), IntakeOutcome::Waiting))
+            .collect();
         let preserved = state.add_pending_intake_urls(urls);
         engine_info!(
             "[pending-intake] source={} operation=poll_completed_after_stop received={} preserved={}",
@@ -48,7 +57,7 @@ pub(super) fn handle_source_poll_completed(
             received,
             preserved
         );
-        (Vec::new(), Vec::new(), 0)
+        (Vec::new(), Vec::new(), 0, links)
     };
     state.record_poll_stat(crate::SourcePollStat {
         source_id: source_id.clone(),
@@ -59,7 +68,18 @@ pub(super) fn handle_source_poll_completed(
         skipped: None,
     });
     state.record_poll_pipeline_jobs(&job_ids);
+    effects.extend(record_intake(IntakeOrigin::Source(source_id), links));
     effects
+}
+
+/// The record of what happened to offered links, or nothing when none were offered.
+pub(super) fn record_intake(
+    origin: IntakeOrigin,
+    links: Vec<(String, IntakeOutcome)>,
+) -> Option<Effect> {
+    (!links.is_empty()).then(|| Effect::RecordActivity {
+        records: vec![ActivityRecord::Intake { origin, links }],
+    })
 }
 
 pub(super) fn handle_source_poll_skipped(

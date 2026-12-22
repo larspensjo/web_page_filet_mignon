@@ -19,8 +19,8 @@ use harvester_io::{
         build_effect_runner, llm_max_concurrency_requests_from_env, prepare_desktop_startup_state,
         read_startup_key_outcomes, HostKeys, HostLlmDefaults,
     },
-    EffectRunner, PersistenceWorker, PlatformEffectHandler, RuntimePaths, RuntimeStartup,
-    StartupPersistence, DESKTOP_LOCK_IDENTITY,
+    EffectRunner, PersistenceWorker, PlatformEffectHandler, RunKind, RuntimePaths, RuntimeStartup,
+    SourceLog, StartupPersistence, DESKTOP_LOCK_IDENTITY,
 };
 use harvester_ui_bridge::{
     decode_intent, fetch_body as bridge_fetch_body, BodyKey, BodyResponse, BodyTable,
@@ -811,10 +811,10 @@ fn prepare_state(
         llm_concurrency,
         &defaults,
         Box::new(PlatformHandler),
-        Box::new(PersistenceWorker::new(
-            persistence.writers(),
-            paths.state_path.clone(),
-        )),
+        Box::new(
+            PersistenceWorker::new(persistence.writers(), paths.state_path.clone())
+                .with_source_log(SourceLog::start(paths, RunKind::Desktop, None)),
+        ),
         keys,
         "LLM features disabled",
     )?;

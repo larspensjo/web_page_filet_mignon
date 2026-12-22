@@ -91,3 +91,11 @@ pub(crate) fn summarize(
     super::waves::release(&mut state, crate::PipelineStage::Triaging, members);
     crate::update(state, Msg::PipelineRunAdvance)
 }
+
+/// The work a step asked for, leaving out the source record it also writes.
+pub(crate) fn without_records(effects: Vec<Effect>) -> Vec<Effect> {
+    effects
+        .into_iter()
+        .filter(|effect| !matches!(effect, Effect::RecordActivity { .. }))
+        .collect()
+}

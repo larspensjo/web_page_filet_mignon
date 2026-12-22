@@ -2,6 +2,7 @@ use super::{
     normalize_url_for_dedupe, AppState, Effect, IngestResult, JobId, JobOrigin, JobResultKind,
     JobState, SessionState, Stage,
 };
+use crate::{ActivityRecord, DownloadOutcome, IntakeOutcome};
 use chrono::{DateTime, Utc};
 use engine_logging::engine_info;
 use harvester_engine::{ExtractedLink, ImportedArchiveRef};
@@ -62,6 +63,28 @@ impl AppState {
         if self.pending_intake.len() != before {
             self.dirty = true;
         }
+    }
+
+    /// The outcome of a download that has not settled before.
+    pub(crate) fn download_record(
+        &self,
+        job_id: JobId,
+        result: &JobResultKind,
+        final_url: Option<&str>,
+    ) -> Option<ActivityRecord> {
+        let job = self.unsettled_job(job_id)?;
+        Some(ActivityRecord::Download {
+            url: job.url.clone(),
+            final_url: final_url.filter(|url| *url != job.url).map(str::to_owned),
+            outcome: match result {
+                JobResultKind::Success => DownloadOutcome::Saved { words: job.tokens },
+                JobResultKind::Cancelled => DownloadOutcome::Cancelled,
+                JobResultKind::Deferred => DownloadOutcome::Deferred,
+                JobResultKind::Failed { reason } => DownloadOutcome::Failed {
+                    reason: reason.clone(),
+                },
+            },
+        })
     }
 
     pub(crate) fn job_url(&self, job_id: JobId) -> Option<&str> {
@@ -199,10 +222,12 @@ impl AppState {
     pub(crate) fn ingest_urls(&mut self, urls: Vec<String>, now: DateTime<Utc>) -> IngestResult {
         let mut unique = Vec::new();
         let mut skipped = 0;
+        let mut outcomes = Vec::with_capacity(urls.len());
         for url in urls {
             let normalized = normalize_url_for_dedupe(&url);
             if self.has_seen_url(&normalized) {
                 skipped += 1;
+                outcomes.push((url, IntakeOutcome::AlreadyKnown));
             } else if self.blacklist.is_url_blocked(&url, now) {
                 let domain = harvester_engine::registrable_domain(&url)
                     .unwrap_or_else(|| "<unknown>".to_string());
@@ -212,8 +237,10 @@ impl AppState {
                     url
                 );
                 skipped += 1;
+                outcomes.push((url, IntakeOutcome::Blocked));
             } else {
                 self.seen_urls.insert(normalized);
+                outcomes.push((url.clone(), IntakeOutcome::Queued));
                 unique.push(url);
             }
         }
@@ -224,6 +251,7 @@ impl AppState {
                 enqueued: 0,
                 skipped,
                 enqueued_job_ids: Vec::new(),
+                outcomes,
             };
         }
 
@@ -249,6 +277,7 @@ impl AppState {
             enqueued: enqueued_count,
             skipped,
             enqueued_job_ids,
+            outcomes,
         }
     }
 

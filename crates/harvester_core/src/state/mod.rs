@@ -428,6 +428,9 @@ pub struct AppState {
     unfinished_inputs_revision: u64,
     unfinished_global_revision: u64,
     pub(crate) pending_results: Vec<crate::SavedResult>,
+    /// Archive keys of downloads saved since the last corpus load, whose
+    /// readability has not been recorded yet.
+    pub(crate) unrecorded_texts: std::collections::BTreeSet<String>,
 }
 
 pub struct IngestResult {
@@ -435,6 +438,8 @@ pub struct IngestResult {
     pub enqueued: usize,
     pub skipped: usize,
     pub enqueued_job_ids: Vec<JobId>,
+    /// One outcome per offered link, in order.
+    pub outcomes: Vec<(String, crate::IntakeOutcome)>,
 }
 
 impl Default for AppState {
@@ -548,6 +553,7 @@ impl Default for AppState {
             unfinished_classes: HashMap::new(),
             unfinished_inputs_revision: 0,
             unfinished_global_revision: 0,
+            unrecorded_texts: Default::default(),
             pending_results: Vec::new(),
         }
     }

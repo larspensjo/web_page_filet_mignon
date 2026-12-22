@@ -230,12 +230,14 @@ mod tests {
                 url: Some("https://example.com/a".to_string()),
                 title: None,
                 published: None,
+                updated: None,
             },
             FeedEntry {
                 guid: "guid-2".to_string(),
                 url: Some("https://example.com/b".to_string()),
                 title: None,
                 published: None,
+                updated: None,
             },
         ];
         let _ = set.filter_unseen_entries("source", entries);
@@ -299,5 +301,33 @@ mod tests {
 
         let err = persist_seen_set(&set, &path).unwrap_err();
         assert!(matches!(err.kind(), io::ErrorKind::Other));
+    }
+
+    #[test]
+    fn a_trial_poll_leaves_the_saved_memory_unchanged_across_a_restart() {
+        init_logging();
+        const FEED: &str = r#"<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
+<item><guid isPermaLink="false">a</guid><link>https://example.com/a</link></item>
+<item><guid isPermaLink="false">bare</guid><title>No address</title></item></channel></rss>"#;
+        let poll = |set: &mut RssSeenSet, limit| {
+            harvester_engine::poll_rss_source(
+                harvester_engine::SourceId::new("source").unwrap(),
+                FEED.as_bytes(),
+                "https://example.com/feed",
+                set,
+                Some(limit),
+            )
+            .unwrap()
+        };
+        let temp = TempDir::new().expect("tempdir");
+        let path = temp.path().join("seen.ron");
+        let mut set = RssSeenSet::new();
+
+        poll(&mut set, 0);
+        persist_seen_set(&set, &path).expect("save");
+        let mut restarted = load_seen_set(&path);
+
+        assert_eq!(restarted, RssSeenSet::new());
+        assert_eq!(poll(&mut restarted, 5).urls, ["https://example.com/a"]);
     }
 }

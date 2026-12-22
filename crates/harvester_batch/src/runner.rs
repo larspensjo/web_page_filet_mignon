@@ -31,6 +31,8 @@ mod download_limit_tests;
 mod interrupt_tests;
 mod live_progress;
 mod reporting;
+#[cfg(test)]
+mod source_record_tests;
 
 pub(crate) const BATCH_AI_DISABLED_WARNING: &str = "AI triage/summary features disabled";
 
@@ -327,6 +329,7 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
         }
         return Err(error);
     }
+    let source_log = effect_runner.source_log();
     let run_started_at = Instant::now();
     let initial_jobs = state.batch_observation().jobs_total;
     let mut progress = LiveBatchProgress::new(interactive);
@@ -478,6 +481,12 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
             && result_save_error.is_some()
         {
             result.reason = Some("results_not_saved");
+        }
+        if let Some(log) = &source_log {
+            log.end_morning(&result.morning_end());
+            if let Err(error) = log.flush() {
+                engine_warn!("[source-record] {error}");
+            }
         }
         return Ok(result.into());
     }

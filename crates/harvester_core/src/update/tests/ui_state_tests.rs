@@ -303,7 +303,7 @@ fn missing_api_key_blocks_triage_and_briefing_actions() {
         },
     );
     assert_eq!(
-        triage_effects,
+        crate::update::test_support::without_records(triage_effects),
         vec![Effect::ResetRunQuotas],
         "blocked triage must dispatch nothing beyond the run's quota reset"
     );
@@ -319,7 +319,7 @@ fn missing_api_key_blocks_triage_and_briefing_actions() {
         },
     );
     assert_eq!(
-        summary_effects,
+        crate::update::test_support::without_records(summary_effects),
         vec![Effect::ResetRunQuotas],
         "blocked summary preparation must dispatch nothing beyond the run's quota reset"
     );

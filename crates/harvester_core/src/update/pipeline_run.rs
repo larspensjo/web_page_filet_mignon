@@ -164,6 +164,11 @@ pub(super) fn handle_pipeline_requested(
     if !state.run_progress_is_active() {
         begin_run_if_needed(state);
         state.reset_run_model_budget();
+        effects.push(Effect::RecordActivity {
+            records: vec![crate::ActivityRecord::RunStarted {
+                run_id: state.run_progress().map_or(0, |run| run.run_id),
+            }],
+        });
         effects.push(Effect::ResetRunQuotas);
     }
     let polling = state.is_poll_in_progress() || state.batch_observation().jobs_in_flight > 0;
@@ -187,8 +192,14 @@ pub(super) fn handle_pipeline_requested(
     if scope == crate::PipelineRunScope::Full {
         let pending_urls = state.take_pending_intake_urls();
         if !pending_urls.is_empty() {
-            let retryable = state.pending_intake_for_reingest(pending_urls);
-            let intake = state.ingest_urls(retryable, chrono::Utc::now());
+            let retryable = state.pending_intake_for_reingest(pending_urls.clone());
+            let settled = pending_urls
+                .into_iter()
+                .filter(|url| !retryable.contains(url))
+                .map(|url| (url, crate::IntakeOutcome::AlreadyKnown))
+                .collect::<Vec<_>>();
+            let mut intake = state.ingest_urls(retryable, chrono::Utc::now());
+            intake.outcomes.extend(settled);
             engine_logging::engine_info!(
                 "[pending-intake] run_id={} ingested={} skipped={}",
                 state.run_progress().map_or(0, |run| run.run_id),
@@ -197,6 +208,10 @@ pub(super) fn handle_pipeline_requested(
             );
             pending_job_ids = intake.enqueued_job_ids;
             effects.extend(intake.effects);
+            effects.extend(super::polling::record_intake(
+                crate::IntakeOrigin::EarlierRun,
+                intake.outcomes,
+            ));
         }
     }
     if scope == crate::PipelineRunScope::Full && !polling {
@@ -394,6 +409,25 @@ pub(super) fn handle_stop_for_pipeline(state: &mut AppState) {
         );
     }
     state.mark_dirty();
+}
+
+/// The end of the run this reducer step settled, for the source record.
+pub(super) fn settled_run_record(state: &AppState, stopping: bool) -> Option<Effect> {
+    let run = state.run_progress()?;
+    let outcome = if stopping {
+        crate::RunEndOutcome::Stopped
+    } else if run.settled_halt_notice.is_some() || state.source_registry_failure_message().is_some()
+    {
+        crate::RunEndOutcome::Failed
+    } else {
+        crate::RunEndOutcome::Finished
+    };
+    Some(Effect::RecordActivity {
+        records: vec![crate::ActivityRecord::RunEnded {
+            run_id: run.run_id,
+            outcome,
+        }],
+    })
 }
 
 fn run_id_for_stop(state: &AppState) -> u64 {

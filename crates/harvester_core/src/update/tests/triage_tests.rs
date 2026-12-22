@@ -13,7 +13,10 @@ fn resume_run_without_loaded_articles_emits_no_model_effects() {
             scope: crate::PipelineRunScope::Resume,
         },
     );
-    assert_eq!(effects, vec![Effect::FlushResults]);
+    assert_eq!(
+        crate::update::test_support::without_records(effects),
+        vec![Effect::FlushResults]
+    );
 }
 
 #[test]

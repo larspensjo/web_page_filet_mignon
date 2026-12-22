@@ -119,6 +119,10 @@ pub trait RuntimePersistenceSink: Send + Sync {
         Ok(())
     }
     fn set_message_sender(&self, _sender: mpsc::Sender<Msg>) {}
+    /// The record of where links came from. A sink without one writes none.
+    fn source_log(&self) -> Option<Arc<crate::SourceLog>> {
+        None
+    }
     /// Sinks suppressing runtime snapshots still service independent link effects.
     fn store_article_links(
         &self,
@@ -134,7 +138,13 @@ pub type FileWriteObserver = Arc<dyn Fn(&Path, u64, Duration) + Send + Sync>;
 
 impl RuntimePersistenceSink for crate::PersistenceWorker {
     fn flush(&self) -> std::io::Result<()> {
+        if let Some(Err(error)) = self.source_log.as_ref().map(|log| log.flush()) {
+            engine_warn!("[source-record] {error}");
+        }
         crate::PersistenceWorker::flush(self)
+    }
+    fn source_log(&self) -> Option<Arc<crate::SourceLog>> {
+        self.source_log.clone()
     }
     fn runtime_writer(&self) -> Option<Arc<crate::RuntimeStateWriter>> {
         self.writer.clone()
@@ -469,6 +479,10 @@ impl EffectRunner {
 
     pub fn flush_results(&self) -> std::io::Result<()> {
         self.result_sink.flush()
+    }
+
+    pub fn source_log(&self) -> Option<Arc<crate::SourceLog>> {
+        self.persistence_sink.source_log()
     }
 
     pub fn flush_runtime_state(&self) -> std::io::Result<()> {

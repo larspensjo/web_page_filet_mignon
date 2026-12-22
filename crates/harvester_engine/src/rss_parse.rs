@@ -10,6 +10,7 @@ pub struct FeedEntry {
     pub url: Option<String>,
     pub title: Option<String>,
     pub published: Option<DateTime<Utc>>,
+    pub updated: Option<DateTime<Utc>>,
 }
 
 /// Poll-ready feed item with a guaranteed URL.
@@ -75,6 +76,7 @@ fn build_feed_entry(entry: Entry, feed_base: &Url) -> Option<FeedEntry> {
         url,
         title: entry.title.map(|text| text.content),
         published: entry.published,
+        updated: entry.updated,
     })
 }
 
@@ -269,6 +271,7 @@ mod tests {
             url: None,
             title: None,
             published: None,
+            updated: None,
         };
 
         assert!(entry.into_poll_item().is_none());

@@ -240,6 +240,13 @@ The Harvester tools operate on an `output/` directory containing harvested artic
 - `.sources.ron`
 - `.summary_cache.ron`
 - `.triage_cache.ron`
+- `.source_log-YYYY-MM.jsonl`, which source offered each link and what became of it
+
+To check a new source list before using it, without polling anything:
+
+```powershell
+cargo run -p harvester_io --example check_sources -- <file>
+```
 
 `harvester-corpus.json` is the public corpus format marker for applications
 that read the output folder directly. Its `schema_version` is the compatibility

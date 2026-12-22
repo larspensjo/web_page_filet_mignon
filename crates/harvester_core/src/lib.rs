@@ -1,4 +1,5 @@
 //! Harvester core: pure state machine and view-model helpers.
+mod activity_record;
 mod archive_display;
 pub mod blacklist;
 mod briefing;
@@ -35,6 +36,9 @@ pub use briefing::{
     LoadedArticle, TriageSelectionPolicy,
 };
 
+pub use activity_record::{
+    ActivityRecord, DownloadOutcome, IntakeOrigin, IntakeOutcome, RunEndOutcome,
+};
 pub use cache_utils::model_ids_compatible;
 pub use effect::{Effect, PersistenceSnapshot, StopPolicy};
 pub use harvester_engine::llm::SummaryEntities;

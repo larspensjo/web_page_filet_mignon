@@ -93,6 +93,16 @@ impl ArchiveResult {
         }
     }
 
+    /// The same ending as the result line, for the source record.
+    pub(crate) fn morning_end(&self) -> harvester_io::MorningEnd {
+        harvester_io::MorningEnd {
+            status: self.status.as_str().into(),
+            reason: self.reason.map(str::to_owned),
+            since_utc: self.since_utc,
+            until_utc: self.until_utc,
+        }
+    }
+
     pub(crate) fn line(&self, commit: Option<&str>) -> String {
         let json = |value: Option<&str>| serde_json::to_string(&value).expect("JSON string");
         let commit = commit

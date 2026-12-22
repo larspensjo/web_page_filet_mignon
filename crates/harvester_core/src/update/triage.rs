@@ -73,12 +73,34 @@ pub(super) fn handle_articles_loaded(
     state.startup_inputs.initial_article_window = StartupWindow::LoadedAndResolved;
 
     state.mark_dirty();
-    let effects = super::processing::resume(state);
+    let mut effects = super::processing::resume(state);
+    effects.extend(record_new_texts(state));
     if state.pipeline_ready() && state.processing_start.is_none() {
         let included = state.pre_triage().resolved_included_articles();
         super::waves::admit_triage(state, included);
     }
     effects
+}
+
+/// Record the readability verdict of articles downloaded since the last load.
+fn record_new_texts(state: &mut AppState) -> Option<Effect> {
+    if state.unrecorded_texts.is_empty() {
+        return None;
+    }
+    let mut due = std::mem::take(&mut state.unrecorded_texts);
+    let records: Vec<_> = state
+        .pre_triage()
+        .entries()
+        .iter()
+        .filter(|entry| due.remove(&harvester_engine::archive_url_key(&entry.key.url)))
+        .map(|entry| crate::ActivityRecord::Text {
+            url: entry.key.url.clone(),
+            usable: !entry.is_excluded(),
+            reasons: entry.reasons.clone(),
+        })
+        .collect();
+    state.unrecorded_texts = due;
+    (!records.is_empty()).then_some(Effect::RecordActivity { records })
 }
 
 pub(super) fn handle_articles_load_failed(

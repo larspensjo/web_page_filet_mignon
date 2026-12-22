@@ -9,6 +9,8 @@ pub mod runner;
 mod services;
 
 pub use cli::Args;
+#[doc(hidden)]
+pub use services::persistence_sink;
 pub use services::{HostServices, InterruptHandler};
 
 /// Each batch process starts with its own fresh file log.

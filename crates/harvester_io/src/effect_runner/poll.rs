@@ -3,7 +3,9 @@ use std::time::Instant;
 
 use engine_logging::{engine_info, engine_warn};
 use harvester_core::{Msg, SourceRegistryProblem};
-use harvester_engine::{poll_curated_source, poll_file_source, SourceKind, SourceType};
+use harvester_engine::{
+    poll_curated_source, poll_file_source, SourceKind, SourcePollResult, SourceType,
+};
 
 use crate::effect_helpers::{
     force_brave_search_from_env, handle_brave_source_poll, handle_rss_source_poll,
@@ -14,6 +16,7 @@ use crate::{
 };
 
 use super::EffectRunner;
+use crate::source_log::{PollLog, PollRequest};
 
 impl EffectRunner {
     pub(super) fn execute_poll_all_sources(&self) {
@@ -28,6 +31,7 @@ impl EffectRunner {
         let fetch_settings = self.fetch_settings.clone();
         let brave_key = self.brave_key.clone();
 
+        let source_log = self.source_log().map(PollLog::new);
         let timeline = std::sync::Arc::clone(&self.timeline);
         thread::spawn(move || {
             let poll_started = Instant::now();
@@ -99,6 +103,12 @@ impl EffectRunner {
                 let config = config.clone();
                 let source_id = config.id.clone();
                 let source_started = Instant::now();
+                let trial = config.max_urls_per_poll == Some(0);
+                let record_result = |result: &SourcePollResult, kind| {
+                    if let Some(log) = &source_log {
+                        log.answered(&result.source_id, kind, trial, result);
+                    }
+                };
                 match config.source_type {
                     SourceType::File { path } => match poll_file_source(
                         source_id.clone(),
@@ -108,6 +118,7 @@ impl EffectRunner {
                         config.max_urls_per_poll,
                     ) {
                         Ok(result) => {
+                            record_result(&result, SourceKind::File);
                             engine_info!(
                                 "[file-poll] {} => {} URL(s)",
                                 source_id,
@@ -135,6 +146,15 @@ impl EffectRunner {
                                 source_started.elapsed().as_millis(),
                                 err
                             );
+                            if let Some(log) = &source_log {
+                                log.unanswered(
+                                    &source_id,
+                                    SourceKind::File,
+                                    trial,
+                                    PollRequest::Refused,
+                                    &err.to_string(),
+                                );
+                            }
                             let _ = msg_tx.send(Msg::SourcePollFailed {
                                 source_id,
                                 error: err.to_string(),
@@ -144,6 +164,7 @@ impl EffectRunner {
                     SourceType::CuratedList { urls } => {
                         let result =
                             poll_curated_source(source_id.clone(), &urls, config.max_urls_per_poll);
+                        record_result(&result, SourceKind::Curated);
                         engine_info!(
                             "[curated-poll] {} => {} URL(s)",
                             source_id,
@@ -168,6 +189,7 @@ impl EffectRunner {
                             seen_set: &mut seen_set,
                             seen_set_path: &seen_set_path,
                             msg_tx: &msg_tx,
+                            source_log: source_log.as_ref(),
                         };
                         handle_rss_source_poll(
                             &source_id,
@@ -193,6 +215,7 @@ impl EffectRunner {
                             search_log_path: &brave_search_log_path,
                             force_search: force_brave_search,
                             msg_tx: &msg_tx,
+                            source_log: source_log.as_ref(),
                         };
                         handle_brave_source_poll(
                             &source_id,

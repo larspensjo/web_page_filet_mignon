@@ -90,6 +90,33 @@ read-only state rather than message names. Poisoned diagnostics locks recover
 without interrupting completion forwarding. Observation adds no reducer state
 or effects and does not change scheduling, retry policy, or output bytes.
 
+### Source record
+
+Every host writes a private record of where each link came from and what became
+of it: `output/.source_log-YYYY-MM.jsonl` (UTC month), one JSON object per line,
+only ever appended to and never deleted. `harvester_io::SourceLog` owns the file
+on a thread of its own, so neither effects nor polls wait for the disk. A line
+that cannot be written is logged with its source and URL and dropped; the
+record never stops or fails a run.
+
+| `line` | Written by | Content |
+|---|---|---|
+| `run_start`, `run_end` | reducer effect, or the batch host for a morning's end | kind of run, commit, contexts fingerprint, enabled sources with a settings fingerprint; outcome, and for a morning the result status, reason and window |
+| `poll`, `link` | poll worker | request, answer and counts; each new link with title, the source's own dates and `passed_on`, `held_back`, `repeat` or `trial` |
+| `intake`, `download`, `text` | reducer effect `RecordActivity` | `queued`, `already_known`, `blocked` or `waiting`; `saved`, `failed`, `cancelled` or `deferred`; `usable` or `excluded` with the filter's reasons |
+
+The reducer decides these outcomes and stays clock-free; the writer adds the
+time. The run name combines process start, process id and run number, because run
+numbers restart at 1 in every process. `key` is the lower-cased form used to
+recognise links, and `archive_key` the address after redirects as used by the
+archive. Feed repeats are only counted; search repeats are listed, because all
+searches share one memory. A run without `run_end` is incomplete. Writing is a
+separate `PersistenceSink` operation that does nothing in the no-write sink.
+
+A source with `max_urls_per_poll: 0` is in trial mode: it is polled and
+recorded, passes nothing on and marks nothing as seen. A trial search is still a
+paid request.
+
 ### Reducer-owned pipeline lifecycle
 
 The reducer owns process-lifetime triage, summary and scoring sessions and a

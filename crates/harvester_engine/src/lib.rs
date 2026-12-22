@@ -84,8 +84,8 @@ pub use source_config::{
     SourceRegistryValidationError, SourceType,
 };
 pub use source_poll::{
-    poll_curated_source, poll_file_source, poll_rss_source, validate_source_file_path,
-    SourcePollError, SourcePollResult,
+    poll_curated_source, poll_file_source, poll_rss_source, validate_source_file_path, LinkOffer,
+    OfferedLink, SourcePollError, SourcePollResult,
 };
 pub use text_safety::truncate_to_char_boundary;
 pub use token::{TokenCounter, WhitespaceTokenCounter};
@@ -96,7 +96,7 @@ pub use types::{
 pub use url_policy::{UrlPolicy, UrlPolicyViolation};
 
 pub use rss_parse::{parse_feed_content, FeedEntry, FeedParseError, RssPollItem};
-pub use rss_seen_set::RssSeenSet;
+pub use rss_seen_set::{FeedSelection, RssSeenSet};
 
 pub use content_extraction::{
     BlockDropCounts, CandidateKind, ExtractedArticle, ExtractionDiagnostics, ExtractionOutcome,

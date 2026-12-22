@@ -9,6 +9,9 @@ pub struct BraveNewsItem {
     pub description: String,
     /// Raw age string from the API, e.g. "2 hours ago".
     pub age: Option<String>,
+    /// Publication time from the API. Kept out of the metadata sidecar.
+    #[serde(skip)]
+    pub page_age: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -53,11 +56,16 @@ pub fn parse_brave_news_response(json_bytes: &[u8]) -> Result<Vec<BraveNewsItem>
                 .get("age")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
+            let page_age = entry
+                .get("page_age")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
             items.push(BraveNewsItem {
                 url: url.to_string(),
                 title,
                 description,
                 age,
+                page_age,
             });
         }
     }

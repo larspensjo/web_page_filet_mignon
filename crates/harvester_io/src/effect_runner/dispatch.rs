@@ -57,6 +57,11 @@ impl EffectRunner {
                     self.file_write_observer.clone(),
                 );
             }
+            Effect::RecordActivity { records } => {
+                if let Some(log) = self.persistence_sink.source_log() {
+                    log.record(records);
+                }
+            }
             Effect::SaveResults { records } => self.result_sink.enqueue(records),
             Effect::FlushResults => {
                 if let Err(error) = self.result_sink.request_flush() {

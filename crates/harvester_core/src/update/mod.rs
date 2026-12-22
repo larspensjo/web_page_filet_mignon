@@ -80,6 +80,12 @@ pub fn update(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
     reduce_one(state, msg)
 }
 
+fn record_download(record: crate::ActivityRecord) -> Effect {
+    Effect::RecordActivity {
+        records: vec![record],
+    }
+}
+
 fn reduce_one(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
     state.record_startup_reply(&msg);
     let view_change_requested = matches!(
@@ -91,10 +97,13 @@ fn reduce_one(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
     );
     let previous_view_selection = (state.job_list_mode(), state.selected_job_id());
     let run_was_active = state.run_progress_is_active();
+    let previous_run_id = state.run_progress().map(|run| run.run_id);
     let stop_requested = matches!(&msg, Msg::StopFinishClicked)
         && state.stop_finish_button_state().policy().is_some();
     let pending_before_preserve = (stop_requested || matches!(msg, Msg::JobDeferred { .. }))
         .then(|| state.pending_intake_urls().len());
+    let stopping =
+        stop_requested || state.pipeline_run_phase() == crate::PipelineRunPhase::Stopping;
     let progress_before = pipeline_run::progress_before(&state, &msg);
     let unfinished_revisions = state.unfinished_revisions();
     let completed_identity = match &msg {
@@ -249,7 +258,14 @@ fn reduce_one(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
             state.apply_progress(job_id, stage, tokens, bytes);
             Vec::new()
         }
-        Msg::JobDeferred { job_id } => state.apply_download_deferral(job_id).into_iter().collect(),
+        Msg::JobDeferred { job_id } => {
+            let record = state.download_record(job_id, &crate::JobResultKind::Deferred, None);
+            state
+                .apply_download_deferral(job_id)
+                .into_iter()
+                .chain(record.map(record_download))
+                .collect()
+        }
         Msg::JobDone {
             job_id,
             result,
@@ -268,6 +284,7 @@ fn reduce_one(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
                     })
                 })
                 .flatten();
+            let record = state.download_record(job_id, &result, final_url.as_deref());
             state.apply_done(job_id, result, extracted_links, fetched_utc, final_url);
             if successful {
                 if let Some(url) = state.job_url(job_id).map(str::to_owned) {
@@ -277,7 +294,22 @@ fn reduce_one(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
             if !stopped_drain || successful {
                 state.request_pre_triage_refresh_evaluation(true);
             }
-            link_effect.into_iter().collect()
+            if let Some(crate::ActivityRecord::Download {
+                url,
+                final_url,
+                outcome: crate::DownloadOutcome::Saved { .. },
+            }) = &record
+            {
+                state
+                    .unrecorded_texts
+                    .insert(harvester_engine::archive_url_key(
+                        final_url.as_ref().unwrap_or(url),
+                    ));
+            }
+            link_effect
+                .into_iter()
+                .chain(record.map(record_download))
+                .collect()
         }
 
         Msg::JobSelected { job_id } => {
@@ -827,6 +859,10 @@ fn reduce_one(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
     }
     if stop_requested || (run_was_active && !state.run_progress_is_active()) {
         effects.push(Effect::FlushResults);
+    }
+    let run_id = state.run_progress().map(|run| run.run_id);
+    if (run_was_active || run_id != previous_run_id) && !state.run_progress_is_active() {
+        effects.extend(pipeline_run::settled_run_record(&state, stopping));
     }
     if persist_runtime_state
         || leaving_queue

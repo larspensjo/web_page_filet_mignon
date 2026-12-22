@@ -123,6 +123,7 @@ mod tests {
         ] {
             assert!(internal_state_matches(name));
         }
+        assert!(internal_state_matches(".source_log-2026-12.jsonl"));
         for kind in ["triage", "summary", "signal_candidate"] {
             assert!(internal_state_matches(&format!(
                 ".{kind}_cache.migrating-20260928T120000.000000001.jsonl"

@@ -9,7 +9,7 @@ use harvester_io::{
     credentials::{decode_blob, CredentialEntry, DecodedBlob, KeyReadOutcome, StoredKeyReads},
     host_bootstrap::{build_effect_runner_with_provider, llm_quota_limits_from_engine},
     load_briefing_checkpoint, load_runtime_state, save_briefing_checkpoint, FileWriteObserver,
-    NoOpPlatformHandler, NoOpRuntimePersistenceSink, PersistenceWorker,
+    NoOpPlatformHandler, NoOpRuntimePersistenceSink,
 };
 use openai_provider_kit::{LlmError, LlmProvider, LlmRequest, LlmResponse};
 use serde_json::Value;
@@ -247,6 +247,29 @@ impl Fixture {
                     .unwrap()
                     .to_string_lossy()
                     .starts_with("archive-unprocessed-")
+            })
+            .collect()
+    }
+
+    /// Every line of the private source record, oldest first.
+    pub fn source_record(&self) -> Vec<Value> {
+        let mut files: Vec<_> = fs::read_dir(&self.output)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                name.starts_with(".source_log-")
+            })
+            .collect();
+        files.sort();
+        files
+            .iter()
+            .flat_map(|path| {
+                fs::read_to_string(path)
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect::<Vec<Value>>()
             })
             .collect()
     }
@@ -656,7 +679,7 @@ impl ContractFixture for HostServices {
                         registry,
                         effective_model_map(&config),
                         Box::new(NoOpPlatformHandler),
-                        Box::new(PersistenceWorker::new(writers, paths.state_path.clone())),
+                        Box::new(harvester_batch::persistence_sink(paths, args, writers)),
                     );
                     (runner, config)
                 } else {
@@ -671,7 +694,7 @@ impl ContractFixture for HostServices {
                             // The fixture picks the first save boundary in either order.
                             Box::new(NoOpRuntimePersistenceSink)
                         } else {
-                            Box::new(PersistenceWorker::new(writers, paths.state_path.clone()))
+                            Box::new(harvester_batch::persistence_sink(paths, args, writers))
                         },
                         file_observer,
                     )

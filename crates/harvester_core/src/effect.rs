@@ -81,6 +81,10 @@ impl PersistenceSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
+    /// Append to the private record of where links came from and what became of them.
+    RecordActivity {
+        records: Vec<crate::ActivityRecord>,
+    },
     LogUnexpectedDownloadDeferral {
         job_id: crate::JobId,
         url: String,

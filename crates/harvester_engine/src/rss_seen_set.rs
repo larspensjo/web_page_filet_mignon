@@ -4,6 +4,16 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 const MAX_GUIDS_PER_FEED: usize = 10_000;
 const EVICT_BATCH: usize = MAX_GUIDS_PER_FEED / 5;
 
+/// How one feed poll divided its entries.
+#[derive(Debug, Default)]
+pub struct FeedSelection {
+    /// Emitted and marked seen.
+    pub passed_on: Vec<crate::rss_parse::FeedEntry>,
+    /// Unseen entries beyond the limit. They stay unseen for the next poll.
+    pub held_back: Vec<crate::rss_parse::FeedEntry>,
+    pub repeats: usize,
+}
+
 /// Tracks seen GUIDs per RSS source to prevent reprocessing.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RssSeenSet {
@@ -73,28 +83,31 @@ impl RssSeenSet {
 
     /// Select unseen entries up to the emission limit. Entries without a URL
     /// remain marked seen, while URL-bearing entries beyond the limit remain
-    /// unseen for the next poll.
+    /// unseen for the next poll. A limit of zero is a trial: nothing is marked.
     pub fn filter_unseen_entries_limited(
         &mut self,
         source_id: &str,
         entries: Vec<crate::rss_parse::FeedEntry>,
         limit: usize,
-    ) -> (Vec<crate::rss_parse::FeedEntry>, usize) {
-        let mut selected = Vec::new();
-        let mut dedup_filtered = 0;
+    ) -> FeedSelection {
+        let mut selection = FeedSelection::default();
 
         for entry in entries {
             if self.is_seen(source_id, &entry.guid) {
-                dedup_filtered += 1;
+                selection.repeats += 1;
             } else if entry.url.is_none() {
+                if limit > 0 {
+                    self.mark_seen(source_id, &entry.guid);
+                }
+            } else if selection.passed_on.len() < limit {
                 self.mark_seen(source_id, &entry.guid);
-            } else if selected.len() < limit {
-                self.mark_seen(source_id, &entry.guid);
-                selected.push(entry);
+                selection.passed_on.push(entry);
+            } else {
+                selection.held_back.push(entry);
             }
         }
 
-        (selected, dedup_filtered)
+        selection
     }
 }
 
@@ -179,6 +192,7 @@ mod tests {
             url: url.map(|value| value.to_string()),
             title: None,
             published: None,
+            updated: None,
         }
     }
 
@@ -265,24 +279,26 @@ mod tests {
             ]
         };
 
-        let (first, first_dedup) = set.filter_unseen_entries_limited("source", entries(), 1);
+        let first = set.filter_unseen_entries_limited("source", entries(), 1);
         assert_eq!(
             first
+                .passed_on
                 .iter()
                 .map(|entry| entry.guid.as_str())
                 .collect::<Vec<_>>(),
             ["guid-1"]
         );
-        assert_eq!(first_dedup, 0);
+        assert_eq!((first.repeats, first.held_back.len()), (0, 2));
 
-        let (second, second_dedup) = set.filter_unseen_entries_limited("source", entries(), 1);
+        let second = set.filter_unseen_entries_limited("source", entries(), 1);
         assert_eq!(
             second
+                .passed_on
                 .iter()
                 .map(|entry| entry.guid.as_str())
                 .collect::<Vec<_>>(),
             ["guid-2"]
         );
-        assert_eq!(second_dedup, 1);
+        assert_eq!((second.repeats, second.held_back.len()), (1, 1));
     }
 }

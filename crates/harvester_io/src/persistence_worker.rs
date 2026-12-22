@@ -43,6 +43,7 @@ pub struct PersistenceWorker {
     pub(crate) writer: Option<Arc<crate::RuntimeStateWriter>>,
     shared: Arc<(Mutex<WorkerState>, Condvar)>,
     join_handle: Option<thread::JoinHandle<()>>,
+    pub(crate) source_log: Option<Arc<crate::SourceLog>>,
 }
 
 impl PersistenceWorker {
@@ -103,7 +104,14 @@ impl PersistenceWorker {
             writer,
             shared,
             join_handle: Some(join_handle),
+            source_log: None,
         }
+    }
+
+    /// Also keep the record of where links came from. Off unless a host asks.
+    pub fn with_source_log(mut self, log: Arc<crate::SourceLog>) -> Self {
+        self.source_log = Some(log);
+        self
     }
 
     pub fn enqueue(&self, snapshot: PersistenceSnapshot) {

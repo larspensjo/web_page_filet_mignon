@@ -67,6 +67,10 @@ public corpus contract. External readers must not depend on them. The
 `.sources.ron` file is the user-editable source registry; it lives in the output
 folder so corpus backups preserve ingestion configuration as well as state.
 
+`.source_log-YYYY-MM.jsonl` records what each source offered and what became of
+it. It is private and Harvester never deletes it. The existing pattern `.*.jsonl`
+covers it, so `CORPUS_SCHEMA_VERSION` does not change.
+
 Paid results live in `.triage_cache.jsonl`, `.summary_cache.jsonl`, and
 `.signal_candidate_cache.jsonl`. Their RON predecessors remain untouched backups.
 The internal-state pattern `.*.jsonl` also covers migration files such as

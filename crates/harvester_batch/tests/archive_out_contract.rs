@@ -1685,3 +1685,46 @@ fn cli_exclusion_write_failure_still_exits_0_and_says_so() {
     assert_eq!(f.checkpoint_since(), None);
     assert!(String::from_utf8_lossy(&output.stderr).contains(OVERRIDES));
 }
+
+#[test]
+fn a_morning_run_records_its_result() {
+    let fixture = Fixture::with_article();
+    let result = fixture.run("normal").result(0, "exported", None);
+
+    let record = fixture.source_record();
+    let (first, last) = (record.first().unwrap(), record.last().unwrap());
+    assert_eq!(
+        (&first["line"], &first["kind"]),
+        (&"run_start".into(), &"morning".into())
+    );
+    assert_eq!(
+        (&last["line"], &last["status"]),
+        (&"run_end".into(), &"exported".into())
+    );
+    assert_eq!(last["until_utc"], result["until_utc"]);
+    assert_eq!(first["run"], last["run"]);
+    assert_eq!(
+        record
+            .iter()
+            .filter(|line| line["line"] == "run_end")
+            .count(),
+        1
+    );
+
+    fixture.confirm(result["until_utc"].as_str().unwrap());
+    fixture.run("normal").result(10, "nothing_new", None);
+    assert_eq!(
+        fixture.source_record().last().unwrap()["status"],
+        "nothing_new"
+    );
+}
+
+#[test]
+fn a_failed_publication_is_recorded_as_failed() {
+    let fixture = Fixture::with_article();
+    fixture
+        .run("export-failure")
+        .result(21, "export_failed", Some("export_write_failed"));
+    let record = fixture.source_record();
+    assert_eq!(record.last().unwrap()["outcome"], "failed");
+}

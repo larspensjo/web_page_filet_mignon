@@ -379,6 +379,7 @@ fn resume_run_loads_the_current_window_before_triage() {
             scope: crate::PipelineRunScope::Resume,
         },
     );
+    let effects = crate::update::test_support::without_records(effects);
     assert!(matches!(
         effects.as_slice(),
         [
@@ -480,6 +481,7 @@ fn resume_run_triages_and_summarizes_the_current_window() {
             scope: crate::PipelineRunScope::Resume,
         },
     );
+    let effects = crate::update::test_support::without_records(effects);
     assert!(matches!(
         effects.as_slice(),
         [

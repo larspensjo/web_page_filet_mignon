@@ -9,8 +9,8 @@ use harvester_engine::llm::handle::FailureCause;
 use harvester_engine::llm::prompt::PromptId;
 use harvester_engine::llm::{LlmCompletionError, LlmError, LlmEvent, LlmRunMetadata};
 use harvester_engine::{
-    brave_skip_reason, poll_rss_source, BraveSearchLog, BraveSeenSet, FetchSettings, RssSeenSet,
-    SourceId, SourceKind, UrlPolicy,
+    brave_skip_reason, poll_rss_source, BraveSearchLog, BraveSeenSet, FetchSettings, LinkOffer,
+    OfferedLink, RssSeenSet, SourceId, SourceKind, SourcePollResult, UrlPolicy,
 };
 use reqwest::blocking::Client;
 use reqwest::header::{HeaderValue, ACCEPT};
@@ -18,6 +18,7 @@ use reqwest::redirect::Policy;
 use url::Url;
 
 use crate::credentials::{scrub, ApiKey};
+use crate::source_log::{PollLog, PollRequest};
 
 pub(crate) const MAX_FEED_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 pub(crate) const FEED_ACCEPT_HEADER: &str =
@@ -58,6 +59,7 @@ pub struct BravePollContext<'a> {
     /// Search even when the source was searched within the minimum interval.
     pub force_search: bool,
     pub msg_tx: &'a mpsc::Sender<Msg>,
+    pub(crate) source_log: Option<&'a PollLog>,
 }
 
 /// Environment variable that lifts the once-per-interval Brave limit, for
@@ -72,6 +74,7 @@ pub struct RssPollContext<'a> {
     pub seen_set: &'a mut RssSeenSet,
     pub seen_set_path: &'a Path,
     pub msg_tx: &'a mpsc::Sender<Msg>,
+    pub(crate) source_log: Option<&'a PollLog>,
 }
 
 pub fn handle_rss_source_poll(
@@ -82,10 +85,20 @@ pub fn handle_rss_source_poll(
     context: &mut RssPollContext,
     max_urls_per_poll: Option<usize>,
 ) {
+    let trial = max_urls_per_poll == Some(0);
     let bytes = match fetch_feed(feed_url, url_policy, fetch_settings) {
         Ok(bytes) => bytes,
         Err(reason) => {
             engine_warn!("[rss-poll] fetch failed for {}: {}", source_id, reason);
+            if let Some(log) = context.source_log {
+                log.unanswered(
+                    source_id,
+                    SourceKind::Rss,
+                    trial,
+                    PollRequest::Refused,
+                    &reason,
+                );
+            }
             let _ = context.msg_tx.send(Msg::SourcePollFailed {
                 source_id: source_id.clone(),
                 error: reason,
@@ -103,6 +116,9 @@ pub fn handle_rss_source_poll(
         Ok(result) => result,
         Err(err) => {
             engine_warn!("[rss-poll] {} failed: {}", source_id, err);
+            if let Some(log) = context.source_log {
+                log.unreadable(source_id, SourceKind::Rss, trial, &err.to_string());
+            }
             let _ = context.msg_tx.send(Msg::SourcePollFailed {
                 source_id: source_id.clone(),
                 error: err.to_string(),
@@ -127,6 +143,9 @@ pub fn handle_rss_source_poll(
         result.parsed - result.dedup_filtered,
         result.urls.len()
     );
+    if let Some(log) = context.source_log {
+        log.answered(source_id, SourceKind::Rss, trial, &result);
+    }
     let _ = context.msg_tx.send(Msg::SourcePollCompleted {
         source_id: source_id.clone(),
         urls: result.urls,
@@ -758,6 +777,13 @@ fn handle_brave_source_poll_with_url(
     context: &mut BravePollContext,
 ) {
     let msg_tx = context.msg_tx;
+    let trial = max_urls_per_poll == Some(0);
+    let source_log = context.source_log;
+    let unanswered = |request, reason: &str| {
+        if let Some(log) = source_log {
+            log.unanswered(source_id, SourceKind::Brave, trial, request, reason);
+        }
+    };
     let brave_seen_set = &mut context.brave_seen_set;
     let brave_seen_set_path = context.brave_seen_set_path;
     let brave_metadata_path = context.brave_metadata_path;
@@ -768,6 +794,7 @@ fn handle_brave_source_poll_with_url(
         {
             let reason = brave_skip_reason(age);
             engine_info!("[brave-poll] {} skipped: {}", source_id, reason);
+            unanswered(PollRequest::Skipped, &reason);
             let _ = msg_tx.send(Msg::SourcePollSkipped {
                 source_id: source_id.clone(),
                 kind: SourceKind::Brave,
@@ -780,6 +807,7 @@ fn handle_brave_source_poll_with_url(
         let entry = crate::credentials::CredentialEntry::BraveSearch.target_name();
         let error = format!("Brave Search key not found in Credential Manager ({entry})");
         engine_warn!("[brave-poll] {source_id} failed: {error}");
+        unanswered(PollRequest::Skipped, &error);
         let _ = msg_tx.send(Msg::SourcePollFailed {
             source_id: source_id.clone(),
             error,
@@ -812,6 +840,7 @@ fn handle_brave_source_poll_with_url(
         }
         Err(reason) => {
             engine_warn!("[brave-poll] fetch failed for {}: {}", source_id, reason);
+            unanswered(PollRequest::Refused, &reason);
             let _ = msg_tx.send(Msg::SourcePollFailed {
                 source_id: source_id.clone(),
                 error: reason,
@@ -826,9 +855,30 @@ fn handle_brave_source_poll_with_url(
 
             // Select only emitted URLs into the seen-set so the next poll can
             // continue through entries beyond this poll's cap.
-            let all_urls: Vec<String> = items.iter().map(|i| i.url.clone()).collect();
-            let (emitted_urls, dedup_filtered) = brave_seen_set
-                .filter_unseen_limited(all_urls, max_urls_per_poll.unwrap_or(usize::MAX));
+            let offers = brave_seen_set.offer_limited(
+                items.iter().map(|item| item.url.as_str()),
+                max_urls_per_poll.unwrap_or(usize::MAX),
+            );
+            let links: Vec<_> = items
+                .iter()
+                .zip(offers)
+                .map(|(item, offer)| OfferedLink {
+                    url: item.url.clone(),
+                    title: Some(item.title.clone()),
+                    published: item.page_age.clone().or_else(|| item.age.clone()),
+                    updated: None,
+                    offer,
+                })
+                .collect();
+            let emitted_urls: Vec<String> = links
+                .iter()
+                .filter(|link| link.offer == LinkOffer::PassedOn)
+                .map(|link| link.url.clone())
+                .collect();
+            let dedup_filtered = links
+                .iter()
+                .filter(|link| link.offer == LinkOffer::Repeat)
+                .count();
             let deduped_count = parsed_count - dedup_filtered;
 
             // Persist seen set after successful dedup.
@@ -862,6 +912,20 @@ fn handle_brave_source_poll_with_url(
                 deduped_count,
                 emitted_urls.len()
             );
+            if let Some(log) = source_log {
+                log.answered(
+                    source_id,
+                    SourceKind::Brave,
+                    trial,
+                    &SourcePollResult {
+                        source_id: source_id.clone(),
+                        urls: Vec::new(),
+                        parsed: parsed_count,
+                        dedup_filtered,
+                        links,
+                    },
+                );
+            }
             let _ = msg_tx.send(Msg::SourcePollCompleted {
                 source_id: source_id.clone(),
                 urls: emitted_urls,
@@ -873,6 +937,9 @@ fn handle_brave_source_poll_with_url(
         Err(err) => {
             let error = scrub(&err.to_string(), api_key);
             engine_warn!("[brave-poll] {source_id} parse failed: {error}");
+            if let Some(log) = source_log {
+                log.unreadable(source_id, SourceKind::Brave, trial, &error);
+            }
             let _ = msg_tx.send(Msg::SourcePollFailed {
                 source_id: source_id.clone(),
                 error,
@@ -1066,6 +1133,16 @@ mod brave_fetch_tests {
         api_key: Option<&crate::credentials::ApiKey>,
         url: &str,
     ) -> Msg {
+        poll_brave_recorded(search_log, force_search, api_key, url, None)
+    }
+
+    fn poll_brave_recorded(
+        search_log: &mut BraveSearchLog,
+        force_search: bool,
+        api_key: Option<&crate::credentials::ApiKey>,
+        url: &str,
+        source_log: Option<&PollLog>,
+    ) -> Msg {
         let (tx, rx) = mpsc::channel();
         let cfg = harvester_engine::BraveNewsSourceConfig {
             query: "test".to_string(),
@@ -1084,6 +1161,7 @@ mod brave_fetch_tests {
             search_log_path: &temp.path().join(".brave_search_log.ron"),
             force_search,
             msg_tx: &tx,
+            source_log,
         };
         handle_brave_source_poll_with_url(
             url,
@@ -1094,6 +1172,40 @@ mod brave_fetch_tests {
             &mut context,
         );
         rx.try_recv().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_paid_search_with_an_unreadable_answer_is_recorded_as_accepted() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
+            .mount(&server)
+            .await;
+        let uri = server.uri();
+        let line: serde_json::Value = tokio::task::spawn_blocking(move || {
+            let dir = tempfile::TempDir::new().unwrap();
+            let paths = crate::RuntimePaths::with_defaults(dir.path().to_path_buf());
+            let log = crate::SourceLog::start(&paths, crate::RunKind::Plain, None);
+            let message = poll_brave_recorded(
+                &mut BraveSearchLog::new(),
+                false,
+                Some(&synthetic_key("key")),
+                &uri,
+                Some(&PollLog::new(log.clone())),
+            );
+            assert!(matches!(message, Msg::SourcePollFailed { .. }));
+            log.flush().unwrap();
+            let file = std::fs::read_dir(dir.path())
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
+            serde_json::from_str(&std::fs::read_to_string(file.path()).unwrap()).unwrap()
+        })
+        .await
+        .unwrap();
+        assert_eq!(line["request"], "accepted");
+        assert_eq!(line["answer"], "unreadable");
     }
 
     fn poll_without_key(search_log: &mut BraveSearchLog, force_search: bool) -> Msg {

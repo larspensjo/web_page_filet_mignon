@@ -1,10 +1,87 @@
 use crate::path_policy::is_confined_to;
-use crate::rss_parse::{parse_feed_content, RssPollItem};
+use crate::rss_parse::{parse_feed_content, FeedEntry};
 use crate::RssSeenSet;
 use crate::SourceId;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
+
+/// What a poll did with one link a source offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkOffer {
+    PassedOn,
+    /// New, but beyond the source's limit for this poll.
+    HeldBack,
+    /// Offered before by this or, for searches, any other search.
+    Repeat,
+    /// New, but the source runs with a limit of zero.
+    Trial,
+}
+
+impl LinkOffer {
+    pub(crate) fn beyond(limit: usize) -> Self {
+        if limit == 0 {
+            Self::Trial
+        } else {
+            Self::HeldBack
+        }
+    }
+}
+
+/// A link as the source presented it. Dates are the source's own claims.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferedLink {
+    pub url: String,
+    pub title: Option<String>,
+    pub published: Option<String>,
+    pub updated: Option<String>,
+    pub offer: LinkOffer,
+}
+
+impl OfferedLink {
+    fn bare(url: String, offer: LinkOffer) -> Self {
+        Self {
+            url,
+            title: None,
+            published: None,
+            updated: None,
+            offer,
+        }
+    }
+
+    fn from_entry(entry: FeedEntry, offer: LinkOffer) -> Option<Self> {
+        Some(Self {
+            url: entry.url?,
+            title: entry.title,
+            published: entry.published.map(|date| date.to_rfc3339()),
+            updated: entry.updated.map(|date| date.to_rfc3339()),
+            offer,
+        })
+    }
+}
+
+fn offer_in_order(urls: Vec<String>, limit: usize) -> Vec<OfferedLink> {
+    urls.into_iter()
+        .enumerate()
+        .map(|(index, url)| {
+            let offer = if index < limit {
+                LinkOffer::PassedOn
+            } else {
+                LinkOffer::beyond(limit)
+            };
+            OfferedLink::bare(url, offer)
+        })
+        .collect()
+}
+
+fn passed_on_urls(links: &[OfferedLink]) -> Vec<String> {
+    links
+        .iter()
+        .filter(|link| link.offer == LinkOffer::PassedOn)
+        .map(|link| link.url.clone())
+        .collect()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourcePollResult {
@@ -14,6 +91,8 @@ pub struct SourcePollResult {
     pub parsed: usize,
     /// Count filtered by the seen-set (cross-cycle dedup). Zero for source types without dedup.
     pub dedup_filtered: usize,
+    /// Every new link with its outcome, for the source record.
+    pub links: Vec<OfferedLink>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -88,12 +167,13 @@ pub fn poll_file_source(
         all_urls.push(trimmed.to_string());
     }
     let parsed = all_urls.len();
-    let urls: Vec<String> = all_urls.into_iter().take(limit).collect();
+    let links = offer_in_order(all_urls, limit);
     Ok(SourcePollResult {
         source_id,
-        urls,
+        urls: passed_on_urls(&links),
         parsed,
         dedup_filtered: 0,
+        links,
     })
 }
 
@@ -103,13 +183,13 @@ pub fn poll_curated_source(
     max_urls_per_poll: Option<usize>,
 ) -> SourcePollResult {
     let parsed = urls.len();
-    let limit = max_urls_per_poll.unwrap_or(parsed);
-    let selected = urls.iter().take(limit).cloned().collect::<Vec<_>>();
+    let links = offer_in_order(urls.to_vec(), max_urls_per_poll.unwrap_or(usize::MAX));
     SourcePollResult {
         source_id,
-        urls: selected,
+        urls: passed_on_urls(&links),
         parsed,
         dedup_filtered: 0,
+        links,
     }
 }
 
@@ -128,22 +208,28 @@ pub fn poll_rss_source(
     })?;
 
     let parsed = entries.len();
-    let (unseen_entries, dedup_filtered) = seen_set.filter_unseen_entries_limited(
-        source_id.as_str(),
-        entries,
-        max_urls_per_poll.unwrap_or(usize::MAX),
-    );
-    let selected_urls = unseen_entries
+    let limit = max_urls_per_poll.unwrap_or(usize::MAX);
+    let selection = seen_set.filter_unseen_entries_limited(source_id.as_str(), entries, limit);
+    let dedup_filtered = selection.repeats;
+    let links: Vec<_> = selection
+        .passed_on
         .into_iter()
-        .filter_map(|entry| entry.into_poll_item())
-        .map(|item: RssPollItem| item.url)
+        .map(|entry| (entry, LinkOffer::PassedOn))
+        .chain(
+            selection
+                .held_back
+                .into_iter()
+                .map(|entry| (entry, LinkOffer::beyond(limit))),
+        )
+        .filter_map(|(entry, offer)| OfferedLink::from_entry(entry, offer))
         .collect();
 
     Ok(SourcePollResult {
         source_id,
-        urls: selected_urls,
+        urls: passed_on_urls(&links),
         parsed,
         dedup_filtered,
+        links,
     })
 }
 
@@ -353,5 +439,67 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, SourcePollError::FeedParseFailed { .. }));
+    }
+
+    const FEED: &[u8] = br#"<?xml version="1.0"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><title>t</title><id>f</id><updated>2026-12-20T00:00:00Z</updated>
+<entry><id>a</id><title>First</title><link href="https://example.com/a"/><published>2026-12-20T01:00:00Z</published><updated>2026-12-20T02:00:00Z</updated></entry>
+<entry><id>no-address</id><title>Bare</title><updated>2026-12-20T00:00:00Z</updated></entry>
+<entry><id>b</id><title>Second</title><link href="https://example.com/b"/><updated>2026-12-20T03:00:00Z</updated></entry>
+</feed>"#;
+
+    fn poll_feed(seen: &mut RssSeenSet, limit: usize) -> SourcePollResult {
+        poll_rss_source(
+            SourceId::new("feed").unwrap(),
+            FEED,
+            "https://example.com/feed",
+            seen,
+            Some(limit),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn feed_poll_reports_passed_on_and_held_back_links_with_dates() {
+        let result = poll_feed(&mut RssSeenSet::new(), 1);
+
+        assert_eq!(result.urls, ["https://example.com/a"]);
+        let offers: Vec<_> = result
+            .links
+            .iter()
+            .map(|link| (link.url.as_str(), link.offer))
+            .collect();
+        assert_eq!(
+            offers,
+            [
+                ("https://example.com/a", LinkOffer::PassedOn),
+                ("https://example.com/b", LinkOffer::HeldBack),
+            ]
+        );
+        let first = &result.links[0];
+        assert_eq!(first.title.as_deref(), Some("First"));
+        assert_eq!(
+            first.published.as_deref(),
+            Some("2026-12-20T01:00:00+00:00")
+        );
+        assert_eq!(first.updated.as_deref(), Some("2026-12-20T02:00:00+00:00"));
+        assert_eq!(result.links[1].published, None);
+    }
+
+    #[test]
+    fn trial_feed_poll_leaves_no_memory_even_for_items_without_an_address() {
+        let mut seen = RssSeenSet::new();
+
+        let trial = poll_feed(&mut seen, 0);
+
+        assert!(trial.urls.is_empty());
+        assert!(trial
+            .links
+            .iter()
+            .all(|link| link.offer == LinkOffer::Trial));
+        assert_eq!(trial.links.len(), 2);
+        assert_eq!(seen, RssSeenSet::new());
+        assert_eq!(poll_feed(&mut seen, 9).urls.len(), 2);
+        assert!(seen.is_seen("feed", "no-address"));
     }
 }
