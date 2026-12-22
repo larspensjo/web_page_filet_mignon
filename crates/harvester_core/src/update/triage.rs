@@ -198,7 +198,6 @@ pub(super) fn dispatch_pre_triage_if_due(
 }
 
 pub(super) fn start_triage_from_pretriage(state: &mut AppState) -> Vec<Effect> {
-    state.reset_provider_rate_limit_failures();
     state.reset_provider_model_dispatch_halt();
     // Consumes the pre-triage articles via a phase-guarded helper that atomically
     // resets pre-triage to Idle, ensuring it cannot remain action-ready after

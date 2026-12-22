@@ -83,51 +83,51 @@ pub(super) fn handle(
                 })
                 .flatten();
             handle_signal_candidate_completion(state, request_id, &result);
-            if let Some(url) = url.filter(|url| {
-                matches!(
-                    state.signal_candidate().state_for(url),
+            if let Some(url) = url {
+                let failed = matches!(
+                    state.signal_candidate().state_for(&url),
                     Some(crate::signal_candidate::SignalCandidateState::Failed { .. })
-                )
-            }) {
-                state
-                    .morning_archive
-                    .as_mut()
-                    .unwrap()
-                    .note_failure(&url, FailedStage::Scoring);
+                );
+                state.morning_archive.as_mut().unwrap().note_result(
+                    &url,
+                    FailedStage::Scoring,
+                    &result,
+                    failed,
+                );
             }
         }
         Some(RequestOwner::Summary(article_idx)) => {
             handle_summary_completion(state, article_idx, &result);
-            let article = &state.briefing().articles()[article_idx];
-            if track_failure
-                && matches!(
+            if track_failure {
+                let article = &state.briefing().articles()[article_idx];
+                let failed = matches!(
                     article.summary_state,
                     crate::briefing::ArticleSummaryState::Failed { .. }
-                )
-            {
+                );
                 let url = article.url.clone();
-                state
-                    .morning_archive
-                    .as_mut()
-                    .unwrap()
-                    .note_failure(&url, FailedStage::Summary);
+                state.morning_archive.as_mut().unwrap().note_result(
+                    &url,
+                    FailedStage::Summary,
+                    &result,
+                    failed,
+                );
             }
         }
         Some(RequestOwner::Triage(article_idx)) => {
             handle_triage_completion(state, article_idx, &result);
             let article = &state.triage().articles()[article_idx];
-            let failed = track_failure
-                && matches!(
+            let identity = (article.url.clone(), article.content_hash.clone());
+            if track_failure {
+                let failed = matches!(
                     article.triage_state,
                     crate::triage::ArticleTriageState::Failed { .. }
                 );
-            let identity = (article.url.clone(), article.content_hash.clone());
-            if failed {
-                state
-                    .morning_archive
-                    .as_mut()
-                    .unwrap()
-                    .note_failure(&identity.0, FailedStage::Triage);
+                state.morning_archive.as_mut().unwrap().note_result(
+                    &identity.0,
+                    FailedStage::Triage,
+                    &result,
+                    failed,
+                );
             }
             super::waves::triage_changed(state, &identity.0, &identity.1);
         }
@@ -146,6 +146,11 @@ fn note_article_model_result(state: &mut AppState, result: &LlmResultKind) {
         LlmResultKind::RateLimited { reason } => {
             if state.note_provider_rate_limited() {
                 state.halt_model_dispatch(ModelDispatchHalt::RateLimit(reason.clone()));
+            }
+        }
+        LlmResultKind::SystemFailure { reason } => {
+            if state.note_system_failure() {
+                state.halt_model_dispatch(ModelDispatchHalt::SystemFailure(reason.label()));
             }
         }
         LlmResultKind::Success { .. } => state.note_owned_llm_success(),

@@ -33,17 +33,40 @@ pub(super) fn report_failed_sources(failures: &[(String, String)]) {
     }
 }
 
-fn submission_time(previous_until: Option<DateTime<Utc>>, shutdown: &AtomicBool) -> DateTime<Utc> {
+fn submission_time(
+    clock: Option<fn() -> DateTime<Utc>>,
+    previous_until: Option<DateTime<Utc>>,
+    shutdown: &AtomicBool,
+) -> DateTime<Utc> {
     loop {
-        let now = Utc::now();
+        let now = clock.unwrap_or(Utc::now)();
         if previous_until != Some(ArchiveWindow::from_submission(None, now).until_utc())
             || shutdown.load(Ordering::Relaxed)
         {
             return now;
         }
         // A previous file with the same bound could masquerade as the new publication.
+        assert!(
+            clock.is_none(),
+            "fixed archive clock reused the previous export bound"
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+#[test]
+#[should_panic(expected = "fixed archive clock reused the previous export bound")]
+fn fixed_archive_clock_rejects_repeated_export_bound() {
+    fn fixed() -> DateTime<Utc> {
+        static CALLED: AtomicBool = AtomicBool::new(false);
+        assert!(!CALLED.swap(true, Ordering::Relaxed), "clock polled twice");
+        DateTime::UNIX_EPOCH
+    }
+    submission_time(
+        Some(fixed),
+        Some(DateTime::UNIX_EPOCH),
+        &AtomicBool::new(false),
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -56,8 +79,9 @@ pub(super) fn finish_archive(
     observer: &mut dyn FnMut(&str, Duration, &AppState),
     shutdown: &AtomicBool,
     timeout: Duration,
+    clock: Option<fn() -> DateTime<Utc>>,
 ) -> ArchiveResult {
-    let submitted_at = submission_time(state.batch_archive_previous_until_utc(), shutdown);
+    let submitted_at = submission_time(clock, state.batch_archive_previous_until_utc(), shutdown);
     // The last dispatch can settle while a persistence refusal is still queued.
     for message in rx.try_iter() {
         reduce_and_dispatch(state, message, sink, observer);

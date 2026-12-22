@@ -124,6 +124,11 @@ pub(crate) fn handle_signal_candidate_completion(
             state.clear_signal_candidate_input_snapshot(&url);
         }
         LlmResultKind::SystemFailure { reason } => {
+            engine_warn!(
+                "[signal-dispatch] llm failed url={} reason={}",
+                url,
+                reason.label()
+            );
             state.signal_candidate_mut().fail(&url, reason.message());
             state.clear_signal_candidate_input_snapshot(&url);
         }

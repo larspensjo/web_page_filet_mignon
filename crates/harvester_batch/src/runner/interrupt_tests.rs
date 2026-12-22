@@ -365,6 +365,7 @@ fn morning_interrupt_when_stop_is_unavailable_reports_interrupted() {
         &mut |_, _, _| {},
         &shutdown,
         timeout,
+        None,
     );
     let line = result.line(None);
     let json: serde_json::Value =

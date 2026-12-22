@@ -29,6 +29,8 @@ pub(crate) struct MorningArchive {
     outcome: Option<BatchArchiveOutcome>,
     interrupted: bool,
     failures: HashMap<String, Vec<FailedStage>>,
+    // Keep stage names until the export request supplies the exact age cutoff.
+    waiting: HashMap<String, Vec<FailedStage>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,10 +109,48 @@ impl MorningArchive {
 
     pub(crate) fn start_run(&mut self) {
         self.failures.clear();
+        self.waiting.clear();
     }
 
     pub(crate) fn note_failure(&mut self, url: &str, stage: FailedStage) {
-        let stages = self.failures.entry(archive_url_key(url)).or_default();
+        let key = archive_url_key(url);
+        let stages = self
+            .failures
+            .entry(key.clone())
+            .or_insert_with(|| self.waiting.remove(&key).unwrap_or_default());
+        Self::insert_stage(stages, stage);
+    }
+
+    pub(super) fn note_result(
+        &mut self,
+        url: &str,
+        stage: FailedStage,
+        result: &crate::LlmResultKind,
+        failed: bool,
+    ) {
+        if !failed {
+            if matches!(result, crate::LlmResultKind::Success { .. }) {
+                let key = archive_url_key(url);
+                if let Some(stages) = self.waiting.get_mut(&key) {
+                    stages.retain(|waiting| *waiting != stage);
+                    if stages.is_empty() {
+                        self.waiting.remove(&key);
+                    }
+                }
+            }
+            return;
+        }
+        if matches!(result, crate::LlmResultKind::SystemFailure { .. }) {
+            let key = archive_url_key(url);
+            if !self.failures.contains_key(&key) {
+                Self::insert_stage(self.waiting.entry(key).or_default(), stage);
+                return;
+            }
+        }
+        self.note_failure(url, stage);
+    }
+
+    fn insert_stage(stages: &mut Vec<FailedStage>, stage: FailedStage) {
         if let Err(index) = stages.binary_search(&stage) {
             stages.insert(index, stage);
         }
@@ -138,6 +178,7 @@ pub(super) fn configure(state: &mut AppState, target: PathBuf) -> Vec<Effect> {
         ready: false,
         interrupted: false,
         failures: HashMap::new(),
+        waiting: HashMap::new(),
     });
     let mut effects = vec![Effect::ObserveArchiveTarget { target }];
     if reload_checkpoint {
@@ -455,6 +496,7 @@ pub(super) fn request(
     let mut record = resolved.record.clone();
     let mut left_out = Vec::new();
     let mut omissions = BTreeMap::new();
+    let mut waiting_url = None;
     for entry in state.saved_results_entries().filter(|entry| {
         entry.is_unsettled(state.briefing_triage_policy())
             && window.contains(entry.article.fetched_utc.as_deref())
@@ -464,7 +506,15 @@ pub(super) fn request(
         if record.left_out.contains_key(&key) {
             continue;
         }
-        let reason = match morning.failures.get(&key) {
+        let waiting = morning.waiting.get(&key);
+        let fetched = omission_date(article.fetched_utc.as_deref());
+        if waiting.is_some()
+            && submitted_at - fetched.unwrap_or(submitted_at) < chrono::TimeDelta::days(7)
+        {
+            waiting_url = Some(&article.url);
+            break;
+        }
+        let reason = match morning.failures.get(&key).or(waiting) {
             Some(stages) => format!(
                 "failed:{}",
                 stages
@@ -480,7 +530,22 @@ pub(super) fn request(
             title: article.source_title.clone(),
             reason,
         });
-        omissions.insert(key, omission_date(article.fetched_utc.as_deref()));
+        omissions.insert(key, fetched);
+    }
+    // Until waiting URLs can travel with a checkpoint, keep the entire window.
+    if let Some(url) = waiting_url {
+        engine_info!(
+            "[morning-archive] target={} gate=blocked reason=ai_unavailable waiting_url={}",
+            morning.target.display(),
+            url
+        );
+        state.morning_archive.as_mut().unwrap().outcome = Some(outcome(
+            Status::CycleFailed,
+            Some(Reason::AiUnavailable),
+            failed_sources,
+            None,
+        ));
+        return Vec::new();
     }
     left_out.sort_unstable_by(|a, b| a.url.cmp(&b.url));
 

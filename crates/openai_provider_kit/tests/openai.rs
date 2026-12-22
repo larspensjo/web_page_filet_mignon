@@ -271,6 +271,28 @@ async fn list_models_filters_supported_rolling_chat_categories() {
 }
 
 #[tokio::test]
+async fn unreadable_reply_never_exposes_the_key() {
+    const KEY: &str = "synthetic-openai-echo-sentinel";
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "model": "m", "choices": KEY
+        })))
+        .mount(&server)
+        .await;
+
+    let error = OpenAiProvider::new(KEY.into())
+        .with_base_url(format!("{}/v1", server.uri()))
+        .complete(&sample_request())
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LlmError::UnreadableReply { .. }));
+    assert!(!error.to_string().contains(KEY));
+    assert!(error.to_string().contains("<redacted>"));
+}
+
+#[tokio::test]
 async fn echoed_authentication_and_http_errors_never_expose_the_key() {
     const KEY: &str = "synthetic-openai-echo-sentinel";
     let server = MockServer::start().await;

@@ -325,6 +325,76 @@ pub enum LlmCompletionError {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureCause {
+    System(SystemFailureKind),
+    Content,
+    AccessRefused,
+    RateLimited,
+    Quota,
+}
+
+/// Safe to display at run scope. Provider bodies belong only to the request detail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SystemFailureKind {
+    Http(u16),
+    Network,
+    Timeout,
+    UnreadableReply,
+    Configuration,
+    Persistence,
+    WorkerFault,
+}
+
+impl std::fmt::Display for SystemFailureKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Http(status) => write!(f, "HTTP {status}"),
+            Self::Network => f.write_str("network failure"),
+            Self::Timeout => f.write_str("request timed out"),
+            Self::UnreadableReply => f.write_str("unreadable provider reply"),
+            Self::Configuration => f.write_str("configuration problem"),
+            Self::Persistence => f.write_str("result could not be saved"),
+            Self::WorkerFault => f.write_str("AI worker fault"),
+        }
+    }
+}
+
+impl LlmCompletionError {
+    pub fn failure_cause(&self) -> FailureCause {
+        use FailureCause::*;
+        use SystemFailureKind as Kind;
+        match self {
+            Self::WorkerFault { .. } => System(Kind::WorkerFault),
+            Self::PersistenceFailed { .. } => System(Kind::Persistence),
+            Self::PromptNotFound { .. } | Self::TemplateRenderFailed { .. } => {
+                System(Kind::Configuration)
+            }
+            Self::InputTooLarge { .. } | Self::ValidationFailed { .. } => Content,
+            Self::QuotaExhausted { .. } => Quota,
+            Self::ProviderError { error, .. } => match error {
+                LlmError::AuthenticationFailed
+                | LlmError::Http {
+                    status: 401 | 403, ..
+                } => AccessRefused,
+                LlmError::RateLimited { .. } | LlmError::Http { status: 429, .. } => RateLimited,
+                LlmError::QuotaExhausted { .. } => Quota,
+                LlmError::Http {
+                    status: status @ (404 | 408 | 500..=599),
+                    ..
+                } => System(Kind::Http(*status)),
+                LlmError::Network { .. } => System(Kind::Network),
+                LlmError::Timeout => System(Kind::Timeout),
+                LlmError::UnreadableReply { .. } => System(Kind::UnreadableReply),
+                LlmError::Configuration { .. } => System(Kind::Configuration),
+                LlmError::Http { .. }
+                | LlmError::ContentFiltered
+                | LlmError::InvalidResponse { .. } => Content,
+            },
+        }
+    }
+}
+
 /// Where a quota-exhausted stop originated. Provider = the LLM vendor refused
 /// the call (e.g. OpenAI insufficient_quota / out of credits). SessionBudget =
 /// Harvester's own per-run call/token/cost limit tripped (name kept for compatibility).
@@ -1460,6 +1530,126 @@ mod tests {
         cfg.signal_candidate_model = Some(ModelId::new(ProviderKind::OpenAi, "gpt-signal"));
         let m = resolve_model(PromptId::ArticleSignalCandidate, &cfg);
         assert_eq!(m.model_name(), "gpt-signal");
+    }
+
+    #[test]
+    fn failure_cause_table() {
+        use FailureCause::*;
+        use LlmCompletionError as E;
+        use SystemFailureKind as Kind;
+        let provider = |error| E::ProviderError {
+            error,
+            failure_metadata: None,
+        };
+        for (status, cause) in [
+            (400, Content),
+            (401, AccessRefused),
+            (403, AccessRefused),
+            (404, System(Kind::Http(404))),
+            (408, System(Kind::Http(408))),
+            (413, Content),
+            (422, Content),
+            (429, RateLimited),
+            (499, Content),
+            (500, System(Kind::Http(500))),
+            (501, System(Kind::Http(501))),
+            (503, System(Kind::Http(503))),
+            (599, System(Kind::Http(599))),
+        ] {
+            assert_eq!(
+                provider(LlmError::Http {
+                    status,
+                    body: String::new()
+                })
+                .failure_cause(),
+                cause,
+                "HTTP {status}"
+            );
+        }
+        for (error, cause) in [
+            (provider(LlmError::AuthenticationFailed), AccessRefused),
+            (
+                provider(LlmError::RateLimited {
+                    retry_after_secs: None,
+                }),
+                RateLimited,
+            ),
+            (
+                provider(LlmError::QuotaExhausted {
+                    description: String::new(),
+                }),
+                Quota,
+            ),
+            (provider(LlmError::Timeout), System(Kind::Timeout)),
+            (
+                provider(LlmError::Network {
+                    detail: String::new(),
+                }),
+                System(Kind::Network),
+            ),
+            (
+                provider(LlmError::Configuration {
+                    detail: String::new(),
+                }),
+                System(Kind::Configuration),
+            ),
+            (
+                provider(LlmError::UnreadableReply {
+                    detail: String::new(),
+                }),
+                System(Kind::UnreadableReply),
+            ),
+            (
+                provider(LlmError::InvalidResponse {
+                    detail: String::new(),
+                }),
+                Content,
+            ),
+            (provider(LlmError::ContentFiltered), Content),
+            (
+                E::WorkerFault { stopping: false },
+                System(Kind::WorkerFault),
+            ),
+            (E::WorkerFault { stopping: true }, System(Kind::WorkerFault)),
+            (
+                E::PromptNotFound {
+                    prompt_id: PromptId::ArticleTriage,
+                },
+                System(Kind::Configuration),
+            ),
+            (
+                E::PersistenceFailed {
+                    detail: String::new(),
+                    failure_metadata: None,
+                },
+                System(Kind::Persistence),
+            ),
+            (
+                E::TemplateRenderFailed {
+                    detail: String::new(),
+                },
+                System(Kind::Configuration),
+            ),
+            (E::InputTooLarge { size: 2, limit: 1 }, Content),
+            (
+                E::ValidationFailed {
+                    reason: String::new(),
+                    raw_response: String::new(),
+                    failure_metadata: None,
+                },
+                Content,
+            ),
+            (
+                E::QuotaExhausted {
+                    description: String::new(),
+                    origin: QuotaOrigin::SessionBudget,
+                    failure_metadata: None,
+                },
+                Quota,
+            ),
+        ] {
+            assert_eq!(error.failure_cause(), cause, "{error:?}");
+        }
     }
 
     #[test]

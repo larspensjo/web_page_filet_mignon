@@ -392,6 +392,7 @@ fn run_host(args: Args, services: HostServices) -> Result<HostOutcome, String> {
                     &mut reducer_observer,
                     &shutdown_flag,
                     services.dispatch_options.watchdog_timeout,
+                    services.archive_clock,
                 )
             }
             Err(error) => {

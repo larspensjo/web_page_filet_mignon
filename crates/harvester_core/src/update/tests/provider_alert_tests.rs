@@ -482,3 +482,177 @@ fn recovered_success_resets_exhausted_rate_limit_halt_counter() {
     );
     assert_eq!(state.briefing().completed_summary_count(), 1);
 }
+
+fn system_failure() -> LlmResultKind {
+    LlmResultKind::SystemFailure {
+        reason: crate::SystemFailureReason::WorkerFault { stopping: false },
+    }
+}
+
+fn summary_sequence(results: impl IntoIterator<Item = LlmResultKind>, count: usize) -> AppState {
+    let (mut state, _) = start_summary_run(count, 1);
+    for result in results {
+        let id = state
+            .pending_llm_request_ids()
+            .next()
+            .expect("expected another dispatch");
+        state = deliver(state, id, result).0;
+    }
+    state
+}
+
+#[test]
+fn three_system_failures_in_a_row_halt() {
+    let state = summary_sequence([system_failure(), system_failure()], 5);
+    let id = state.pending_llm_request_ids().next().unwrap();
+    let state = deliver(state, 99_999, success_result("unrelated")).0;
+    let (state, effects) = deliver(state, id, system_failure());
+    assert!(next_summary_request(&effects).is_none());
+    assert_eq!(state.model_dispatch_halt_kind(), Some("system_failure"));
+    assert_eq!(state.article_model_requests_in_flight(), 0);
+    assert_eq!(state.briefing().pending_count(), 0);
+}
+
+#[test]
+fn success_resets_the_streak() {
+    let state = summary_sequence(
+        [
+            system_failure(),
+            system_failure(),
+            success_result("recovered"),
+            system_failure(),
+            rate_limited_result(),
+            system_failure(),
+            rate_limited_result(),
+        ],
+        8,
+    );
+    assert_eq!(state.model_dispatch_halt_kind(), None);
+    let id = state.pending_llm_request_ids().next().unwrap();
+    let state = deliver(state, id, system_failure()).0;
+    assert_eq!(state.model_dispatch_halt_kind(), Some("system_failure"));
+}
+
+#[test]
+fn validation_failure_neither_counts_nor_resets() {
+    let state = summary_sequence(
+        [
+            system_failure(),
+            system_failure(),
+            LlmResultKind::ValidationFailed {
+                reason: "invalid".into(),
+                raw_response: "{}".into(),
+            },
+        ],
+        4,
+    );
+    assert_eq!(state.model_dispatch_halt_kind(), None);
+    let id = state.pending_llm_request_ids().next().unwrap();
+    let state = deliver(state, id, system_failure()).0;
+    assert_eq!(state.model_dispatch_halt_kind(), Some("system_failure"));
+}
+
+#[test]
+fn streak_starts_at_zero_in_a_run_with_an_empty_article_set() {
+    for failure in [rate_limited_result(), system_failure()] {
+        let mut state = summary_sequence([failure.clone(), failure.clone()], 2);
+        assert!(state.run_progress().unwrap().is_terminal());
+        crate::update::test_support::arm_admitted(&mut state);
+        state.pipeline_admission.as_mut().unwrap().intake_open = true;
+        crate::update::waves::admit_triage(&mut state, Vec::new());
+        assert_eq!(state.article_model_requests_in_flight(), 0);
+        let request_id = state.alloc_triage_request_id();
+        state.set_triage_in_flight(request_id);
+        let (state, _) = crate::update(
+            state,
+            Msg::TriageArticlesLoaded {
+                request_id,
+                delta: harvester_engine::TriageArticleDelta::full_window(
+                    loaded_triage_articles(2),
+                    100_000,
+                ),
+            },
+        );
+        let id = state.pending_llm_request_ids().next().unwrap();
+        let state = deliver(state, id, failure).0;
+        assert_eq!(state.model_dispatch_halt_kind(), None);
+        assert_eq!(state.article_model_requests_in_flight(), 1);
+    }
+}
+
+#[test]
+fn system_failure_notice_excludes_the_provider_body() {
+    let failure = LlmResultKind::SystemFailure {
+        reason: crate::SystemFailureReason::Request {
+            kind: harvester_engine::llm::handle::SystemFailureKind::Http(503),
+            detail: "HTTP 503 error: <html>outage</html>".into(),
+        },
+    };
+    let state = summary_sequence([system_failure(), system_failure(), failure], 3);
+    let notice = state.run_failures().halt_notice.unwrap();
+    assert!(!notice.contains("outage"));
+    assert_eq!(
+        notice,
+        "AI requests stopped after repeated connection or system failures (HTTP 503). Start another run later to process the rest."
+    );
+    assert_eq!(
+        state
+            .run_completion_notice()
+            .unwrap()
+            .ai_stopped_message
+            .as_ref(),
+        Some(&notice)
+    );
+}
+
+#[test]
+fn system_failure_notice_says_start_another_run_later() {
+    let state = summary_sequence([system_failure(), system_failure(), system_failure()], 3);
+    let notice = "AI requests stopped after repeated connection or system failures (AI worker fault). Start another run later to process the rest.";
+    assert_eq!(state.run_failures().halt_notice.as_deref(), Some(notice));
+    assert_eq!(
+        state
+            .run_completion_notice()
+            .unwrap()
+            .ai_stopped_message
+            .as_deref(),
+        Some(notice)
+    );
+    let (state, _) = crate::update(
+        state,
+        Msg::PipelineRunRequested {
+            scope: crate::PipelineRunScope::Resume,
+        },
+    );
+    assert_eq!(state.model_dispatch_halt_kind(), None);
+}
+
+#[test]
+fn system_failure_halt_precedence() {
+    use crate::state::ModelDispatchHalt::*;
+    for other in [
+        AccessRefused("key".into()),
+        WorkerStopped,
+        RunQuota("budget".into()),
+        RateLimit("rate".into()),
+        ProviderCredits("credits".into()),
+    ] {
+        let system = SystemFailure("offline".into());
+        for system_first in [true, false] {
+            let mut state = AppState::new();
+            let (first, second) = if system_first {
+                (&system, &other)
+            } else {
+                (&other, &system)
+            };
+            state.halt_model_dispatch(first.clone());
+            state.halt_model_dispatch(second.clone());
+            let expected = if matches!(other, RateLimit(_) | ProviderCredits(_)) {
+                first
+            } else {
+                &other
+            };
+            assert_eq!(state.model_dispatch_halt(), Some(expected));
+        }
+    }
+}

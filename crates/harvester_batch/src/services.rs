@@ -28,6 +28,7 @@ pub struct HostServices {
     pub(crate) install_interrupt: Box<dyn FnOnce(InterruptHandler)>,
     pub(crate) route_effects: Box<EffectRouter>,
     pub(crate) on_morning_work_settled: Option<Box<dyn FnOnce()>>,
+    pub(crate) archive_clock: Option<fn() -> chrono::DateTime<chrono::Utc>>,
     pub(crate) dispatch_options: DispatchLoopOptions,
 }
 
@@ -74,8 +75,18 @@ impl HostServices {
             install_interrupt: Box::new(install_interrupt),
             route_effects: Box::new(EffectRunner::enqueue),
             on_morning_work_settled: None,
+            archive_clock: None,
             dispatch_options: DispatchLoopOptions::batch(),
         }
+    }
+
+    /// The contract host can fix the export instant independently of today's date.
+    /// Only one export is possible per fixed instant. Reusing the previous
+    /// rounded export bound panics because a fixed clock cannot advance.
+    #[doc(hidden)]
+    pub fn with_archive_clock(mut self, clock: fn() -> chrono::DateTime<chrono::Utc>) -> Self {
+        self.archive_clock = Some(clock);
+        self
     }
 
     pub fn with_watchdog_timeout(mut self, timeout: Duration) -> Self {

@@ -309,7 +309,19 @@ refusal, startup readiness and this run's processing failure, source registry
 failure, AI access refusal, AI unavailability, LLM quota, credit or rate-limit
 halt, then total failure of this run's source intake. A failed configuration
 reload or article-list load in any wave gives `saved_results_unavailable`.
-A stopped worker or other remaining AI unavailability gives `ai_unavailable`.
+A stopped worker, a system-failure halt or other remaining AI unavailability
+gives `ai_unavailable`. After the source check, a waiting article also gives
+`ai_unavailable` until the morning record can carry articles forward.
+
+The morning tracks system-only failures separately by archive URL. Success
+removes a wait. A content failure in either order makes the article an
+ordinary failure with all failed stages in pipeline order. For an unsettled
+in-window article, the reducer compares the fetch timestamp with the export
+request instant before rounding the archive bound. At seven days or more it
+names the failure as usual. A younger article waits, as does one without a
+usable fetch date. A wait currently blocks the entire morning so the next
+run can retry the same window.
+
 The gate blocks selection and omission recording before any publication write.
 A run that passes the gate uses the desktop
 archive's signal selection and request builder with summaries enabled. The
@@ -610,7 +622,7 @@ the closure as expected. A failed send answers only the unsent request.
 If that answer or a tracker fault is the last reply, the run can settle
 before channel closure. A typed reason immediately blocks further dispatch
 and publication for the run, preserving every other request owner. A task
-panic on a healthy worker fails only that request.
+panic on a healthy worker counts as one system failure.
 With no worker configured, I/O also reports the stop because no forwarder exists.
 The reducer disables AI until restart, retains usage and saved replies, then
 settles remaining owners through normal completion handling without saving
@@ -618,18 +630,29 @@ a result. The active run's worker halt outranks all halts except access refusal.
 Metadata reloads and new runs preserve the session's restart notice.
 
 A refused reservation follows the existing call-count refusal path (`SessionBudget`).
-Provider credit exhaustion, an access refusal (HTTP 401 or 403) and three
-consecutive requests that exhaust their rate-limit retries also halt dispatch.
-A recovered success resets that consecutive-failure counter. The next interactive
-triage start clears provider halts. Clearing a credit, rate-limit or access
-halt marks the inputs to the unfinished-work count as changed so the count
-can refresh. Starting a new run clears every halt.
+The engine treats HTTP 404, 408 and 5xx, network errors, timeouts, unreadable
+provider JSON, missing choices, configuration errors, missing prompts, template
+rendering errors, replay persistence failures and worker faults as system
+failures. The provider scrubs both unreadable replies and unusable message
+text. Unusable text, filtering, oversized input and validation failures are
+content failures. Other 4xx responses are also content failures except for
+access refusal (401 or 403) and rate or credit limits (429).
 
-The first access refusal for a request that belongs to an article takes
-precedence over any earlier credit, rate-limit or run-quota halt. No later
-result can replace that refusal. A run quota still takes precedence over
-credit and rate-limit halts. Pending work fails without a saved result, so
-the next run can retry it. In-flight requests can finish.
+Two independent counters track article requests ending in a system failure
+or exhausted rate-limit retries. Both start at zero when a run is created,
+including runs with no initial articles. Only an article success resets them
+during the run. Content failures leave both unchanged. Three failures of
+either kind halt new dispatch. A failed send or terminal worker fault also
+halts immediately, even before the stop announcement.
+The desktop and plain batch name the last system failure with a short label
+such as `HTTP 503`. Provider bodies stay out of the halt and its notice.
+
+Access refusal outranks worker loss, which outranks a run quota. A run quota
+outranks provider credit exhaustion, repeated rate limits and repeated system
+failures. Among those three the first halt stands. A new run clears the halt.
+The next interactive triage start clears provider halts. Clearing a halt
+refreshes the unfinished-work count. Pending work fails without a saved
+result, so the next run can retry it. In-flight requests can finish.
 The access-refusal notice asks the user to check the API key and start another run.
 If the worker also stopped, the desktop and plain batch instead advise restarting Harvester.
 A run that settles while halted carries the halt's

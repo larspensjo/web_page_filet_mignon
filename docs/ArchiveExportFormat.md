@@ -415,7 +415,7 @@ reason takes precedence.
 | --- | --- | --- |
 | 0 | `exported` | Archive published. After a failed completion save, the next run reconciles the publication if it can read the saved intent. |
 | 10 | `nothing_new` | The selection was empty or no selected document survived preparation. The target, sidecar and desktop checkpoint stay in place. The per-target record marks any reported articles as left out. |
-| 20 | `cycle_failed` | A run-level failure held back publication. The ordered gate checks `interrupted`, `runtime_state_unreadable`, `result_store_unavailable`, `saved_results_unavailable`, `source_registry_unreadable`, `ai_access_refused`, `ai_unavailable`, `quota_halted`, then `total_failure` of source polls. |
+| 20 | `cycle_failed` | A run-level failure held back publication. The ordered gate checks `interrupted`, `runtime_state_unreadable`, `result_store_unavailable`, `saved_results_unavailable`, `source_registry_unreadable`, `ai_access_refused`, `ai_unavailable`, `quota_halted`, then `total_failure` of source polls. A final temporary check reports `ai_unavailable` for any waiting article. |
 | 21 | `export_failed` | The new archive was not published. A failed intent save reports `record_not_saved`. |
 | 22 | `locked` | Another host holds the output folder lock. |
 | 23 | `update_failed` | The morning launcher could not prepare the checkout. Reasons include `no_morning_branch`, `morning_not_on_main`, `clone_failed`, `checkout_foreign`, `checkout_dirty`, `checkout_diverged`, and `fast_forward_failed`. |
@@ -425,9 +425,23 @@ reason takes precedence.
 A failed processing configuration reload or article-list load in any wave
 gives `saved_results_unavailable` at the readiness check. A stopped AI worker
 or other AI unavailability that passes the earlier checks gives `ai_unavailable`.
+This includes a halt after three article requests end in connection or
+system failures without an intervening success. Content failures neither
+count toward that limit nor reset it.
+
+Until the record can carry waiting articles forward, even one waiting article
+blocks an otherwise publishable morning with `cycle_failed` and `ai_unavailable`.
+If multiple stages are waiting for one URL, a successful retry clears only
+the stage that succeeded. An unsettled article with only system failures waits for its first seven days
+from fetch, measured at the export request. Missing or invalid fetch dates
+count as newly fetched. The run leaves the window unchanged and records no
+omissions. At seven days or later an isolated system failure is named
+`failed:<stages>` like a content failure. A content failure in the same run
+also makes the article an ordinary failure.
+
 If outstanding model requests receive neither a completion nor a usage update
 for 15 minutes, processing ends with `cycle_stalled` before publication.
-All three failures leave `left_out` empty and preserve the archive, sidecar,
+These failures leave `left_out` empty and preserve the archive, sidecar,
 record and checkpoint as they stood after startup reconciliation.
 
 A missing or unreadable source list yields `source_registry_unreadable`.
@@ -438,10 +452,10 @@ articles already in the corpus.
 
 When the gate reaches the model halt check, a refused AI key (HTTP 401 or
 403) gives `ai_access_refused` even if a run quota, provider credit limit
-or rate limit halted dispatch first. The gate leaves the target, processed
+or repeated rate-limit or system failures halted dispatch first. The gate leaves the target, processed
 sidecar, portfolio record and checkpoint as they stood after startup
 reconciliation. It records no omissions. A later run can retry the unfinished
-articles. Isolated article failures, including validation failures, still
+articles. Article content failures, including validation failures, still
 appear in `left_out`.
 
 A failed checkpoint load at startup reports `record_unreadable`. A failed

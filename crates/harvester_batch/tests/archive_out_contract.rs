@@ -1096,9 +1096,47 @@ fn isolated_http_400_leaves_out_only_the_failed_article() {
 }
 
 #[test]
-fn isolated_http_501_leaves_out_only_the_failed_article() {
-    // 501 reaches the reducer after a single response, without transient retries.
-    assert_isolated_http_failure("triage-http-501");
+fn isolated_http_501_holds_the_morning_back() {
+    assert_outage_retry("triage-http-501", 2);
+}
+
+#[test]
+fn three_http_503_failures_halt_and_retry_the_next_morning() {
+    assert_outage_retry("http-503", 3);
+}
+
+fn assert_outage_retry(mode: &str, count: usize) {
+    let fixture = Fixture::with_outage_articles(count);
+    let until = "2026-09-19T00:00:00Z";
+    fixture.seed_target(SINCE, until);
+    fixture.seed_record(until);
+    fixture.confirm(until);
+    fixture
+        .run("interrupt-before")
+        .result(20, "cycle_failed", Some("interrupted"));
+    let files = [&fixture.target, &fixture.sidecar(), &fixture.checkpoint];
+    let before = files.map(|path| fs::read(path).unwrap());
+    let run = fixture.run(mode);
+    let failed = run.result(20, "cycle_failed", Some("ai_unavailable"));
+    assert_eq!(failed["left_out"], serde_json::json!([]));
+    assert_eq!(files.map(|path| fs::read(path).unwrap()), before);
+    assert!(fixture.kept().is_empty());
+    assert_eq!(
+        fixture
+            .log()
+            .contains(r#"article dispatch halted kind="system_failure""#),
+        count == 3,
+        "{}",
+        fixture.log()
+    );
+    let retry = fixture.run("outage-retry").result(0, "exported", None);
+    assert_eq!(retry["articles"], count);
+    assert_eq!(retry["left_out"], serde_json::json!([]));
+    for i in 0..count {
+        assert!(fixture
+            .archive()
+            .contains(&format!("https://carry-over.synthetic/article-{i}")));
+    }
 }
 
 fn assert_isolated_http_failure(mode: &str) {

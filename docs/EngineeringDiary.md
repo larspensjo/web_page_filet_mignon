@@ -3206,3 +3206,11 @@ Change: Drain worker replies before settling unanswered requests, preserve charg
 Lessons Learned: A failed send says nothing about replies still in transit. A successful startup check says nothing about later article loads.
 Prevention: Exercise queued successes, panic accounting, tracker poisoning and both processing failures. Compare publication files byte for byte and retry the same article on a healthy run.
 Refs: crates/harvester_engine/src/llm/handle.rs, worker_death_is_announced_after_queued_replies, worker_dies_mid_run_and_next_run_exports_carried_article, processing_start_failure_records_nothing
+
+## 2026-12-22 - Keep connection failures out of permanent morning omissions
+Type: Bug Fix
+Context: A temporary provider outage could permanently exclude every affected article, even after service recovered.
+Change: Classify failures before reducing replies. Stop new requests on the third system failure without a success and show only a short cause label. Hold an otherwise publishable morning while any stage of an article is waiting during its first week.
+Lessons Learned: Triage startup can be skipped. Reset both failure counters at run creation. Rounding the export bound can age an article past a week early, so use the request instant.
+Prevention: Test both sides of the seven-day cutoff, partial stage recovery, an empty first wave and healthy retries after isolated HTTP 501 and repeated HTTP 503 failures. Compare archive, sidecar and checkpoint bytes across each failure. Check notices for provider bodies and test key scrubbing through `complete()` with a malformed HTTP 200 reply.
+Refs: crates/harvester_core/src/update/morning.rs, failure_cause_table, isolated_http_501_holds_the_morning_back, three_http_503_failures_halt_and_retry_the_next_morning

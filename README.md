@@ -131,6 +131,15 @@ It publishes nothing and records no new omissions. Check the key and start
 another run to retry unfinished articles. A quota, provider-credit, or repeated rate-limit halt
 gives `cycle_failed` with reason `quota_halted`.
 
+Three connection or system failures without a successful article request
+stop new AI requests for the run. The morning reports `cycle_failed` (exit 20)
+with `ai_unavailable`. Try another run later. For now, even one article
+waiting on a system failure holds back the whole morning so the next run
+can retry the same window. No archive is published and no omissions are
+recorded. After seven days from fetch, an isolated system failure is named
+in `left_out`. A missing or unreadable fetch date keeps the article waiting.
+Content failures such as validation errors still appear in `left_out`.
+
 If the AI worker stops, the morning run reports `cycle_failed` (exit 20) with
 `ai_unavailable`. Restart Harvester to restore AI. If processing cannot load
 its configuration or article list, even partway through a run, the reason is

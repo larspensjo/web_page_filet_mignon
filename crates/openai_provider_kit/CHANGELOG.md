@@ -4,6 +4,14 @@ All notable changes to `openai_provider_kit` will be documented in this file.
 
 The format follows Keep a Changelog-style sections, and this crate uses semantic versioning once it is published outside the Harvester workspace.
 
+## 0.6.0 - 2026-12-22
+
+### Changed
+
+- **Breaking**. Exhaustive matches on `LlmError` must handle the new `UnreadableReply` variant.
+  Chat completion envelope parse failures and replies with no choices now return
+  `UnreadableReply` instead of `InvalidResponse`. Unusable message text still returns `InvalidResponse`.
+
 ## 0.5.0 - 2026-10-12
 
 ### Added

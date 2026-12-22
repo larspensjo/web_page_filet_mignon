@@ -102,7 +102,7 @@ impl AppState {
             (Some(AccessRefused(_)), _) => false,
             (Some(WorkerStopped), WorkerStopped) => false,
             (_, AccessRefused(_) | WorkerStopped) => true,
-            (Some(ProviderCredits(_) | RateLimit(_)), RunQuota(_)) => true,
+            (Some(ProviderCredits(_) | RateLimit(_) | SystemFailure(_)), RunQuota(_)) => true,
             _ => false,
         };
         if replace {
@@ -145,6 +145,9 @@ impl AppState {
             ),
             ModelDispatchHalt::AccessRefused(_) =>
                 "The AI provider refused the API key. Check the key, then start another run.".into(),
+            ModelDispatchHalt::SystemFailure(reason) => format!(
+                "AI requests stopped after repeated connection or system failures ({reason}). Start another run later to process the rest."
+            ),
             ModelDispatchHalt::RateLimit(reason) => format!(
                 "AI requests stopped after repeated rate limits ({reason}). Start another run later to process the rest."
             ),
@@ -261,6 +264,7 @@ pub(crate) enum ModelDispatchHalt {
     AccessRefused(String),
     ProviderCredits(String),
     RateLimit(String),
+    SystemFailure(String),
     WorkerStopped,
 }
 
@@ -271,6 +275,7 @@ impl ModelDispatchHalt {
             Self::RunQuota(reason)
             | Self::AccessRefused(reason)
             | Self::ProviderCredits(reason)
+            | Self::SystemFailure(reason)
             | Self::RateLimit(reason) => reason,
         }
     }
@@ -282,6 +287,7 @@ impl ModelDispatchHalt {
             Self::AccessRefused(_) => crate::morning_archive::AI_ACCESS_REFUSED,
             Self::ProviderCredits(_) => "provider_credits",
             Self::RateLimit(_) => "rate_limit",
+            Self::SystemFailure(_) => "system_failure",
         }
     }
 }

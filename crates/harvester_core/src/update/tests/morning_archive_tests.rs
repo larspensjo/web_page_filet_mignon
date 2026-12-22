@@ -3055,3 +3055,115 @@ fn morning_gate_orders_ai_unavailable_and_emits_no_effects() {
     );
     assert_cycle_failed(state, R::AiUnavailable);
 }
+
+fn worker_fault() -> crate::LlmResultKind {
+    crate::LlmResultKind::SystemFailure {
+        reason: crate::SystemFailureReason::WorkerFault { stopping: false },
+    }
+}
+
+#[test]
+fn system_failed_article_waits() {
+    for fetched in [Some(DATE), None, Some("unknown")] {
+        let mut fixture = Fixture::new(&[("retry", Some(5), false, None)]);
+        fixture.articles[0].fetched_utc = fetched.map(str::to_owned);
+        let state = fail_article(
+            normal(&fixture),
+            &fixture.articles[0],
+            FailedStage::Summary,
+            worker_fault(),
+        );
+        let (state, effects) = request(state, date("2026-10-10T08:59:59.999Z"));
+        assert!(
+            effects.is_empty(),
+            "a waiting article must block every write"
+        );
+        assert_outcome(
+            &state,
+            BatchArchiveStatus::CycleFailed,
+            Some(BatchArchiveReason::AiUnavailable),
+        );
+        assert!(state.batch_archive_outcome().unwrap().left_out.is_empty());
+    }
+}
+
+#[test]
+fn success_clears_only_the_recovered_waiting_stage() {
+    let fixture = Fixture::new(&[("retry", Some(5), false, None)]);
+    let url = &fixture.articles[0].url;
+    let success = crate::LlmResultKind::Success {
+        output_json: "{}".into(),
+        input_tokens: 10,
+        output_tokens: 5,
+        prompt_version: 1,
+        resolved_model: "test-model".into(),
+    };
+    for recover_scoring in [false, true] {
+        let mut state = normal(&fixture);
+        let morning = state.morning_archive.as_mut().unwrap();
+        for stage in [FailedStage::Summary, FailedStage::Scoring] {
+            morning.note_result(url, stage, &worker_fault(), true);
+        }
+        morning.note_result(url, FailedStage::Summary, &success, false);
+        if recover_scoring {
+            morning.note_result(url, FailedStage::Scoring, &success, false);
+        }
+        let (state, effects) = request(state, now());
+        if recover_scoring {
+            let (state, _) = acknowledge(state, &effects);
+            assert_outcome(&state, BatchArchiveStatus::NothingNew, None);
+        } else {
+            assert!(effects.is_empty());
+            assert_outcome(
+                &state,
+                BatchArchiveStatus::CycleFailed,
+                Some(BatchArchiveReason::AiUnavailable),
+            );
+        }
+    }
+}
+
+#[test]
+fn week_old_system_failed_article_is_named() {
+    let fixture = Fixture::new(&[("retry", Some(5), false, None)]);
+    let state = fail_article(
+        normal(&fixture),
+        &fixture.articles[0],
+        FailedStage::Summary,
+        worker_fault(),
+    );
+    let (state, save) = request(state, date("2026-10-10T09:00:00Z"));
+    let (state, _) = acknowledge(state, &save);
+    assert_outcome(&state, BatchArchiveStatus::NothingNew, None);
+    assert_eq!(
+        state.batch_archive_outcome().unwrap().left_out[0].reason,
+        "failed:summary"
+    );
+}
+
+#[test]
+fn content_failure_overrides_waiting_in_either_order() {
+    for first in [true, false] {
+        let fixture = Fixture::new(&[("retry", Some(5), false, None)]);
+        let mut state = normal(&fixture);
+        for (stage, system) in [
+            (FailedStage::Summary, first),
+            (FailedStage::Scoring, !first),
+        ] {
+            let result = if system {
+                worker_fault()
+            } else {
+                crate::LlmResultKind::Failed {
+                    reason: "content".into(),
+                }
+            };
+            state = fail_article(state, &fixture.articles[0], stage, result);
+        }
+        let (state, save) = request(state, now());
+        let (state, _) = acknowledge(state, &save);
+        assert_eq!(
+            state.batch_archive_outcome().unwrap().left_out[0].reason,
+            "failed:summary+scoring"
+        );
+    }
+}

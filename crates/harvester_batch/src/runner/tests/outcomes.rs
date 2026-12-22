@@ -336,24 +336,7 @@ fn provider_halts_without_new_success_exit_1_and_print_safe_notices() {
         (1, LlmResultKind::AccessRefused { reason: "raw provider error: sk-fake-secret".into() },
             "The AI provider refused the API key. Check the key, then start another run."),
     ] {
-        let (state, effects) = begin_processing(AppState::new());
-        let (state, _) = update(state, Msg::AllSourcesPollEnded);
-        let (state, _) = harvester_core::fixture_support::complete_processing_configuration(
-            state, effects, 100_000,
-        );
-        let request_id = state.triage_in_flight_request_id().unwrap();
-        let (mut state, _) = update(state, Msg::TriageArticlesLoaded {
-            request_id,
-            delta: harvester_engine::TriageArticleDelta::full_window(
-                (0..count).map(test_loaded_article).collect(), 100_000,
-            ),
-        });
-        for _ in 0..count {
-            let request_id = state.pending_llm_request_ids().next().unwrap();
-            state = update(state, Msg::LlmCompleted {
-                request_id, result: failure.clone(), metadata: None,
-            }).0;
-        }
+        let state = complete_failed_triage(count, failure);
         let (exit, text) = result(state);
         assert_eq!(exit, 1, "{text}");
         assert!(text.lines().any(|line| line == notice), "{text}");
@@ -459,4 +442,49 @@ fn silent_model_requests_stall_after_15_minutes() {
         );
         assert!(String::from(error).contains("No model reply for 15 minutes"));
     }
+}
+
+#[test]
+fn system_failure_halt_plain_run_names_the_halt() {
+    let count = 3;
+    let failure = LlmResultKind::SystemFailure {
+        reason: harvester_core::SystemFailureReason::WorkerFault { stopping: false },
+    };
+    let notice = "AI requests stopped after repeated connection or system failures (AI worker fault). Start another run later to process the rest.";
+    let state = complete_failed_triage(count, failure);
+    assert_eq!(state.run_failures().halt_notice.as_deref(), Some(notice));
+    let (exit, text) = result(state);
+    assert_eq!(exit, 1, "{text}");
+    assert!(text.lines().any(|line| line == notice), "{text}");
+}
+
+fn complete_failed_triage(count: usize, failure: LlmResultKind) -> AppState {
+    let (state, effects) = begin_processing(AppState::new());
+    let (state, _) = update(state, Msg::AllSourcesPollEnded);
+    let (state, _) =
+        harvester_core::fixture_support::complete_processing_configuration(state, effects, 100_000);
+    let request_id = state.triage_in_flight_request_id().unwrap();
+    let (mut state, _) = update(
+        state,
+        Msg::TriageArticlesLoaded {
+            request_id,
+            delta: harvester_engine::TriageArticleDelta::full_window(
+                (0..count).map(test_loaded_article).collect(),
+                100_000,
+            ),
+        },
+    );
+    for _ in 0..count {
+        let request_id = state.pending_llm_request_ids().next().unwrap();
+        state = update(
+            state,
+            Msg::LlmCompleted {
+                request_id,
+                result: failure.clone(),
+                metadata: None,
+            },
+        )
+        .0;
+    }
+    state
 }

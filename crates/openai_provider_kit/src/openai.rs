@@ -132,16 +132,28 @@ impl OpenAiProvider {
         })
     }
 
+    fn scrub_reply_error(error: LlmError, api_key: &str) -> LlmError {
+        match error {
+            LlmError::UnreadableReply { detail } => LlmError::UnreadableReply {
+                detail: scrub_echo(detail, api_key),
+            },
+            LlmError::InvalidResponse { detail } => LlmError::InvalidResponse {
+                detail: scrub_echo(detail, api_key),
+            },
+            other => other,
+        }
+    }
+
     fn parse_response_body(bytes: &[u8]) -> Result<LlmResponse, LlmError> {
         let parsed: OpenAiChatResponse =
-            serde_json::from_slice(bytes).map_err(|err| LlmError::InvalidResponse {
+            serde_json::from_slice(bytes).map_err(|err| LlmError::UnreadableReply {
                 detail: format!("response parse failure: {err}"),
             })?;
 
         let choice = parsed
             .choices
             .first()
-            .ok_or_else(|| LlmError::InvalidResponse {
+            .ok_or_else(|| LlmError::UnreadableReply {
                 detail: "response missing choices".to_string(),
             })?;
 
@@ -232,12 +244,7 @@ impl LlmProvider for OpenAiProvider {
             .map_err(|err| Self::map_reqwest_error(err, &self.api_key))?;
         Self::parse_response_body(&bytes)
             .map(|response| response.with_rate_limit_headroom(headroom))
-            .map_err(|error| match error {
-                LlmError::InvalidResponse { detail } => LlmError::InvalidResponse {
-                    detail: scrub_echo(detail, &self.api_key),
-                },
-                other => other,
-            })
+            .map_err(|error| Self::scrub_reply_error(error, &self.api_key))
     }
 
     fn provider_name(&self) -> &str {
@@ -946,10 +953,47 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_reply_body_is_distinct_from_unusable_text() {
+        for bytes in [
+            b"not JSON".as_slice(),
+            br#"{"model":"model","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":0}}"#,
+        ] {
+            let error = OpenAiProvider::parse_response_body(bytes).unwrap_err();
+            assert!(matches!(error, LlmError::UnreadableReply { .. }));
+            assert!(!error.is_retryable());
+        }
+        let body = br#"{
+            "model":"model",
+            "choices":[{"message":{"content":""},"finish_reason":"length"}],
+            "usage":{"prompt_tokens":1,"completion_tokens":0}
+        }"#;
+        let error = OpenAiProvider::parse_response_body(body).unwrap_err();
+        assert!(matches!(error, LlmError::InvalidResponse { .. }));
+        assert!(!error.is_retryable());
+    }
+
+    #[test]
+    fn both_reply_errors_scrub_the_key() {
+        let marker = "synthetic-echo-marker";
+        for error in [
+            LlmError::UnreadableReply {
+                detail: marker.into(),
+            },
+            LlmError::InvalidResponse {
+                detail: marker.into(),
+            },
+        ] {
+            let error = OpenAiProvider::scrub_reply_error(error, marker);
+            assert!(!error.to_string().contains(marker));
+            assert!(error.to_string().contains("<redacted>"));
+        }
+    }
+
+    #[test]
     fn malformed_response_body_produces_invalid_response() {
         let err = OpenAiProvider::parse_response_body(b"not json").unwrap_err();
         assert!(
-            matches!(err, LlmError::InvalidResponse { detail } if detail.contains("response parse failure"))
+            matches!(err, LlmError::UnreadableReply { detail } if detail.contains("response parse failure"))
         );
     }
 

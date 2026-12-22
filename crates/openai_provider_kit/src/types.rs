@@ -256,6 +256,9 @@ pub enum LlmError {
     #[error("authentication failed")]
     AuthenticationFailed,
 
+    #[error("unreadable provider reply: {detail}")]
+    UnreadableReply { detail: String },
+
     #[error("invalid response: {detail}")]
     InvalidResponse { detail: String },
 
@@ -280,7 +283,7 @@ impl LlmError {
     ///
     /// Retryable: `Timeout`, `Network`, and `Http` with status 500/502/503/504.
     /// Non-retryable: `AuthenticationFailed`, `RateLimited`, `QuotaExhausted`,
-    /// `Configuration`, `InvalidResponse`, `ContentFiltered`.
+    /// `Configuration`, `UnreadableReply`, `InvalidResponse`, `ContentFiltered`.
     pub fn is_retryable(&self) -> bool {
         match self {
             LlmError::Timeout | LlmError::Network { .. } => true,
@@ -289,6 +292,7 @@ impl LlmError {
             }
             LlmError::RateLimited { .. }
             | LlmError::AuthenticationFailed
+            | LlmError::UnreadableReply { .. }
             | LlmError::InvalidResponse { .. }
             | LlmError::QuotaExhausted { .. }
             | LlmError::Configuration { .. }

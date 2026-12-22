@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
+use harvester_engine::llm::handle::SystemFailureKind;
 use harvester_engine::llm::prompt::{PromptId, PromptVersion};
 use harvester_engine::llm::run_metadata::LlmRunMetadata;
 use harvester_engine::llm::QuotaOrigin;
@@ -454,17 +455,32 @@ pub enum LlmResultKind {
 /// Distinguish that from a task fault on a worker still taking requests.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SystemFailureReason {
-    WorkerFault { stopping: bool },
+    Request {
+        kind: SystemFailureKind,
+        detail: String,
+    },
+    WorkerFault {
+        stopping: bool,
+    },
     WorkerUnavailable,
     WorkerStopped(String),
 }
 
 impl SystemFailureReason {
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::Request { kind, .. } => kind.to_string(),
+            Self::WorkerFault { .. } => SystemFailureKind::WorkerFault.to_string(),
+            Self::WorkerUnavailable => "AI worker unavailable".into(),
+            Self::WorkerStopped(_) => "AI worker stopped".into(),
+        }
+    }
+
     pub(crate) fn message(&self) -> &str {
         match self {
             Self::WorkerFault { .. } => "AI worker fault",
             Self::WorkerUnavailable => "AI worker unavailable",
-            Self::WorkerStopped(reason) => reason,
+            Self::Request { detail, .. } | Self::WorkerStopped(detail) => detail,
         }
     }
 }

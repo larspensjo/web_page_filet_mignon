@@ -1,6 +1,6 @@
 # Plan: long URLs, run-level AI failures and plain-batch outcomes (source review finding 9 and the FalseSuccess follow-ups)
 
-**Status: revision 2, reviewed draft (2026-12-20). Phase 1 fully green and committed (2026-12-20). Phase 2 fully green and committed (2026-12-21). Phase 3 fully green and committed (2026-12-22). Decisions 1 and 2 settled
+**Status: revision 2, reviewed draft (2026-12-20). Phase 1 fully green and committed (2026-12-20). Phase 2 fully green and committed (2026-12-21). Phase 3 fully green and committed (2026-12-22). Phase 4 fully green and committed (2026-12-22). Decisions 1 and 2 settled
 (delegated by Lars to Claude, 2026-12-20); decision 3 (Decision Log texts) is approved phase by
 phase when each phase starts.** Written from `main` at `1aa8c36`. Sources: `docs/SourceReview.md`
 finding 9 (12 December, `3b6f79b`), the "Out of scope" list of `docs/plans/Plan.FalseSuccess.md`,
@@ -575,7 +575,7 @@ with their failed stages.
 
 ### Entry for Phase 4
 
-> **2026-12-2x - Connection or system failures never leave an article out for its first week**
+> **2026-12-22 - Connection or system failures never leave an article out for its first week**
 > Decision: An article whose AI request failed because of the connection or the system, not its own content, shall not be left out until seven days after it was fetched; it waits for a later run. After three such failures in a row with no success in between, a run shall stop sending AI requests and count as failed as a whole; a morning run in that state shall publish nothing and record no article as left out. An article still failing this way seven days after it was fetched, or failing because of its own content, is left out and named like any failed article. Never leave an article out because of a connection or system failure in its first seven days.
 > Context: During an outage every article failed one by one and stayed out of the morning feed for good. Lars decided on 2026-12-20 that such failures wait for the next run, and delegated the limit, which became a week: real outages pass within a day or two, and an article still failing after a week is probably at fault itself.
 > Consequences: Refines 2026-11-27 "Failed articles never hold back the morning archive" and 2026-12-18 "A refused AI key fails the run as a whole"; neither is edited.
@@ -844,6 +844,34 @@ External testing recommended: after the Orchestrator advances the morning branch
 Phase 5, see the release note), Lars can read the next mornings' result lines; a real outage
 cannot be produced by agents.
 
+**2026-12-22 implementation note.** The third article-owned system failure
+without a success stops new dispatch. Terminal worker failures still stop it
+immediately. The halt notice uses a short cause label such as `HTTP 503` and
+excludes provider bodies. Success clears only the recovered waiting stage.
+The export request supplies the seven-day cutoff. Until Phase 5
+can carry waiting articles forward, even one waiting article blocks publication
+and omission recording. Both outage contracts verify a healthy retry. All five
+planned faults and a review fault bypassing unreadable-reply key scrubbing
+in `complete()` were caught and reverted. The seven timing tests remain for
+the quiet window. **Advance the morning branch past Phase 4 only together
+with Phase 5 unless Lars says otherwise.**
+
+**2026-12-22 verification note.** Implemented by Codex GPT-6.3-Astra; reviewed by a separate Claude
+Opus 5.5 agent: approve after fixes. It traced the first-week rule on every path (isolated and
+multi-stage failures, mixed with content failures in either order, streak, interrupt, quota halt,
+stopped worker, processing failure, missing or invalid fetch dates) and agreed with Codex's streak
+and cutoff choices. Should-fix, applied by Codex: the halt notice carried the raw provider body (now
+a short cause label); key scrubbing of the new reply error is now tested through `complete()`; the
+provider kit is 0.6.0 with a changelog entry. Nits applied: success clears only the recovered stage;
+a fixed archive clock fails fast on a repeated export bound; the scoring system-failure log line is
+back. Three edge cases went to "Unknowns". On the final tree, run by the primary: `cargo test
+--workspace` without the seven timing tests, 1,886 passed, 0 failed, 1 ignored; both clippy checks
+(incl. `-p harvester_ui`), `cargo fmt --check` and `git diff --check` clean. Timing tests, run once
+when the machine had been quiet for a minute (10:27:36, CPU 2 %): `cargo test -p harvester_ui_bridge`
+10:27-10:28, all six `host_drain_cost` tests and
+`driver_flushes_the_trailing_snapshot_without_another_message` passed; no budget changed, no rerun.
+Desktop IPC schema stays 22, so no IPC probe. **Phase 4 is fully green.**
+
 ### Phase 5: a waiting article goes into a later morning archive (WA1-WA8)
 
 Tests:
@@ -904,6 +932,9 @@ archive document older than `window_since_utc` before the morning branch takes t
 
 ## Unknowns (stated, not resolved here)
 
+- The practically unreachable "Request serialization failed" path in `openai.rs` remains `InvalidResponse` and counts as content even though the fault is ours.
+- A key with an invalid header character maps to `Network`. Three failures safely hold the morning back but report `ai_unavailable` instead of `ai_access_refused`.
+- SF1 treats `TemplateRenderFailed` and `PersistenceFailed` as system failures. Either could affect just one article and hold mornings back for up to seven days under SF8, another reason to release Phases 4 and 5 together.
 - On desktop, an interactive triage halt after settlement would appear in the settled run's failure view. Phase 3 should account for this when adding its session-level worker fact.
 - How AI_portfolio shows an unfamiliar reason (`ai_unavailable`) and whether it checks that
   documents fall inside the archive window (Phase 5). AI_portfolio is outside this repository and

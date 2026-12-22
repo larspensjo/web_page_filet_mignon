@@ -123,6 +123,7 @@ pub(super) fn begin_run_if_needed(state: &mut AppState) {
     if let Some(morning) = state.morning_archive.as_mut() {
         morning.start_run();
     }
+    state.reset_model_failure_streaks();
     state.reset_effective_llm_cap();
     let signal = state.signal_candidate();
     let progress = RunProgress::new(

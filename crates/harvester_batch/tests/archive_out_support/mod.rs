@@ -93,6 +93,25 @@ impl Fixture {
         fixture
     }
 
+    pub fn with_outage_articles(count: usize) -> Self {
+        let fixture = Self::empty();
+        let mut jobs = Vec::new();
+        for i in 0..count {
+            let url = format!("https://carry-over.synthetic/article-{i}");
+            let article = include_str!("../fixtures/carry_over/article-1.md")
+                .replace("article-1", &format!("article-{i}"))
+                .replace("article 1", &format!("article {i}"));
+            fs::write(fixture.output.join(format!("article-{i}.md")), article).unwrap();
+            jobs.push(format!(r#"(url: "{url}", tokens: Some(417), bytes: None, fetched_utc: Some("2026-09-20T09:15:00Z"))"#));
+        }
+        fs::write(
+            fixture.output.join(".harvester_state.ron"),
+            format!("(completed: [{}])", jobs.join(",")),
+        )
+        .unwrap();
+        fixture
+    }
+
     pub fn with_untitled_article(survivor: bool) -> Self {
         let fixture = if survivor {
             Self::with_two_articles()
@@ -507,6 +526,10 @@ impl ContractFixture for HostServices {
         let router_reply = Arc::clone(&failing_record_reply);
         let settled_refusal = Arc::new(Mutex::new(None));
         let on_work_settled = Arc::clone(&settled_refusal);
+        let fixed_export = matches!(
+            mode.as_str(),
+            "http-503" | "triage-http-501" | "outage-retry"
+        );
         let services = HostServices::with_adapters(
             move || canned_keys(&key_mode),
             move |paths, args, tx, _keys, defaults, writers| {
@@ -574,6 +597,7 @@ impl ContractFixture for HostServices {
                     quota_halt: mode == "quota-halt",
                     cross_budget_on_scoring: mode == "cross-budget",
                     refuse_key: mode == "refused-key",
+                    outage: mode == "http-503",
                     invalid_triage: mode == "invalid-triage",
                     article_one_http_error: match mode.as_str() {
                         "triage-http-400" => Some(400),
@@ -718,6 +742,11 @@ impl ContractFixture for HostServices {
             },
             move |handler| *install_interrupt.lock().unwrap() = Some(handler),
         );
+        let services = if fixed_export {
+            services.with_archive_clock(|| "2026-09-21T12:00:00Z".parse().unwrap())
+        } else {
+            services
+        };
         services
             .with_watchdog_timeout(WATCHDOG_TIMEOUT)
             .with_morning_work_settled(move || {
@@ -896,6 +925,7 @@ struct ContractProvider {
     quota_halt: bool,
     cross_budget_on_scoring: bool,
     refuse_key: bool,
+    outage: bool,
     invalid_triage: bool,
     article_one_http_error: Option<u16>,
 }
@@ -903,6 +933,12 @@ struct ContractProvider {
 #[async_trait::async_trait]
 impl LlmProvider for ContractProvider {
     async fn complete(&self, request: &LlmRequest) -> Result<LlmResponse, LlmError> {
+        if self.outage {
+            return Err(LlmError::Http {
+                status: 503,
+                body: "outage".into(),
+            });
+        }
         if self.refuse_key {
             return Err(LlmError::AuthenticationFailed);
         }

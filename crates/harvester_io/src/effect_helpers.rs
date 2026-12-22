@@ -4,7 +4,8 @@ use std::sync::mpsc;
 use std::{error::Error as StdError, fmt};
 
 use engine_logging::{engine_info, engine_warn};
-use harvester_core::{LlmQuotaUsage, LlmResultKind, Msg, Stage};
+use harvester_core::{LlmQuotaUsage, LlmResultKind, Msg, Stage, SystemFailureReason};
+use harvester_engine::llm::handle::FailureCause;
 use harvester_engine::llm::prompt::PromptId;
 use harvester_engine::llm::{LlmCompletionError, LlmError, LlmEvent, LlmRunMetadata};
 use harvester_engine::{
@@ -306,52 +307,32 @@ pub fn map_llm_event(event: LlmEvent) -> Msg {
                     },
                     failure_metadata.map(LlmRunMetadata::from),
                 ),
-                Err(LlmCompletionError::ProviderError {
-                    error: LlmError::RateLimited { retry_after_secs },
-                    failure_metadata,
-                }) => (
-                    LlmResultKind::RateLimited {
-                        reason: match retry_after_secs {
-                            Some(secs) => format!("provider rate limited; retry after {secs}s"),
-                            None => "provider rate limited".to_string(),
-                        },
-                    },
-                    failure_metadata.map(LlmRunMetadata::from),
-                ),
-                Err(LlmCompletionError::ProviderError {
-                    error,
-                    failure_metadata,
-                }) => {
-                    let reason = error.to_string();
-                    let kind = match error {
-                        LlmError::AuthenticationFailed | LlmError::Http { status: 403, .. } => {
-                            LlmResultKind::AccessRefused { reason }
-                        }
-                        _ => LlmResultKind::Failed { reason },
-                    };
-                    (kind, failure_metadata.map(LlmRunMetadata::from))
-                }
-                Err(LlmCompletionError::PersistenceFailed {
-                    detail,
-                    failure_metadata,
-                }) => (
-                    LlmResultKind::Failed {
-                        reason: format!("replay persistence failed: {}", detail),
-                    },
-                    failure_metadata.map(LlmRunMetadata::from),
-                ),
                 Err(LlmCompletionError::WorkerFault { stopping }) => (
                     LlmResultKind::SystemFailure {
-                        reason: harvester_core::SystemFailureReason::WorkerFault { stopping },
+                        reason: SystemFailureReason::WorkerFault { stopping },
                     },
                     None,
                 ),
-                Err(error) => (
-                    LlmResultKind::Failed {
-                        reason: llm_error_reason(error),
-                    },
-                    None,
-                ),
+                Err(error) => {
+                    let cause = error.failure_cause();
+                    let (reason, metadata) = llm_error_detail(error);
+                    let kind = match cause {
+                        FailureCause::System(kind) => LlmResultKind::SystemFailure {
+                            reason: SystemFailureReason::Request {
+                                kind,
+                                detail: reason,
+                            },
+                        },
+                        FailureCause::Content => LlmResultKind::Failed { reason },
+                        FailureCause::AccessRefused => LlmResultKind::AccessRefused { reason },
+                        FailureCause::RateLimited => LlmResultKind::RateLimited { reason },
+                        FailureCause::Quota => LlmResultKind::QuotaExhausted {
+                            reason,
+                            origin: harvester_engine::llm::QuotaOrigin::Provider,
+                        },
+                    };
+                    (kind, metadata)
+                }
             };
             Msg::LlmCompleted {
                 request_id,
@@ -438,6 +419,43 @@ mod tests {
     }
 
     #[test]
+    fn system_failures_reach_the_reducer_as_system_failures() {
+        let provider = |error| LlmCompletionError::ProviderError {
+            error,
+            failure_metadata: None,
+        };
+        for error in [
+            provider(LlmError::Http {
+                status: 503,
+                body: "outage".into(),
+            }),
+            provider(LlmError::Network {
+                detail: "offline".into(),
+            }),
+            provider(LlmError::Timeout),
+            LlmCompletionError::PersistenceFailed {
+                detail: "disk full".into(),
+                failure_metadata: None,
+            },
+        ] {
+            let msg = map_llm_event(LlmEvent::Completed {
+                request_id: 7,
+                result: Err(error),
+            });
+            assert!(
+                matches!(
+                    msg,
+                    Msg::LlmCompleted {
+                        result: LlmResultKind::SystemFailure { .. },
+                        ..
+                    }
+                ),
+                "{msg:?}"
+            );
+        }
+    }
+
+    #[test]
     fn map_llm_event_distinguishes_access_refusals_from_article_failures() {
         let http = |status| LlmError::Http {
             status,
@@ -451,7 +469,14 @@ mod tests {
             (LlmError::ContentFiltered, false),
         ] {
             let reason = error.to_string();
-            let expected = if refused {
+            let expected = if matches!(error, LlmError::Http { status: 500, .. }) {
+                LlmResultKind::SystemFailure {
+                    reason: SystemFailureReason::Request {
+                        kind: harvester_engine::llm::handle::SystemFailureKind::Http(500),
+                        detail: reason.clone(),
+                    },
+                }
+            } else if refused {
                 LlmResultKind::AccessRefused {
                     reason: reason.clone(),
                 }
@@ -508,7 +533,7 @@ mod tests {
                     if exhausted {
                         assert!(matches!(result, LlmResultKind::RateLimited { .. }));
                     } else {
-                        assert!(matches!(result, LlmResultKind::Failed { .. }));
+                        assert!(matches!(result, LlmResultKind::SystemFailure { .. }));
                     }
                     assert_eq!(metadata, expected);
                 }
@@ -561,26 +586,42 @@ mod tests {
     }
 }
 
-fn llm_error_reason(error: LlmCompletionError) -> String {
+fn llm_error_detail(error: LlmCompletionError) -> (String, Option<LlmRunMetadata>) {
     match error {
-        LlmCompletionError::ProviderError { error, .. } => error.to_string(),
-        LlmCompletionError::QuotaExhausted { description, .. } => description,
-        LlmCompletionError::PromptNotFound { prompt_id } => {
-            format!("prompt {:?} not found", prompt_id)
+        LlmCompletionError::ProviderError {
+            error,
+            failure_metadata,
+        } => {
+            let reason = match error {
+                LlmError::RateLimited {
+                    retry_after_secs: Some(secs),
+                } => format!("provider rate limited; retry after {secs}s"),
+                LlmError::RateLimited {
+                    retry_after_secs: None,
+                } => "provider rate limited".into(),
+                _ => error.to_string(),
+            };
+            (reason, failure_metadata.map(Into::into))
         }
-        LlmCompletionError::PersistenceFailed { detail, .. } => {
-            format!("replay persistence failed: {}", detail)
+        LlmCompletionError::PersistenceFailed {
+            detail,
+            failure_metadata,
+        } => (
+            format!("replay persistence failed: {detail}"),
+            failure_metadata.map(Into::into),
+        ),
+        LlmCompletionError::PromptNotFound { prompt_id } => {
+            (format!("prompt {prompt_id:?} not found"), None)
         }
         LlmCompletionError::InputTooLarge { size, limit } => {
-            format!("input too large ({} > {})", size, limit)
+            (format!("input too large ({size} > {limit})"), None)
         }
         LlmCompletionError::TemplateRenderFailed { detail } => {
-            format!("template rendering failed: {}", detail)
+            (format!("template rendering failed: {detail}"), None)
         }
-
-        LlmCompletionError::WorkerFault { .. } | LlmCompletionError::ValidationFailed { .. } => {
-            unreachable!()
-        }
+        LlmCompletionError::WorkerFault { .. }
+        | LlmCompletionError::ValidationFailed { .. }
+        | LlmCompletionError::QuotaExhausted { .. } => unreachable!("handled as a typed result"),
     }
 }
 

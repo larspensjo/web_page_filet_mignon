@@ -504,7 +504,10 @@ pub(crate) fn morning_block_reason(facts: GateFacts<'_>) -> Option<BatchArchiveR
     } else if matches!(facts.model_halt, Some(ModelDispatchHalt::AccessRefused(_))) {
         Some(R::AiAccessRefused)
     } else if !facts.ai_available
-        || matches!(facts.model_halt, Some(ModelDispatchHalt::WorkerStopped))
+        || matches!(
+            facts.model_halt,
+            Some(ModelDispatchHalt::WorkerStopped | ModelDispatchHalt::SystemFailure(_))
+        )
     {
         Some(R::AiUnavailable)
     } else if facts.model_halt.is_some() {
