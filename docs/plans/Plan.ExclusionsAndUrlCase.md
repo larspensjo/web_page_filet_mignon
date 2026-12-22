@@ -1,6 +1,6 @@
 # Plan: URL letter case at intake, and manual exclusions that outlive a failed export (source review findings 12 and 10)
 
-**Status: revision 2, reviewed (2026-12-22). Phase 2 runs first (open question 1 settled: (a)); Phase 2 fully green and committed (2026-12-22). Phase 1 is committed only when the morning branch can take it in the same step.** Written
+**Status: revision 2, reviewed (2026-12-22). Phase 2 runs first (open question 1 settled: (a)); Phase 2 fully green and committed (2026-12-22). Phase 1 dropped (2026-12-22, Lars: "B"): finding 12 is an accepted risk; see decision 5. Plan complete.** Written
 from `main` at `814f609`. Sources: `docs/SourceReview.md` findings 10 and 12 (12 December,
 `3b6f79b`), the design brief of 2026-12-22 and its blindspot-pass section, Lars's answers of
 2026-12-22 ("Yes" to fixing both findings; "You decide" on exclusion lifetime, which Claude
@@ -479,6 +479,15 @@ an older CLI with no Harvester start in between; accepted.
    recommendation (a). Phase 2 is implemented and committed first. Phase 1 is implemented and
    reviewed, but committed to `main` only when the Orchestrator can advance the morning branch
    with it in the same step (UK8); no transitional code.
+5. **Phase 1 dropped; finding 12 accepted as a risk.** Settled 2026-12-22, Lars: "B". Phase 1 was
+   implemented and reviewed (1,965 tests passing; one startup slowdown found), then discarded
+   uncommitted; the patch is not kept in the repository. Reason: letter case after the host rarely
+   separates articles in practice. Of the 21,204 saved articles, 1,508 have capitals after the
+   host (196 YouTube links, many random-ID sites), but no two differ only in case or a trailing
+   slash; two random IDs differing only in case are very unlikely. Against that, the fix needed a
+   release coordinated with the morning branch (UK8), a startup-cost fix for restored pending
+   intake, and a Decision Log entry. Intake keeps lowercasing links. Revisit only if a source is
+   found where case separates articles; the Phase 1 design below still describes the fix.
 3. **Decision Log entries**, drafts below, kept short. Each text is approved by Lars when its phase
    starts, as in Plan.HonestOutcomes, and written only with its phase.
 
@@ -522,6 +531,8 @@ Codex works offline without git writes; pre-warm the cargo cache. Tests that bui
 temporary folders; no test reads `output/`.
 
 ### Phase 1: links that differ in letter case after the host are different articles (UK1-UK8)
+
+**Dropped 2026-12-22 (decision 5); not implemented on `main`. Kept as the design if revisited.**
 
 Precondition (UK8): commit only when the Orchestrator can advance the morning branch to this
 commit in the same step (open question 1). Implementation and review can happen before that.
@@ -915,3 +926,7 @@ Desktop IPC schema stays 22. **Phase 2 is fully green.**
   the second phase's count includes the first phase's additions; no further documents or schema
   changes. Revision 1's open question (replayed spans) is settled by Claude as an accepted risk,
   listed under "Settled by Claude" and "Unknowns". Decision Log drafts shortened.
+- **2026-12-22:** Phase 1 dropped by Lars (decision 5) after implementation and review; finding
+  12 recorded as an accepted risk. `docs/SourceReview.md` deleted: all twelve findings are handled
+  (1-2 Plan.DataLossGuards, 3, 4 and 6 Plan.SilentWorkLoss, 5, 7, 8 and 11 Plan.FalseSuccess, 9
+  Plan.HonestOutcomes, 10 Phase 2 here, 12 accepted).
