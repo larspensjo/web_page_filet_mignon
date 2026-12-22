@@ -181,7 +181,7 @@ pub enum Effect {
         signal_candidate_token_estimates: crate::ArchiveTokenEstimates,
     },
     PersistSignalCandidateOverrides {
-        overrides: std::collections::HashSet<crate::signal_candidate::OverrideKey>,
+        overrides: Vec<crate::SignalOverride>,
     },
     /// Load the briefing time checkpoint from disk at startup.
     LoadBriefingCheckpoint,

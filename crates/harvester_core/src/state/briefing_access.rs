@@ -78,6 +78,12 @@ impl AppState {
         show_since_archive_on_success: bool,
     ) -> u64 {
         let save_id = self.allocate_next_briefing_checkpoint_save_id();
+        self.exclusion_reference.pending.insert(
+            save_id,
+            crate::ExclusionWindow {
+                since_utc: pending_since_utc,
+            },
+        );
         // A newer user-driven checkpoint change replaces any older pending save.
         // Acknowledgements only settle save tracking when their save_id matches.
         self.pending_briefing_checkpoint_save = Some(PendingBriefingCheckpointSave {

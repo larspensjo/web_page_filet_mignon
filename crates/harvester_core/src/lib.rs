@@ -55,10 +55,10 @@ pub use run_progress::{
     StageRecord, StageStatus, ACTIVITY_FEED_CAPACITY,
 };
 pub use signal_candidate::{
-    compute_dialog_default, ArchiveFinalSelection, ArchiveSelectionSource, FullArchiveSelection,
-    OverrideKey, ScoredCandidate, SelectionPolicy, SignalCandidateArchiveSelection,
-    SignalCandidateDialogDefault, SignalCandidateGroupMembership, SignalCandidateSelection,
-    SignalCandidateSession, SignalCandidateState,
+    compute_dialog_default, ArchiveFinalSelection, ArchiveSelectionSource, ExclusionWindow,
+    FullArchiveSelection, OverrideKey, ScoredCandidate, SelectionPolicy,
+    SignalCandidateArchiveSelection, SignalCandidateDialogDefault, SignalCandidateGroupMembership,
+    SignalCandidateSelection, SignalCandidateSession, SignalCandidateState, SignalOverride,
 };
 pub use signal_candidate_cache::{
     SignalCandidateCache, SignalCandidateCacheEntry, SignalCandidateCacheKey,

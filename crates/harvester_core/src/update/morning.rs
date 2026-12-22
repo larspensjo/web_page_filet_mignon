@@ -382,7 +382,20 @@ pub(super) fn record_saved(
         );
     }
     match (purpose, result.is_ok()) {
-        (SavePurpose::Startup, true) => window_ready(state),
+        (SavePurpose::Startup, true) => {
+            let advance = morning.window.as_ref().and_then(|w| w.checkpoint_advance);
+            window_ready(state);
+            if let Some(since) = advance {
+                return super::signal_candidate::checkpoint_saved(
+                    state,
+                    crate::ExclusionWindow {
+                        since_utc: Some(since),
+                    },
+                    "reconciliation",
+                    save_id,
+                );
+            }
+        }
         (SavePurpose::Startup, false) => {
             state.startup_inputs.checkpoint = StartupInputOutcome::Failed;
             morning.outcome = Some(outcome(
@@ -430,7 +443,7 @@ pub(super) fn record_saved(
                 match *request {
                     Effect::ArchiveRequested { request_id, .. } => {
                         morning.preparing = Some((request_id, result));
-                        return archive::begin_export(state, request_id, true, *request);
+                        return archive::begin_export(state, request_id, *request);
                     }
                     Effect::PublishPreparedArchive { request_id } => {
                         morning.publishing = Some((request_id, result));
@@ -444,7 +457,18 @@ pub(super) fn record_saved(
             if !saved {
                 result.reason = Some(Reason::CheckpointNotSaved);
             }
+            let until = result.window.expect("publication window").until_utc();
             morning.outcome = Some(result);
+            if saved {
+                return super::signal_candidate::checkpoint_saved(
+                    state,
+                    crate::ExclusionWindow {
+                        since_utc: Some(until),
+                    },
+                    "publication",
+                    save_id,
+                );
+            }
         }
     }
     Vec::new()

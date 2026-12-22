@@ -1419,3 +1419,71 @@ fn apply_signal_candidate_selection_settings_uses_defaults_and_overrides() {
     apply_signal_candidate_selection_settings(&mut state, &args);
     assert_eq!(state.signal_candidate_threshold(), 75);
 }
+
+fn cli_override(key: &str, date: Option<&str>) -> harvester_core::SignalOverride {
+    harvester_core::SignalOverride {
+        key: harvester_core::OverrideKey {
+            signal_key: key.into(),
+            prompt_id: "ArticleSignalCandidate".into(),
+            prompt_version: 1,
+        },
+        window: Some(harvester_core::ExclusionWindow {
+            since_utc: date.map(|s| s.parse().unwrap()),
+        }),
+    }
+}
+
+#[test]
+fn cli_checkpoint_change_ends_exclusions_in_the_same_command() {
+    #[derive(serde::Deserialize)]
+    struct OldFile {
+        version: u32,
+        overrides: Vec<harvester_core::OverrideKey>,
+    }
+    const OLD: &str = "2026-12-01T10:00:00Z";
+    const NEW: &str = "2026-11-01T10:00:00.123456Z";
+    for (cmd, date) in [
+        (CheckpointCommand::Set(NEW.into()), Some(NEW)),
+        (CheckpointCommand::SetNow, Some(NEW)),
+        (CheckpointCommand::Clear, None),
+    ] {
+        let temp = TempDir::new().unwrap();
+        let paths = make_checkpoint_test_paths(&temp);
+        save_briefing_checkpoint(&paths.briefing_checkpoint_path, Some(OLD)).unwrap();
+        let path = &paths.signal_candidate_overrides_path;
+        let live = cli_override("live", date);
+        harvester_io::save_signal_candidate_overrides(
+            path,
+            &[cli_override("old", Some(OLD)), live.clone()],
+        )
+        .unwrap();
+        execute_checkpoint_write_at(cmd, &paths, NEW.parse().unwrap()).unwrap();
+        let old: OldFile = ron::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(old.version, 1);
+        assert_eq!(old.overrides, std::slice::from_ref(&live.key));
+        assert_eq!(
+            harvester_io::load_signal_candidate_overrides(path).unwrap(),
+            [live]
+        );
+    }
+}
+
+#[test]
+fn cli_same_checkpoint_keeps_the_exclusion_file() {
+    let temp = TempDir::new().unwrap();
+    let paths = make_checkpoint_test_paths(&temp);
+    save_briefing_checkpoint(
+        &paths.briefing_checkpoint_path,
+        Some("2026-12-01T10:00:00Z"),
+    )
+    .unwrap();
+    let path = &paths.signal_candidate_overrides_path;
+    let bytes = b"(version:1,overrides:[(signal_key:\"old\",prompt_id:\"p\",prompt_version:1)])";
+    std::fs::write(path, bytes).unwrap();
+    execute_checkpoint_write(
+        CheckpointCommand::Set("2026-12-01T11:00:00+01:00".into()),
+        &paths,
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}

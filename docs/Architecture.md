@@ -276,6 +276,13 @@ replaces the damage notice with one naming the kept copy. CLI edits name
 the kept copy on stderr, where `--show-checkpoint` also warns about malformed
 or unreadable checkpoints.
 
+The CLI holds the output lock through the checkpoint edit and subsequent
+exclusion cleanup. Setting the same instant leaves the exclusion file untouched.
+A change, including clearing the checkpoint, removes entries outside the new
+window. If the previous date was unknown, the command also checks the file.
+A cleanup failure is logged and reported on stderr. The saved checkpoint still
+counts as a successful edit.
+
 Each normalized target key owns a window start, a last-published bound, a
 pending publication bound, and the URLs left out of that target's still-open
 window in `.briefing_checkpoint.ron`. The window start retains the historical
@@ -360,9 +367,12 @@ the same saved omissions when the target index matches the pending bound.
 
 An empty selection or zero surviving documents gives `nothing_new`. The reducer
 saves waits and omissions and clears any intent without moving the checkpoint or
-replacing the target. As with a failed publication, `begin_export(..., true, ...)`
-has already cleared signal-candidate overrides if preparation started. Desktop
-Archive still prepares and writes in a single worker request.
+replacing the target. Empty, failed, interrupted and held-back runs keep manual
+exclusions. A publication ends them only when its completion record saves a
+changed checkpoint. This also applies when recovering a lost reply or saving
+an advance during startup reconciliation. The reference is the shared
+`since_utc`, even when the target's window begins earlier. Desktop Archive
+still prepares and writes in a single worker request.
 
 Preparation, publication and record replies restart the 60-second watchdog.
 The worker counts as active from dispatch through the preparation reply,
@@ -754,8 +764,24 @@ It tolerates failed contexts, metadata or stores, but never restores into an emp
 or failed window.
 
 Archive selection and processing remain window-bound.
-Manual exclusions are reducer state, persisted through the reducer-emitted
-`PersistSignalCandidateOverrides` effect and cleared by a checkpoint export.
+Each manual exclusion belongs to the last known durable checkpoint. It ends
+when that value changes in either direction, including a manual edit or a
+full-mode export. A desktop toggle during export still uses the old value
+until the save succeeds. Save replies carry their order under the checkpoint
+write lock. A superseded save can move the exclusion reference even though
+only the latest request settles the desktop status.
+
+In version 1 of `.signal_candidate_overrides.ron`, each key has an optional
+`window`. An absent window means unassigned. A window with no date means a
+known empty checkpoint. The first valid load assigns unassigned entries.
+Unreadable files, malformed files and invalid dates leave the reference
+unknown. A successful move before the first load ends unassigned entries.
+Older builds ignore the field and drop it on rewrite, so every move must
+remove ended entries from disk. A single worker writes whole sets in
+`PersistSignalCandidateOverrides` order and flushes on shutdown. A failed
+write is logged and reported to the reducer for a rewrite on the next change.
+Startup also removes dated entries that disagree with the checkpoint.
+
 The pure signal selection groups all above-threshold canonical keys before
 exclusions, removes the named exclusions, then folds identical clean-text hashes
 by tier, score and URL before electing same-event representatives. Unknown hashes

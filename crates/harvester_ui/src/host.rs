@@ -833,6 +833,7 @@ fn prepare_state(
 }
 
 fn flush_on_close(runner: &EffectRunner) {
+    runner.flush_overrides();
     if let Err(error) = runner.flush_results() {
         engine_error!("[results] desktop close flush failed: {}", error);
     }

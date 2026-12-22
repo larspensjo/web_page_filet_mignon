@@ -264,7 +264,7 @@ pub(super) fn handle_dialog_submitted(
         set_checkpoint,
         use_summaries,
     );
-    begin_export(state, request_id, set_checkpoint, effect)
+    begin_export(state, request_id, effect)
 }
 
 fn pin_archive_selection(
@@ -332,33 +332,13 @@ pub(super) fn prepare_morning_request(
     effect
 }
 
-pub(super) fn begin_export(
-    state: &mut AppState,
-    request_id: u64,
-    set_checkpoint: bool,
-    effect: Effect,
-) -> Vec<Effect> {
-    let mut effects = vec![effect];
+pub(super) fn begin_export(state: &mut AppState, request_id: u64, effect: Effect) -> Vec<Effect> {
     state.begin_archive_export(request_id);
     state.set_archive_export_notice(Some(ArchiveExportNotice {
         kind: ArchiveExportNoticeKind::Working,
         text: "Exporting archive...".into(),
     }));
-    let had_signal_candidate_overrides = !state.signal_exclusions().excluded().is_empty();
-    if set_checkpoint && had_signal_candidate_overrides {
-        state
-            .signal_exclusions_mut()
-            .set_excluded(Default::default());
-        effects.push(Effect::PersistSignalCandidateOverrides {
-            overrides: state.signal_exclusions().excluded().clone(),
-        });
-        engine_info!(
-            "[signal-overrides] cleared at archive-checkpoint request_id={}",
-            request_id
-        );
-        state.mark_dirty();
-    }
-    effects
+    vec![effect]
 }
 
 fn build_archive_request(

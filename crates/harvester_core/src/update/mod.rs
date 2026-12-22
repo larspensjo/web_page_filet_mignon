@@ -419,6 +419,7 @@ fn reduce_one(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
         }
 
         Msg::BriefingCheckpointLoaded {
+            invalid_date,
             since_utc,
             portfolio,
         } => briefing::handle_checkpoint_loaded(
@@ -427,9 +428,10 @@ fn reduce_one(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
                 since_utc,
                 portfolio,
             },
+            !invalid_date,
         ),
         Msg::BriefingCheckpointMissing => {
-            briefing::handle_checkpoint_loaded(&mut state, Default::default())
+            briefing::handle_checkpoint_loaded(&mut state, Default::default(), true)
         }
         Msg::BriefingCheckpointMalformed {
             recovered_since_utc,
@@ -438,15 +440,25 @@ fn reduce_one(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
         Msg::BriefingCheckpointLoadFailed { reason } => {
             briefing::handle_checkpoint_load_failed(&mut state, &reason)
         }
-        Msg::BriefingCheckpointSaveSucceeded { save_id } => {
-            briefing::handle_checkpoint_save_succeeded(&mut state, save_id, None)
-        }
-        Msg::BriefingCheckpointSaveRecovered { save_id, kept_copy } => {
-            briefing::handle_checkpoint_save_succeeded(&mut state, save_id, Some(&kept_copy))
-        }
-        Msg::BriefingCheckpointSaveFailed { save_id, reason } => {
-            briefing::handle_checkpoint_save_failed(&mut state, save_id, reason)
-        }
+        Msg::BriefingCheckpointSaveSucceeded {
+            write_sequence,
+            save_id,
+        } => briefing::handle_checkpoint_save_succeeded(&mut state, save_id, write_sequence, None),
+        Msg::BriefingCheckpointSaveRecovered {
+            write_sequence,
+            save_id,
+            kept_copy,
+        } => briefing::handle_checkpoint_save_succeeded(
+            &mut state,
+            save_id,
+            write_sequence,
+            Some(&kept_copy),
+        ),
+        Msg::BriefingCheckpointSaveFailed {
+            write_sequence: _,
+            save_id,
+            reason,
+        } => briefing::handle_checkpoint_save_failed(&mut state, save_id, reason),
         Msg::BriefingCheckpointSet(_) if state.morning_archive.is_some() => Vec::new(),
         Msg::BriefingCheckpointSet(since) => briefing::handle_checkpoint_set(&mut state, since),
         Msg::BatchArchiveConfigured { target } => morning::configure(&mut state, target),
@@ -689,13 +701,16 @@ fn reduce_one(mut state: AppState, msg: Msg) -> (AppState, Vec<Effect>) {
             signal_candidate::handle_cache_loaded(&mut state, cache);
             Vec::new()
         }
+        Msg::SignalCandidateOverridesSaved { result } => {
+            signal_candidate::overrides_saved(&mut state, result);
+            vec![]
+        }
         Msg::SignalCandidateOverridesLoaded { overrides } => {
             engine_info!(
                 "[signal-overrides] Hydrated {} override(s) from persistent store",
                 overrides.len()
             );
-            signal_candidate::handle_overrides_loaded(&mut state, overrides);
-            Vec::new()
+            signal_candidate::handle_overrides_loaded(&mut state, overrides)
         }
         Msg::TriageCacheHydrated { cache } => {
             engine_info!(

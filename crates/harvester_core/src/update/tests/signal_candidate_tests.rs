@@ -745,7 +745,9 @@ fn signal_candidate_overrides_loaded_sets_exclusions() {
 
     let (state, effects) = update(
         AppState::new(),
-        Msg::SignalCandidateOverridesLoaded { overrides },
+        Msg::SignalCandidateOverridesLoaded {
+            overrides: overrides.into_iter().map(Into::into).collect(),
+        },
     );
 
     assert!(effects.is_empty());

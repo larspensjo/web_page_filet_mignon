@@ -216,6 +216,7 @@ fn show_archive_dialog() -> UiCommand {
     let state = reduce(
         idle_with_corpus(&empty),
         Msg::BriefingCheckpointLoaded {
+            invalid_date: false,
             since_utc: None,
             portfolio: [(
                 "portfolio-archive".into(),
@@ -937,6 +938,7 @@ fn add_llm_metadata(state: AppState) -> AppState {
     let state = reduce(
         state,
         Msg::BriefingCheckpointLoaded {
+            invalid_date: false,
             since_utc: None,
             portfolio: Default::default(),
         },

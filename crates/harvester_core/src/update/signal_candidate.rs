@@ -9,7 +9,7 @@ use harvester_engine::llm::prompt::{PromptId, PromptVersion};
 use harvester_engine::llm::validation::validate_signal_candidate;
 
 use crate::msg::LlmResultKind;
-use crate::signal_candidate::OverrideKey;
+use crate::signal_candidate::{end_for_checkpoint, ExclusionWindow, OverrideKey, SignalOverride};
 use crate::signal_candidate_cache::{
     SignalCandidateCacheKey, SignalCandidateCacheKeyError, SignalCandidateInputBundle,
 };
@@ -237,12 +237,92 @@ pub fn handle_cache_loaded(
     state.mark_dirty();
 }
 
-pub fn handle_overrides_loaded(
+pub(super) fn handle_overrides_loaded(
     state: &mut AppState,
-    overrides: std::collections::HashSet<OverrideKey>,
-) {
-    state.signal_exclusions_mut().set_excluded(overrides);
+    overrides: Vec<SignalOverride>,
+) -> Vec<Effect> {
+    state.signal_exclusions_mut().replace(overrides);
     state.mark_dirty();
+    settle(state, None, "override load", None)
+}
+
+pub(super) fn checkpoint_loaded(state: &mut AppState, window: ExclusionWindow) -> Vec<Effect> {
+    let reference = &mut state.exclusion_reference;
+    if reference.first_loaded.is_some() {
+        return vec![];
+    }
+    reference.first_loaded = Some(window);
+    // A save can have completed while startup was reading the file.
+    reference.current.get_or_insert(window);
+    settle(state, None, "checkpoint load", None)
+}
+
+pub(super) fn desktop_saved(
+    state: &mut AppState,
+    save_id: u64,
+    write_sequence: u64,
+) -> Vec<Effect> {
+    let reference = &mut state.exclusion_reference;
+    let Some(window) = reference.pending.remove(&save_id) else {
+        return vec![];
+    };
+    if reference
+        .last_write
+        .is_some_and(|last| last >= write_sequence)
+    {
+        return vec![];
+    }
+    reference.last_write = Some(write_sequence);
+    checkpoint_saved(state, window, "desktop", save_id)
+}
+
+pub(super) fn checkpoint_saved(
+    state: &mut AppState,
+    window: ExclusionWindow,
+    cause: &str,
+    save_id: u64,
+) -> Vec<Effect> {
+    let previous = state.exclusion_reference.current.replace(window);
+    settle(state, previous, cause, Some(save_id))
+}
+
+fn settle(
+    state: &mut AppState,
+    previous: Option<ExclusionWindow>,
+    cause: &str,
+    save_id: Option<u64>,
+) -> Vec<Effect> {
+    let reference = &state.exclusion_reference;
+    let mut entries = state.signal_exclusions().snapshot();
+    let mut assigned = 0;
+    if let Some(first) = reference.first_loaded {
+        for entry in &mut entries {
+            if entry.window.is_none() {
+                entry.window = Some(first);
+                assigned += 1;
+            }
+        }
+    }
+    let ended = reference
+        .current
+        .map_or(0, |current| end_for_checkpoint(&mut entries, current));
+    if assigned == 0 && ended == 0 && !reference.stale {
+        return vec![];
+    }
+    engine_info!(
+        "[signal-overrides] cause={cause} save_id={save_id:?} assigned={assigned} ended={ended} previous={previous:?} current={:?}",
+        reference.current
+    );
+    state.signal_exclusions_mut().replace(entries.clone());
+    state.mark_dirty();
+    vec![Effect::PersistSignalCandidateOverrides { overrides: entries }]
+}
+
+pub(super) fn overrides_saved(state: &mut AppState, result: Result<(), String>) {
+    state.exclusion_reference.stale = result.is_err();
+    if let Err(reason) = result {
+        engine_warn!("[signal-overrides] save failed: {reason}");
+    }
 }
 
 pub fn handle_toggle_exclusion(
@@ -259,14 +339,10 @@ pub fn handle_toggle_exclusion(
         prompt_version,
     };
 
-    if state.signal_exclusions().excluded().contains(&key) {
-        state.signal_exclusions_mut().remove_exclusion(&key);
-    } else {
-        state.signal_exclusions_mut().add_exclusion(key);
-    }
-
+    let window = state.exclusion_reference.current;
+    state.signal_exclusions_mut().toggle(key, window);
     effects.push(Effect::PersistSignalCandidateOverrides {
-        overrides: state.signal_exclusions().excluded().clone(),
+        overrides: state.signal_exclusions().snapshot(),
     });
     state.mark_dirty();
 }

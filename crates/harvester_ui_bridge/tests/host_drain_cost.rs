@@ -511,6 +511,7 @@ fn load_production_scale_window() -> AppState {
     state = update(
         state,
         Msg::BriefingCheckpointLoaded {
+            invalid_date: false,
             since_utc: None,
             portfolio: Default::default(),
         },

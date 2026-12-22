@@ -238,8 +238,8 @@ pub enum Msg {
     /// Loader failed for triage.
     TriageArticlesLoadFailed { request_id: u64, reason: String },
     /// Briefing time checkpoint loaded from disk at startup.
-    /// Raw wire type; the reducer parses the string into `DateTime<Utc>`.
-    BriefingCheckpointLoaded { since_utc: Option<String>, #[serde(default)] portfolio: PortfolioRecords },
+    /// An invalid stored date was discarded but the portfolio is still usable.
+    BriefingCheckpointLoaded { #[serde(default)] invalid_date: bool, since_utc: Option<String>, #[serde(default)] portfolio: PortfolioRecords },
     BriefingCheckpointMissing,
     BriefingCheckpointMalformed { recovered_since_utc: Option<String>, position: String },
     BriefingCheckpointLoadFailed { reason: String },
@@ -252,10 +252,10 @@ pub enum Msg {
     BatchArchivePublished { request_id: u64, doc_count: usize, previous_kept: Option<PathBuf>, previous_superseded: bool },
     BatchArchivePublicationFailed { request_id: u64, reason: String, previous_kept: Option<PathBuf>, previous_superseded: bool },
     /// Briefing time checkpoint persisted successfully.
-    BriefingCheckpointSaveSucceeded { save_id: u64 },
-    BriefingCheckpointSaveRecovered { save_id: u64, kept_copy: PathBuf },
+    BriefingCheckpointSaveSucceeded { save_id: u64, #[serde(default)] write_sequence: u64 },
+    BriefingCheckpointSaveRecovered { save_id: u64, #[serde(default)] write_sequence: u64, kept_copy: PathBuf },
     /// Briefing time checkpoint persistence failed.
-    BriefingCheckpointSaveFailed { save_id: u64, reason: String },
+    BriefingCheckpointSaveFailed { save_id: u64, #[serde(default)] write_sequence: u64, reason: String },
     /// Request to update the in-memory briefing checkpoint (and persist it).
     /// Raw wire type; the reducer validates the string before storing.
     BriefingCheckpointSet(Option<String>),
@@ -293,9 +293,10 @@ pub enum Msg {
     SignalCandidateCacheLoaded {
         cache: crate::signal_candidate_cache::SignalCandidateCache,
     },
+    SignalCandidateOverridesSaved { result: Result<(), String> },
     /// Signal-candidate manual overrides hydrated from persisted store at startup.
     SignalCandidateOverridesLoaded {
-        overrides: std::collections::HashSet<crate::signal_candidate::OverrideKey>,
+        overrides: Vec<crate::SignalOverride>,
     },
     /// Triage cache hydrated from persisted store at startup.
     TriageCacheHydrated { cache: crate::TriageCache },
@@ -399,6 +400,7 @@ impl Msg {
             Self::StoredKeyStatusDetected { .. } => "StoredKeyStatusDetected",
             Self::SummaryCacheHydrated { .. } => "SummaryCacheHydrated",
             Self::SignalCandidateCacheLoaded { .. } => "SignalCandidateCacheLoaded",
+            Self::SignalCandidateOverridesSaved { .. } => "SignalCandidateOverridesSaved",
             Self::SignalCandidateOverridesLoaded { .. } => "SignalCandidateOverridesLoaded",
             Self::TriageCacheHydrated { .. } => "TriageCacheHydrated",
             Self::OpenInBrowserClicked => "OpenInBrowserClicked",

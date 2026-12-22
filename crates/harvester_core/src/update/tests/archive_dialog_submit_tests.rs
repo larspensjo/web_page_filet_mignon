@@ -21,6 +21,7 @@ fn archive_dialog_carries_the_portfolio_record_with_the_latest_window_start() {
     let (state, _) = update(
         AppState::new(),
         Msg::BriefingCheckpointLoaded {
+            invalid_date: false,
             since_utc: Some("2026-11-27T08:00:00Z".into()),
             portfolio: [
                 ("a".into(), latest.clone()),
@@ -42,6 +43,7 @@ fn archive_dialog_treats_a_record_without_a_window_start_as_absent() {
     let (state, _) = update(
         AppState::new(),
         Msg::BriefingCheckpointLoaded {
+            invalid_date: false,
             since_utc: Some("2026-11-27T08:00:00Z".into()),
             portfolio: [(
                 "a".into(),
@@ -68,6 +70,7 @@ fn archive_dialog_carries_no_record_when_the_checkpoint_has_none() {
     let (state, _) = update(
         AppState::new(),
         Msg::BriefingCheckpointLoaded {
+            invalid_date: false,
             since_utc: Some("2026-11-27T08:00:00Z".into()),
             portfolio: Default::default(),
         },
@@ -88,6 +91,7 @@ fn dialog_reports_window_start_for_seeded_record_without_evidence() {
     let (state, _) = update(
         AppState::new(),
         Msg::BriefingCheckpointLoaded {
+            invalid_date: false,
             since_utc: Some("2026-11-27T08:00:00Z".into()),
             portfolio: [(
                 "seeded".into(),

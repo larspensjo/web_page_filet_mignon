@@ -110,7 +110,7 @@ fn exclusions_survive_scoring_session_changes() {
     let (mut state, _) = update(
         state,
         Msg::SignalCandidateOverridesLoaded {
-            overrides: exclusions.clone(),
+            overrides: exclusions.iter().cloned().map(Into::into).collect(),
         },
     );
     assert_eq!(state.unfinished_revisions(), revisions);

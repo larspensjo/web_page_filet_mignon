@@ -537,6 +537,7 @@ fn drain_and_persist(
     refusal_tx: Option<&mpsc::Sender<Msg>>,
 ) -> Option<std::io::Error> {
     engine_info!("[batch] Graceful shutdown: draining effects and persisting final state");
+    runner.flush_overrides();
     let error = runner.flush_results().err();
     if let Some(error) = &error {
         engine_warn!("[batch] result flush failed: {error}");
@@ -778,7 +779,7 @@ fn persist_cycle_state(
 fn execute_checkpoint_show(path: &Path) {
     let since = match load_checkpoint_record(path) {
         CheckpointRead::Missing => None,
-        CheckpointRead::Loaded(checkpoint) => checkpoint.since_utc,
+        CheckpointRead::Loaded { checkpoint, .. } => checkpoint.since_utc,
         CheckpointRead::Malformed {
             recovered_since_utc,
             position,
@@ -802,27 +803,67 @@ fn execute_checkpoint_show(path: &Path) {
 ///
 /// Called after the output lock is already held.
 fn execute_checkpoint_write(cmd: CheckpointCommand, paths: &RuntimePaths) -> Result<(), String> {
-    let kept_copy = match cmd {
-        CheckpointCommand::Set(ts) => {
-            // ts was already validated by checkpoint_command()
-            engine_info!("[briefing-checkpoint] set to {}", ts);
-            save_briefing_checkpoint(&paths.briefing_checkpoint_path, Some(ts.as_str()))
-        }
-        CheckpointCommand::SetNow => {
-            let ts = Utc::now().to_rfc3339();
-            engine_info!("[briefing-checkpoint] set to {}", ts);
-            save_briefing_checkpoint(&paths.briefing_checkpoint_path, Some(ts.as_str()))
-        }
-        CheckpointCommand::Clear => {
-            engine_info!("[briefing-checkpoint] cleared");
-            save_briefing_checkpoint(&paths.briefing_checkpoint_path, None)
-        }
+    execute_checkpoint_write_at(cmd, paths, Utc::now())
+}
+fn execute_checkpoint_write_at(
+    cmd: CheckpointCommand,
+    paths: &RuntimePaths,
+    now: chrono::DateTime<Utc>,
+) -> Result<(), String> {
+    use harvester_core::ExclusionWindow;
+    let previous = match load_checkpoint_record(&paths.briefing_checkpoint_path) {
+        CheckpointRead::Missing => Some(ExclusionWindow { since_utc: None }),
+        CheckpointRead::Loaded {
+            checkpoint,
+            invalid_date: false,
+        } => Some(ExclusionWindow {
+            since_utc: checkpoint.since_utc.and_then(|s| s.parse().ok()),
+        }),
+        _ => None,
+    };
+    let value = match cmd {
+        CheckpointCommand::Set(ts) => Some(ts),
+        CheckpointCommand::SetNow => Some(now.to_rfc3339()),
+        CheckpointCommand::Clear => None,
         CheckpointCommand::Show => unreachable!("Show is handled before lock acquisition"),
-    }?;
+    };
+    let kept_copy = save_briefing_checkpoint(&paths.briefing_checkpoint_path, value.as_deref())?;
+    engine_info!("[briefing-checkpoint] CLI saved since_utc={value:?}");
     if let Some(path) = kept_copy {
         eprintln!(
             "harvester_batch: the damaged checkpoint was kept as {}; morning records start anew",
             path.display()
+        );
+    }
+    // The CLI validates Set. An invalid date is never a known empty checkpoint.
+    if let Ok(since_utc) = value.as_deref().map(str::parse).transpose() {
+        let current = ExclusionWindow { since_utc };
+        if previous != Some(current) {
+            let path = &paths.signal_candidate_overrides_path;
+            if let Err(error) = prune_overrides(path, current, previous) {
+                let warning = format!(
+                    "checkpoint saved, but exclusion cleanup failed for {}: {error}",
+                    path.display()
+                );
+                engine_warn!("[briefing-checkpoint] {warning}");
+                eprintln!("harvester_batch: warning: {warning}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn prune_overrides(
+    path: &Path,
+    current: harvester_core::ExclusionWindow,
+    previous: Option<harvester_core::ExclusionWindow>,
+) -> std::io::Result<()> {
+    let mut entries = harvester_io::load_signal_candidate_overrides(path)?;
+    let ended = harvester_core::signal_candidate::end_for_checkpoint(&mut entries, current);
+    if ended > 0 {
+        harvester_io::save_signal_candidate_overrides(path, &entries)?;
+        engine_info!(
+            "[signal-overrides] cause=CLI ended={ended} previous={previous:?} current={current:?}"
         );
     }
     Ok(())

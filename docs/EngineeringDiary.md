@@ -3222,3 +3222,11 @@ Change: Persist waits with the publication intent or empty result. Apply the sam
 Lessons Learned: A saved result can be recent enough for the desktop while outside the morning window. A confirmed undated carry needs a durable exclusion. A pruned article never reaches selection, so check the waiting list against saved results.
 Prevention: Exercise two confirmed windows, supersession, lost replies, failed completion saves, refreshed loads, fold membership and the exact seven-day cutoff. Check coverage and replay after a low priority or manual exclusion, rollback on intent mismatch and retirement after pruning.
 Refs: crates/harvester_core/src/morning_archive.rs, carried_membership_spans_every_layer, waiting_article_reaches_next_confirmed_archive, unconfirmed_carried_article_replays_in_superseding_archive, carried_article_below_cutoff_counts_only_in_coverage, pruned_waiting_article_is_named_once_and_retired
+
+## 2026-12-22 - Keep manual exclusions through failed exports
+Type: Bug Fix
+Context: Submitting a checkpoint export cleared exclusions before the archive or checkpoint was saved. Retrying a failed publication could include a story removed by hand.
+Change: Record the durable checkpoint with each exclusion. Prune after successful moves, including recovery and CLI edits. Order and drain whole-file writes.
+Lessons Learned: The desktop can show an optimistic date and the morning can start earlier than the shared checkpoint. Neither value establishes a durable move. An older reader applies every key left on disk.
+Prevention: Check a real retry against a control archive, delayed writes at process exit, reversed save replies, startup recovery and a version 1 reader after CLI edits.
+Refs: crates/harvester_core/src/update/signal_candidate.rs, crates/harvester_io/src/effect_runner/overrides.rs, excluded_story_stays_out_of_the_retry, checkpoint_save_replies_apply_in_write_order

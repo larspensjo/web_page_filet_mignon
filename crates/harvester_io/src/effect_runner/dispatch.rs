@@ -564,29 +564,7 @@ impl EffectRunner {
             }
 
             Effect::PersistSignalCandidateOverrides { overrides } => {
-                let msg_tx = self.msg_tx.clone();
-                let path = self
-                    .paths
-                    .output_dir
-                    .join(".signal_candidate_overrides.ron");
-                let observer = self.file_write_observer.clone();
-                thread::spawn(move || {
-                    let started = Instant::now();
-                    match crate::signal_candidate_overrides_store::save(&path, &overrides) {
-                        Ok(_) => {
-                            super::observe_file_write(&observer, &path, started.elapsed());
-                            engine_info!("[signal-overrides] Persisted overrides to {:?}", path);
-                        }
-                        Err(err) => {
-                            engine_warn!(
-                                "[signal-overrides] Failed to persist overrides to {:?}: {}",
-                                path,
-                                err
-                            );
-                        }
-                    }
-                    let _ = msg_tx;
-                });
+                self.persist_overrides(overrides);
             }
 
             Effect::PollAllSources => {
@@ -599,7 +577,11 @@ impl EffectRunner {
                 thread::spawn(move || {
                     let reply = match crate::persistence::load_checkpoint_record(&path) {
                         CheckpointRead::Missing => Msg::BriefingCheckpointMissing,
-                        CheckpointRead::Loaded(checkpoint) => Msg::BriefingCheckpointLoaded {
+                        CheckpointRead::Loaded {
+                            checkpoint,
+                            invalid_date,
+                        } => Msg::BriefingCheckpointLoaded {
+                            invalid_date,
                             since_utc: checkpoint.since_utc,
                             portfolio: checkpoint.portfolio,
                         },
@@ -673,7 +655,9 @@ impl EffectRunner {
                         path.display(),
                         s
                     );
-                    match crate::save_briefing_checkpoint(&path, s.as_deref()) {
+                    let (write_sequence, result) =
+                        crate::persistence::save_checkpoint_sequenced(&path, s.as_deref());
+                    match result {
                         Ok(kept_copy) => {
                             engine_info!(
                                 "[briefing-checkpoint] write completed save_id={} path={}",
@@ -681,10 +665,15 @@ impl EffectRunner {
                                 path.display()
                             );
                             let reply = match kept_copy {
-                                Some(kept_copy) => {
-                                    Msg::BriefingCheckpointSaveRecovered { save_id, kept_copy }
-                                }
-                                None => Msg::BriefingCheckpointSaveSucceeded { save_id },
+                                Some(kept_copy) => Msg::BriefingCheckpointSaveRecovered {
+                                    write_sequence,
+                                    save_id,
+                                    kept_copy,
+                                },
+                                None => Msg::BriefingCheckpointSaveSucceeded {
+                                    write_sequence,
+                                    save_id,
+                                },
                             };
                             if msg_tx.send(reply).is_err() {
                                 engine_warn!("[briefing-checkpoint] completion delivery failed save_id={}; reducer receiver closed", save_id);
@@ -696,8 +685,11 @@ impl EffectRunner {
                                 save_id,
                                 e
                             );
-                            let _ = msg_tx
-                                .send(Msg::BriefingCheckpointSaveFailed { save_id, reason: e });
+                            let _ = msg_tx.send(Msg::BriefingCheckpointSaveFailed {
+                                write_sequence,
+                                save_id,
+                                reason: e,
+                            });
                         }
                     }
                 });

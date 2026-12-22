@@ -160,7 +160,13 @@ fn done_notice_survives_the_checkpoint_save_that_follows_it() {
             _ => None,
         })
         .expect("checkpoint save requested");
-    let (state, _) = update(state, Msg::BriefingCheckpointSaveSucceeded { save_id });
+    let (state, _) = update(
+        state,
+        Msg::BriefingCheckpointSaveSucceeded {
+            write_sequence: 1,
+            save_id,
+        },
+    );
     let shown = notice(&state);
     assert_eq!(shown.kind, ArchiveExportNoticeKind::Done);
     assert_eq!(shown.text, "archive.md written: 194 articles");

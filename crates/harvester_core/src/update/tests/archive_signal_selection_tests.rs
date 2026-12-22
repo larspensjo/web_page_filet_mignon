@@ -482,7 +482,8 @@ fn archive_clicked_reports_signal_candidate_snapshot() {
 }
 
 #[test]
-fn archive_dialog_submit_uses_pinned_signal_candidate_snapshot_and_clears_overrides() {
+fn archive_dialog_submit_uses_pinned_signal_candidate_snapshot_and_keeps_exclusions_until_the_checkpoint_is_saved(
+) {
     use harvester_engine::llm::dto::{Confidence, SignalCandidateResult, SourceTier};
 
     init_logging();
@@ -568,13 +569,33 @@ fn archive_dialog_submit_uses_pinned_signal_candidate_snapshot_and_clears_overri
         _ => unreachable!(),
     }
 
+    assert_eq!(state.signal_exclusions().excluded().len(), 1);
+    assert!(!effects
+        .iter()
+        .any(|e| matches!(e, Effect::PersistSignalCandidateOverrides { .. })));
+    let (state, _) = update(
+        state,
+        Msg::ArchiveExportCompleted {
+            request_id,
+            path: "archive.md".into(),
+            doc_count: 1,
+            requested_checkpoint: Some(chrono::Utc::now()),
+        },
+    );
+    let (state, effects) = update(
+        state,
+        Msg::BriefingCheckpointSaveSucceeded {
+            write_sequence: 1,
+            save_id: 1,
+        },
+    );
     assert!(effects.iter().any(|e| matches!(
         e,
         Effect::PersistSignalCandidateOverrides { overrides } if overrides.is_empty()
     )));
     assert!(
         state.signal_exclusions().excluded().is_empty(),
-        "checkpoint submit must clear signal-candidate overrides"
+        "checkpoint save must clear signal-candidate overrides"
     );
 }
 
@@ -635,13 +656,13 @@ fn archive_dialog_submit_with_empty_candidate_snapshot_exports_empty_selection_w
 }
 
 #[test]
-fn archive_dialog_checkpoint_submit_skips_override_persist_when_overrides_already_empty() {
+fn checkpoint_move_skips_override_persist_when_nothing_ends() {
     init_logging();
     let state = complete_triage_state_for_test(1);
     let (state, _) = update(state, Msg::ArchiveClicked);
     let request_id = state.archive_request_id();
 
-    let (_state, effects) = update(
+    let (state, effects) = update(
         state,
         Msg::ArchiveDialogSubmitted {
             request_id,
@@ -659,6 +680,26 @@ fn archive_dialog_checkpoint_submit_skips_override_persist_when_overrides_alread
             .all(|effect| !matches!(effect, Effect::PersistSignalCandidateOverrides { .. })),
         "checkpoint submit should not write an already-empty override set"
     );
+    let (state, _) = update(
+        state,
+        Msg::ArchiveExportCompleted {
+            request_id,
+            path: "archive.md".into(),
+            doc_count: 1,
+            requested_checkpoint: Some(chrono::Utc::now()),
+        },
+    );
+    let (state, effects) = update(
+        state,
+        Msg::BriefingCheckpointSaveSucceeded {
+            write_sequence: 1,
+            save_id: 1,
+        },
+    );
+    assert!(state.signal_exclusions().excluded().is_empty());
+    assert!(!effects
+        .iter()
+        .any(|e| matches!(e, Effect::PersistSignalCandidateOverrides { .. })));
 }
 
 #[test]

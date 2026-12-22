@@ -16,6 +16,7 @@ use harvester_engine::{
 mod archive_progress;
 mod configuration;
 mod dispatch;
+mod overrides;
 mod poll;
 mod worker;
 
@@ -184,6 +185,9 @@ pub struct EffectRunner {
     file_write_observer: Option<FileWriteObserver>,
     archive_publication_observer: Option<crate::archive_publication::ArchivePublicationObserver>,
     archive_receipts: Arc<Mutex<ArchiveReceipts>>,
+    override_writer: overrides::Writer,
+    #[cfg(any(test, feature = "test-engine-config"))]
+    override_delay: Duration,
     result_sink: Box<dyn crate::result_sink::ResultSink>,
 }
 
@@ -332,6 +336,9 @@ impl EffectRunner {
             prompt_registry,
             llm_metadata_models,
             platform_handler,
+            override_writer: Default::default(),
+            #[cfg(any(test, feature = "test-engine-config"))]
+            override_delay: Duration::ZERO,
             result_sink,
             persistence_sink,
             file_write_observer,
@@ -379,6 +386,9 @@ impl EffectRunner {
             prompt_registry: Arc::new(RwLock::new(PromptRegistry::with_defaults())),
             llm_metadata_models: HashMap::new(),
             platform_handler,
+            override_writer: Default::default(),
+            #[cfg(any(test, feature = "test-engine-config"))]
+            override_delay: Duration::ZERO,
             result_sink,
             persistence_sink,
             file_write_observer: None,
@@ -449,6 +459,12 @@ impl EffectRunner {
             .as_ref()
             .filter(|(id, _)| *id == save_id)
             .map(|(_, result)| result.clone())
+    }
+
+    #[cfg(any(test, feature = "test-engine-config"))]
+    pub fn with_first_override_delay(mut self, delay: Duration) -> Self {
+        self.override_delay = delay;
+        self
     }
 
     pub fn flush_results(&self) -> std::io::Result<()> {
@@ -664,6 +680,7 @@ pub(super) fn observe_file_write(
 
 impl Drop for EffectRunner {
     fn drop(&mut self) {
+        self.flush_overrides();
         if let Err(error) = self.flush_results() {
             engine_error!("[results] runner drop flush failed: {}", error);
         }

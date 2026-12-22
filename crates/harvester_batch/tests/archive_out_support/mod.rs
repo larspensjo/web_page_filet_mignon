@@ -128,7 +128,7 @@ impl Fixture {
     }
 
     pub fn portfolio(&self) -> harvester_core::morning_archive::PortfolioRecord {
-        let harvester_io::CheckpointRead::Loaded(mut checkpoint) =
+        let harvester_io::CheckpointRead::Loaded { mut checkpoint, .. } =
             harvester_io::load_checkpoint_record(&self.checkpoint)
         else {
             panic!("expected a readable checkpoint");
@@ -676,6 +676,9 @@ impl ContractFixture for HostServices {
                         file_observer,
                     )
                 };
+                if mode == "delay-overrides" {
+                    runner = runner.with_first_override_delay(Duration::from_millis(450));
+                }
                 if mode == "cycle-disconnected" || flush_fails {
                     runner = runner.with_result_sink(Box::new(FlushObserver {
                         flag: paths.output_dir.join("flush-called"),

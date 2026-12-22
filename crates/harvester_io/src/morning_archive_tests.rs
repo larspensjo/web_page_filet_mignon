@@ -22,7 +22,7 @@ const LATER: &str = "2026-10-03T11:00:00Z";
 
 fn loaded_checkpoint(path: &Path) -> BriefingCheckpoint {
     let read = load_checkpoint_record(path);
-    let CheckpointRead::Loaded(checkpoint) = read else {
+    let CheckpointRead::Loaded { checkpoint, .. } = read else {
         panic!(
             "expected a loadable checkpoint at {}: {read:?}",
             path.display()

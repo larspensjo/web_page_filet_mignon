@@ -48,9 +48,47 @@ pub struct OverrideKey {
     pub prompt_version: PromptVersion,
 }
 
+/// A known checkpoint. A missing date here means the checkpoint was cleared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExclusionWindow {
+    pub since_utc: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignalOverride {
+    pub key: OverrideKey,
+    /// Unassigned until the first valid load, including files rewritten by older builds.
+    pub window: Option<ExclusionWindow>,
+}
+
+impl From<OverrideKey> for SignalOverride {
+    fn from(key: OverrideKey) -> Self {
+        Self { key, window: None }
+    }
+}
+
+/// Keep only entries belonging to the durable value, including for CLI edits.
+pub fn end_for_checkpoint(entries: &mut Vec<SignalOverride>, current: ExclusionWindow) -> usize {
+    let before = entries.len();
+    entries.retain(|entry| entry.window == Some(current));
+    before - entries.len()
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct ExclusionReference {
+    // Late file hydration must assign legacy keys to the original window.
+    pub first_loaded: Option<ExclusionWindow>,
+    pub current: Option<ExclusionWindow>,
+    // Unlike the desktop status, track even superseded requests until they reply.
+    pub pending: HashMap<u64, ExclusionWindow>,
+    pub last_write: Option<u64>,
+    pub stale: bool,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SignalExclusions {
     excluded: HashSet<OverrideKey>,
+    entries: Vec<SignalOverride>,
 }
 
 impl SignalExclusions {
@@ -58,16 +96,34 @@ impl SignalExclusions {
         &self.excluded
     }
 
+    pub(crate) fn snapshot(&self) -> Vec<SignalOverride> {
+        self.entries.clone()
+    }
+
+    pub(crate) fn replace(&mut self, entries: Vec<SignalOverride>) {
+        self.excluded = entries.iter().map(|e| e.key.clone()).collect();
+        self.entries = entries;
+    }
+
+    #[cfg(test)]
     pub(crate) fn set_excluded(&mut self, set: HashSet<OverrideKey>) {
-        self.excluded = set;
+        self.replace(set.into_iter().map(Into::into).collect());
     }
 
+    #[cfg(test)]
     pub(crate) fn add_exclusion(&mut self, key: OverrideKey) {
-        self.excluded.insert(key);
+        if self.excluded.insert(key.clone()) {
+            self.entries.push(key.into());
+        }
     }
 
-    pub(crate) fn remove_exclusion(&mut self, key: &OverrideKey) {
-        self.excluded.remove(key);
+    pub(crate) fn toggle(&mut self, key: OverrideKey, window: Option<ExclusionWindow>) {
+        if self.excluded.remove(&key) {
+            self.entries.retain(|entry| entry.key != key);
+        } else {
+            self.excluded.insert(key.clone());
+            self.entries.push(SignalOverride { key, window });
+        }
     }
 
     pub fn override_fingerprint(&self) -> String {

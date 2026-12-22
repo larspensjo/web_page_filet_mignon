@@ -69,12 +69,19 @@ fn successful_archive_checkpoint_switches_from_24h_to_empty_since_archive_and_pe
     let state = update(
         state,
         Msg::BriefingCheckpointSaveSucceeded {
+            write_sequence: 1,
             save_id: save_id + 1,
         },
     )
     .0;
     assert_eq!(state.job_list_mode(), crate::JobListMode::Last24Hours);
-    let (state, effects) = update(state, Msg::BriefingCheckpointSaveSucceeded { save_id });
+    let (state, effects) = update(
+        state,
+        Msg::BriefingCheckpointSaveSucceeded {
+            write_sequence: 1,
+            save_id,
+        },
+    );
     assert_eq!(state.job_list_mode(), crate::JobListMode::SinceCheckpoint);
     assert!(state.view().desktop_job_list.rows.is_empty());
     assert!(effects.iter().any(|effect| matches!(effect,
@@ -125,6 +132,7 @@ fn unsuccessful_or_checkpoint_free_archive_preserves_the_24h_view() {
                     update(
                         state,
                         Msg::BriefingCheckpointSaveFailed {
+                            write_sequence: 1,
                             save_id: 1,
                             reason: "disk full".into(),
                         },
@@ -137,9 +145,22 @@ fn unsuccessful_or_checkpoint_free_archive_preserves_the_24h_view() {
                         Msg::BriefingCheckpointSet(Some("2026-09-28T13:00:00Z".into())),
                     )
                     .0;
-                    let state =
-                        update(state, Msg::BriefingCheckpointSaveSucceeded { save_id: 1 }).0;
-                    update(state, Msg::BriefingCheckpointSaveSucceeded { save_id: 2 }).0
+                    let state = update(
+                        state,
+                        Msg::BriefingCheckpointSaveSucceeded {
+                            write_sequence: 1,
+                            save_id: 1,
+                        },
+                    )
+                    .0;
+                    update(
+                        state,
+                        Msg::BriefingCheckpointSaveSucceeded {
+                            write_sequence: 2,
+                            save_id: 2,
+                        },
+                    )
+                    .0
                 }
                 _ => state,
             }
@@ -172,6 +193,7 @@ fn superseded_checkpoint_save_acknowledgement_still_reports_kept_copy() {
     let (state, _) = update(
         state,
         Msg::BriefingCheckpointSaveRecovered {
+            write_sequence: 1,
             save_id: 1,
             kept_copy: "output/.briefing_checkpoint.unreadable-20260323T000000Z.ron".into(),
         },
@@ -180,7 +202,13 @@ fn superseded_checkpoint_save_acknowledgement_still_reports_kept_copy() {
         state.view().checkpoint_status_message.as_deref(),
         Some("Checkpoint saving...")
     );
-    let (state, _) = update(state, Msg::BriefingCheckpointSaveSucceeded { save_id: 2 });
+    let (state, _) = update(
+        state,
+        Msg::BriefingCheckpointSaveSucceeded {
+            write_sequence: 2,
+            save_id: 2,
+        },
+    );
     assert_eq!(
         state.view().checkpoint_status_message.as_deref(),
         Some("Checkpoint saved. The damaged file was kept as .briefing_checkpoint.unreadable-20260323T000000Z.ron."),
@@ -214,7 +242,13 @@ fn briefing_checkpoint_save_success_clears_pending_status() {
         })
     );
 
-    let (state, follow_up) = update(state, Msg::BriefingCheckpointSaveSucceeded { save_id: 1 });
+    let (state, follow_up) = update(
+        state,
+        Msg::BriefingCheckpointSaveSucceeded {
+            write_sequence: 1,
+            save_id: 1,
+        },
+    );
     assert!(follow_up.is_empty());
     assert_eq!(state.briefing_since_utc(), Some(checkpoint));
     assert_eq!(state.pending_briefing_checkpoint_save(), None);
@@ -240,6 +274,7 @@ fn briefing_checkpoint_save_failure_reverts_in_memory_state() {
     let (state, follow_up) = update(
         state,
         Msg::BriefingCheckpointSaveFailed {
+            write_sequence: 1,
             save_id: 1,
             reason: "disk full".to_string(),
         },
@@ -268,6 +303,7 @@ fn briefing_checkpoint_loaded_clears_pending_save_tracking() {
     let (state, follow_up) = update(
         state,
         Msg::BriefingCheckpointLoaded {
+            invalid_date: false,
             portfolio: Default::default(),
             since_utc: Some("2026-03-25T00:00:00Z".to_string()),
         },
@@ -311,6 +347,7 @@ fn stale_checkpoint_save_failure_is_ignored_when_newer_save_is_pending() {
     let (state, follow_up) = update(
         state,
         Msg::BriefingCheckpointSaveFailed {
+            write_sequence: 1,
             save_id: 1,
             reason: "stale failure".to_string(),
         },

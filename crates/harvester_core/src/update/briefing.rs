@@ -8,10 +8,8 @@ use std::path::Path;
 pub(super) fn handle_checkpoint_loaded(
     state: &mut AppState,
     checkpoint: BriefingCheckpoint,
+    valid: bool,
 ) -> Vec<Effect> {
-    if state.morning_archive.is_some() {
-        return morning::checkpoint_loaded(state, checkpoint);
-    }
     let parsed = checkpoint.since_utc.as_deref().and_then(|s| {
         match chrono::DateTime::parse_from_rfc3339(s) {
             Ok(dt) => Some(dt.with_timezone(&chrono::Utc)),
@@ -24,11 +22,23 @@ pub(super) fn handle_checkpoint_loaded(
             }
         }
     });
+    let mut effects = if valid && (checkpoint.since_utc.is_none() || parsed.is_some()) {
+        super::signal_candidate::checkpoint_loaded(
+            state,
+            crate::ExclusionWindow { since_utc: parsed },
+        )
+    } else {
+        vec![]
+    };
+    if state.morning_archive.is_some() {
+        effects.extend(morning::checkpoint_loaded(state, checkpoint));
+        return effects;
+    }
     state.restored_checkpoint_ready = true;
     state.set_briefing_since_utc(parsed);
     state.set_briefing_portfolio(checkpoint.portfolio);
     state.clear_briefing_checkpoint_save_tracking();
-    vec![]
+    effects
 }
 
 pub(super) fn handle_checkpoint_load_failed(state: &mut AppState, reason: &str) -> Vec<Effect> {
@@ -36,7 +46,7 @@ pub(super) fn handle_checkpoint_load_failed(state: &mut AppState, reason: &str) 
         morning::checkpoint_load_failed(state, reason);
         return Vec::new();
     }
-    handle_checkpoint_loaded(state, BriefingCheckpoint::default())
+    handle_checkpoint_loaded(state, BriefingCheckpoint::default(), false)
 }
 
 pub(super) fn handle_malformed_checkpoint(
@@ -56,6 +66,7 @@ pub(super) fn handle_malformed_checkpoint(
             since_utc: recovered_since_utc,
             ..Default::default()
         },
+        false,
     );
     let date_notice = if state.briefing_since_utc().is_some() {
         "The desktop uses its start date."
@@ -74,8 +85,10 @@ pub(super) fn handle_malformed_checkpoint(
 pub(super) fn handle_checkpoint_save_succeeded(
     state: &mut AppState,
     save_id: u64,
+    write_sequence: u64,
     kept_copy: Option<&Path>,
 ) -> Vec<Effect> {
+    let effects = super::signal_candidate::desktop_saved(state, save_id, write_sequence);
     if let Some(path) = kept_copy {
         let name = path
             .file_name()
@@ -86,14 +99,14 @@ pub(super) fn handle_checkpoint_save_succeeded(
         ));
     }
     if !state.finish_briefing_checkpoint_save_success(save_id) {
-        return vec![];
+        return effects;
     }
     engine_info!("[briefing-checkpoint] save succeeded save_id={}", save_id);
     if kept_copy.is_some() {
         state.set_briefing_portfolio(Default::default());
     }
     state.mark_dirty();
-    vec![]
+    effects
 }
 
 pub(super) fn handle_checkpoint_save_failed(
@@ -101,6 +114,7 @@ pub(super) fn handle_checkpoint_save_failed(
     save_id: u64,
     reason: String,
 ) -> Vec<Effect> {
+    state.exclusion_reference.pending.remove(&save_id);
     if !state.finish_briefing_checkpoint_save_failure(save_id, &reason) {
         return vec![];
     }

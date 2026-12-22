@@ -887,6 +887,7 @@ mod tests {
     fn settle_startup(mut state: AppState) {
         for msg in [
             Msg::BriefingCheckpointLoaded {
+                invalid_date: false,
                 since_utc: None,
                 portfolio: Default::default(),
             },
@@ -930,7 +931,7 @@ mod tests {
     fn hydrate_state_from_disk_reduces_exclusions_before_startup_replies() {
         let dir = tempfile::tempdir().unwrap();
         let paths = missing_dates_fixture(dir.path());
-        let overrides = [harvester_core::OverrideKey {
+        let overrides: std::collections::HashSet<_> = [harvester_core::OverrideKey {
             signal_key: "saved-exclusion".into(),
             prompt_id: PromptId::ArticleSignalCandidate.to_string(),
             prompt_version: 1,
@@ -939,7 +940,11 @@ mod tests {
         .collect();
         crate::signal_candidate_overrides_store::save(
             &paths.signal_candidate_overrides_path,
-            &overrides,
+            &overrides
+                .iter()
+                .cloned()
+                .map(Into::into)
+                .collect::<Vec<_>>(),
         )
         .unwrap();
         let (state, effects) =
@@ -1006,6 +1011,7 @@ mod tests {
         update(
             state,
             Msg::BriefingCheckpointLoaded {
+                invalid_date: false,
                 portfolio: Default::default(),
                 since_utc: Some("2026-09-01T00:00:00Z".into()),
             },

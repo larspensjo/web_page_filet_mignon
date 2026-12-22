@@ -1716,6 +1716,7 @@ dependencies = [
  "harvester_ui_bridge",
  "log",
  "openai_provider_kit",
+ "ron",
  "serde",
  "serde_json",
  "tempfile",

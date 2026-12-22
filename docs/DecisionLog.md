@@ -596,3 +596,8 @@ Consequences: Refines 2026-11-27 "Failed articles never hold back the morning ar
 Decision: An article waiting after a connection or system failure goes into a later morning archive once processed, even if it was fetched before that archive's start. Never drop it before it is in an archive the portfolio confirmed, named as left out, or passed over by the normal selection like any other article; never put an article in two confirmed archives.
 Context: The morning start moves on once an archive is confirmed, so a waiting article would otherwise never reach a brief.
 Consequences: Refines 2026-11-27 "Archive windows are half-open" and 2026-12-19 "A selected article the archive cannot include is left out and named"; neither is edited.
+
+## 2026-12-22 - A manual exclusion lasts until the checkpoint moves
+Decision: A story excluded by hand stays excluded until the checkpoint changes, by any path, and then ends; a failed, interrupted, held-back or empty export keeps it. Never end an exclusion before the checkpoint change is saved, and never let one outlive it.
+Context: Exclusions were cleared when a checkpoint export was submitted, so a failed export's retry could include a removed story; an exclusion names a news event, so a longer life would hide later articles on it.
+Consequences: The exclusion file gains an optional field that older builds ignore.

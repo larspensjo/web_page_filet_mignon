@@ -120,6 +120,7 @@ pub(crate) fn run_import_mode(
     let cost_display = "unavailable".to_string();
     progress.finish(&cost_display, &mut std::io::stdout());
 
+    effect_runner.flush_overrides();
     let result_save_error = effect_runner.flush_results().err();
     let state = settle_import(state, &effect_runner);
     drop(effect_runner);

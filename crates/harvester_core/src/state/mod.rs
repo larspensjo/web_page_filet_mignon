@@ -354,6 +354,7 @@ pub struct AppState {
     consecutive_system_failures: u32,
     summary_cache: SummaryCache,
     signal_candidate: crate::signal_candidate::SignalCandidateSession,
+    pub(crate) exclusion_reference: crate::signal_candidate::ExclusionReference,
     signal_exclusions: crate::signal_candidate::SignalExclusions,
     signal_candidate_cache: crate::signal_candidate_cache::SignalCandidateCache,
     signal_candidate_inputs:
@@ -491,6 +492,7 @@ impl Default for AppState {
             consecutive_system_failures: 0,
             summary_cache: SummaryCache::new(),
             signal_candidate: crate::signal_candidate::SignalCandidateSession::default(),
+            exclusion_reference: Default::default(),
             signal_exclusions: crate::signal_candidate::SignalExclusions::default(),
             startup_inputs: StartupReadiness::default(),
             signal_candidate_cache: crate::signal_candidate_cache::SignalCandidateCache::default(),

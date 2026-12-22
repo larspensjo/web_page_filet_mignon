@@ -15,6 +15,9 @@ use harvester_engine::{
 };
 use std::collections::{HashMap, HashSet};
 
+#[path = "exclusion_tests.rs"]
+mod exclusion_tests;
+
 #[path = "morning_archive_tests.rs"]
 mod morning_archive_tests;
 
@@ -165,6 +168,7 @@ fn load(state: AppState, articles: &[LoadedArticle]) -> AppState {
 fn replies(mut state: AppState) -> AppState {
     for msg in [
         Msg::BriefingCheckpointLoaded {
+            invalid_date: false,
             since_utc: None,
             portfolio: Default::default(),
         },
@@ -304,7 +308,7 @@ impl Fixture {
                 cache: self.scores.clone(),
             },
             Msg::SignalCandidateOverridesLoaded {
-                overrides: self.exclusions.clone(),
+                overrides: self.exclusions.iter().cloned().map(Into::into).collect(),
             },
             Msg::RestoreDesktopView {
                 mode: None,
@@ -527,6 +531,7 @@ fn prompt_context_failure_reads_unavailable_with_zero() {
     assert_zero(&state, Status::Unavailable);
     for msg in [
         Msg::BriefingCheckpointLoaded {
+            invalid_date: false,
             since_utc: None,
             portfolio: Default::default(),
         },
@@ -649,6 +654,7 @@ fn selection_restores_after_missing_or_blank_startup_model() {
                 effective_models,
             },
             Msg::BriefingCheckpointLoaded {
+                invalid_date: false,
                 since_utc: None,
                 portfolio: Default::default(),
             },
@@ -679,6 +685,7 @@ fn selection_restores_after_startup_prompt_context_failure() {
             reason: "required context missing".into(),
         },
         Msg::BriefingCheckpointLoaded {
+            invalid_date: false,
             since_utc: None,
             portfolio: Default::default(),
         },
@@ -721,6 +728,7 @@ fn selection_restore_waits_for_every_pending_startup_input_even_after_failure() 
         let mut delayed = None;
         for (index, msg) in [
             Msg::BriefingCheckpointLoaded {
+                invalid_date: false,
                 since_utc: None,
                 portfolio: Default::default(),
             },
@@ -760,7 +768,13 @@ fn late_exclusions_lower_the_count_like_a_toggle() {
     let overrides = std::mem::take(&mut f.exclusions);
     let state = f.ready();
     assert_eq!(state.archive_meter_view().selected_count, 3);
-    let state = update(state, Msg::SignalCandidateOverridesLoaded { overrides }).0;
+    let state = update(
+        state,
+        Msg::SignalCandidateOverridesLoaded {
+            overrides: overrides.into_iter().map(Into::into).collect(),
+        },
+    )
+    .0;
     assert_eq!(state.archive_meter_view().selected_count, 2);
     let state = update(
         state,
@@ -860,6 +874,7 @@ fn meter_ignores_out_of_window_and_non_actionable_scores() {
     let state = update(
         replies(f.hydrate()),
         Msg::BriefingCheckpointLoaded {
+            invalid_date: false,
             portfolio: Default::default(),
             since_utc: Some("2026-10-03T06:00:00Z".into()),
         },
@@ -904,6 +919,7 @@ fn unsettled_count_counts_only_unsettled_window_articles() {
     let state = update(
         replies(f.hydrate()),
         Msg::BriefingCheckpointLoaded {
+            invalid_date: false,
             portfolio: Default::default(),
             since_utc: Some("2026-10-03T06:00:00Z".into()),
         },
@@ -964,6 +980,7 @@ fn startup_message_orders_never_over_count() {
                     update(
                         state,
                         Msg::BriefingCheckpointLoaded {
+                            invalid_date: false,
                             since_utc: None,
                             portfolio: Default::default(),
                         },
@@ -1018,8 +1035,10 @@ fn fresh_window_after_checkpoint_archive_reads_zero_then_grows() {
             use_signal_candidates: true,
         },
     );
-    assert!(state.signal_exclusions().excluded().is_empty());
-    assert!(effects.iter().any(|e| matches!(e, Effect::PersistSignalCandidateOverrides { overrides } if overrides.is_empty())));
+    assert!(!state.signal_exclusions().excluded().is_empty());
+    assert!(!effects
+        .iter()
+        .any(|e| matches!(e, Effect::PersistSignalCandidateOverrides { .. })));
     let (state, effects) = update(
         state,
         Msg::ArchiveExportCompleted {
@@ -1036,7 +1055,16 @@ fn fresh_window_after_checkpoint_archive_reads_zero_then_grows() {
             _ => None,
         })
         .unwrap();
-    let state = update(state, Msg::BriefingCheckpointSaveSucceeded { save_id }).0;
+    let (state, effects) = update(
+        state,
+        Msg::BriefingCheckpointSaveSucceeded {
+            write_sequence: 1,
+            save_id,
+        },
+    );
+    assert!(state.signal_exclusions().excluded().is_empty());
+    assert!(effects.iter().any(|e| matches!(e, Effect::PersistSignalCandidateOverrides { overrides } if overrides.is_empty())));
+
     assert_zero(&state, Status::NotScoredYet);
     let mut fresh = Fixture::new(&[
         ("new-a", Some(5), true, None),

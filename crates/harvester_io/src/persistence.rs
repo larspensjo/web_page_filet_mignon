@@ -926,12 +926,15 @@ fn is_safe_downloaded_path(value: &str) -> bool {
 // Briefing Checkpoint Persistence
 // ──────────────────────────────────────────────────────────────────────────
 
-static CHECKPOINT_WRITE: Mutex<()> = Mutex::new(());
+static CHECKPOINT_WRITE: Mutex<u64> = Mutex::new(0);
 
 #[derive(Debug)]
 pub enum CheckpointRead {
     Missing,
-    Loaded(BriefingCheckpoint),
+    Loaded {
+        checkpoint: BriefingCheckpoint,
+        invalid_date: bool,
+    },
     Malformed {
         recovered_since_utc: Option<String>,
         position: ron::error::Span,
@@ -979,7 +982,10 @@ fn read_checkpoint_record(path: &Path) -> CheckpointRead {
         return CheckpointRead::Missing;
     }
     match ron::de::from_bytes(&bytes) {
-        Ok(checkpoint) => CheckpointRead::Loaded(checkpoint),
+        Ok(checkpoint) => CheckpointRead::Loaded {
+            checkpoint,
+            invalid_date: false,
+        },
         Err(error) => {
             let recovered_since_utc = ron::de::from_bytes::<DesktopCheckpointField>(&bytes)
                 .ok()
@@ -1005,7 +1011,10 @@ pub(crate) fn blank_ron_contains_nul(bytes: &[u8]) -> Option<bool> {
 pub fn load_checkpoint_record(path: &Path) -> CheckpointRead {
     let mut read = read_checkpoint_record(path);
     match &mut read {
-        CheckpointRead::Loaded(checkpoint) => {
+        CheckpointRead::Loaded {
+            checkpoint,
+            invalid_date,
+        } => {
             if let Some(value) = &checkpoint.since_utc {
                 match chrono::DateTime::parse_from_rfc3339(value) {
                     Ok(_) => engine_info!("[briefing-checkpoint] loaded: {value}"),
@@ -1014,6 +1023,7 @@ pub fn load_checkpoint_record(path: &Path) -> CheckpointRead {
                             "[briefing-checkpoint] invalid RFC3339 in {}: {e}",
                             path.display()
                         );
+                        *invalid_date = true;
                         checkpoint.since_utc = None;
                     }
                 }
@@ -1037,7 +1047,7 @@ pub fn load_checkpoint_record(path: &Path) -> CheckpointRead {
 pub fn load_briefing_checkpoint(path: &Path) -> Option<String> {
     match load_checkpoint_record(path) {
         CheckpointRead::Missing => None,
-        CheckpointRead::Loaded(checkpoint) => checkpoint.since_utc,
+        CheckpointRead::Loaded { checkpoint, .. } => checkpoint.since_utc,
         CheckpointRead::Malformed {
             recovered_since_utc,
             ..
@@ -1055,6 +1065,13 @@ pub fn save_briefing_checkpoint(
     path: &Path,
     since_utc: Option<&str>,
 ) -> Result<Option<PathBuf>, String> {
+    save_checkpoint_sequenced(path, since_utc).1
+}
+
+pub(crate) fn save_checkpoint_sequenced(
+    path: &Path,
+    since_utc: Option<&str>,
+) -> (u64, Result<Option<PathBuf>, String>) {
     edit_checkpoint(path, CheckpointEditPolicy::DesktopRecover, |persisted| {
         persisted.set_since_utc(since_utc.map(str::to_owned))
     })
@@ -1076,7 +1093,8 @@ pub(crate) fn save_portfolio_record(
             }
         }
         merge_portfolio_record(persisted, key, record, checkpoint)
-    })?;
+    })
+    .1?;
     // Log only durable retirements, including those recovered on startup.
     for url in retired {
         engine_info!("[morning-archive] retired carry target={key} url={url}");
@@ -1088,13 +1106,23 @@ fn edit_checkpoint(
     path: &Path,
     policy: CheckpointEditPolicy,
     edit: impl FnOnce(&mut BriefingCheckpoint),
-) -> Result<Option<PathBuf>, String> {
-    let _write = CHECKPOINT_WRITE
+) -> (u64, Result<Option<PathBuf>, String>) {
+    let mut sequence = CHECKPOINT_WRITE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *sequence += 1;
+    let result = edit_checkpoint_locked(path, policy, edit);
+    (*sequence, result)
+}
+
+fn edit_checkpoint_locked(
+    path: &Path,
+    policy: CheckpointEditPolicy,
+    edit: impl FnOnce(&mut BriefingCheckpoint),
+) -> Result<Option<PathBuf>, String> {
     let (mut persisted, kept_copy) = match read_checkpoint_record(path) {
         CheckpointRead::Missing => (BriefingCheckpoint::default(), None),
-        CheckpointRead::Loaded(checkpoint) => (checkpoint, None),
+        CheckpointRead::Loaded { checkpoint, .. } => (checkpoint, None),
         CheckpointRead::Unreadable(reason) => return Err(reason),
         CheckpointRead::Malformed {
             recovered_since_utc,
@@ -1302,6 +1330,7 @@ mod briefing_checkpoint_tests {
             fs::create_dir(&path).unwrap();
             checkpoint.since_utc = Some("2025-12-31T23:00:00Z".into());
         })
+        .1
         .unwrap_err();
 
         let kept = fs::read_dir(dir.path())
@@ -1380,9 +1409,14 @@ mod briefing_checkpoint_tests {
         std::fs::write(&path, ron::to_string(&checkpoint).unwrap()).unwrap();
         assert!(load_briefing_checkpoint(&path).is_none());
         let read = load_checkpoint_record(&path);
-        let CheckpointRead::Loaded(loaded) = read else {
+        let CheckpointRead::Loaded {
+            checkpoint: loaded,
+            invalid_date,
+        } = read
+        else {
             panic!("decodable checkpoint with an invalid desktop date did not report a loaded record: {read:?}");
         };
+        assert!(invalid_date);
         assert_eq!(loaded.since_utc, None);
         assert_eq!(loaded.portfolio, checkpoint.portfolio);
     }
