@@ -85,15 +85,6 @@ With no arguments, the batch launcher builds the working tree and supplies the
 fixed stored-key flag. External scheduling starts a new process for each cycle. Run
 `harvester_batch --help` for browser-page import and checkpoint commands.
 
-The unattended morning run uses the local release branch `morning`.
-Before the first run, create it at the commit on `main` whose full checks passed
-and which the Orchestrator named in `advance morning to <hash>`. Use the same
-command for each approved fast-forward. It prints the old and new commit hashes.
-
-```powershell
-.\scripts\Advance-MorningBranch.ps1 -Commit <hash>
-```
-
 Run the morning batch and write the portfolio archive:
 
 ```powershell
@@ -106,12 +97,11 @@ output directory. A morning run requires the stored OpenAI key. A missing Brave
 key counts as a failed source and other sources still poll. The morning run
 prints and logs the ID and reason for each failed source.
 
-The launcher manages `C:\Users\larsp\src\harvester-morning` as a separate clone
-of the local `morning` branch. Commits on `main` take effect in the morning run
-when the release branch advances. The launcher creates the clone on the first
-run and accepts only fast-forward updates. It uses `cargo build --locked` to
-build the batch executable there, then runs it with the main repository's
-output, sources, contexts, and prompts.
+The launcher builds the latest commit on local `main` in this folder with
+`cargo build --locked`, then runs it. It stops before building, with a message and
+`update_failed`, when the folder is not on `main` or has uncommitted changes outside
+`docs/` and the top-level Markdown files. It also stops without running if the
+folder changes during the build.
 
 The launcher or batch executable ends each reported morning outcome with one
 ASCII line in the form `HARVESTER_RESULT {json}` with `"v":2`. Exit codes are 0 for `exported`, 10 for

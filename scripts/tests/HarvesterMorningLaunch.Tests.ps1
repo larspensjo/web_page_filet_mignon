@@ -5,38 +5,22 @@ BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..\lib\HarvesterLaunch.psm1') -Force
 
     function New-MorningTestCase {
-        param([string]$TestRoot, [switch]$MissingCheckout, [switch]$MissingBinary)
+        param([string]$TestRoot, [switch]$MissingBinary)
 
         $root = Join-Path $TestRoot ([guid]::NewGuid().ToString())
         $repository = Join-Path $root 'main repository'
-        $checkout = Join-Path $root 'morning checkout'
-        $binary = Join-Path $checkout 'target\debug\harvester_batch.exe'
+        $binary = Join-Path $repository 'target\debug\harvester_batch.exe'
         $target = Join-Path $root 'portfolio archive.md'
-        New-Item -ItemType Directory -Path $repository -Force | Out-Null
-        if (-not $MissingCheckout) {
-            New-Item -ItemType Directory -Path (Split-Path -Parent $binary) -Force | Out-Null
-            if (-not $MissingBinary) {
-                New-Item -ItemType File -Path $binary | Out-Null
-            }
-        }
+        New-Item -ItemType Directory -Path (Split-Path -Parent $binary) -Force | Out-Null
+        if (-not $MissingBinary) { New-Item -ItemType File -Path $binary | Out-Null }
 
         $commit = 'a' * 40
-        $initialCommit = 'b' * 40
         $childResult = 'HARVESTER_RESULT {"status":"nothing_new","commit":"' + $commit + '"}'
         $responses = @{
-            'clone' = @{ Code = 0; Output = @() }
-            'rev-parse --show-toplevel' = @{ Code = 0; Output = $checkout.Replace('\', '/') }
-            'rev-parse --verify HEAD' = @{ Code = 0; Output = $initialCommit }
-            'remote get-url origin' = @{ Code = 0; Output = $repository }
-            'symbolic-ref --quiet HEAD' = @{ Code = 0; Output = 'refs/heads/morning' }
-            'status --porcelain --untracked-files=normal' = @{ Code = 0; Output = @() }
-            'rev-parse --verify --quiet refs/heads/morning' = @{ Code = 0; Output = $commit }
-            "merge-base --is-ancestor $commit refs/heads/main" = @{ Code = 0; Output = @() }
-            'fetch origin morning' = @{ Code = 0; Output = @() }
-            'rev-parse FETCH_HEAD' = @{ Code = 0; Output = $commit }
-            'merge-base --is-ancestor HEAD FETCH_HEAD' = @{ Code = 0; Output = @() }
-            'merge --ff-only FETCH_HEAD' = @{ Code = 0; Output = @() }
-            'rev-parse HEAD' = @{ Code = 0; Output = $commit }
+            'rev-parse --show-toplevel' = @{ Code = 0; Output = $repository.Replace('\', '/') }
+            'rev-parse --verify HEAD' = @{ Code = 0; Output = $commit }
+            'symbolic-ref --quiet HEAD' = @{ Code = 0; Output = 'refs/heads/main' }
+            'status' = @{ Code = 0; Output = @() }
             'cargo' = @{ Code = 0; Output = @() }
             'child' = @{ Code = 10; Output = @('child output', $childResult) }
         }
@@ -45,15 +29,7 @@ BeforeAll {
             param($Command, $ArgumentList, $WorkingDirectory, $ExitCode, $Environment)
 
             $step = switch -CaseSensitive ($Command) {
-                'git' {
-                    if ($ArgumentList[0] -ceq '-C') {
-                        $ArgumentList[2..($ArgumentList.Count - 1)] -join ' '
-                    } elseif ($ArgumentList[0] -ceq 'clone') {
-                        'clone'
-                    } else {
-                        $ArgumentList -join ' '
-                    }
-                }
+                'git' { if ($ArgumentList[0] -ceq 'status') { 'status' } else { $ArgumentList -join ' ' } }
                 'cargo' { 'cargo' }
                 default { if ($Command -ceq $binary) { 'child' } else { $Command } }
             }
@@ -67,10 +43,9 @@ BeforeAll {
             if (-not $responses.ContainsKey($step)) { throw "Unexpected process: $Command $ArgumentList" }
             $response = $responses[$step]
             if ($response.ContainsKey('StartError')) { throw $response.StartError }
-            if ($step -ceq 'clone' -and $response.Code -eq 0) {
-                New-Item -ItemType Directory -Path (Split-Path -Parent $binary) -Force | Out-Null
-                New-Item -ItemType File -Path $binary | Out-Null
-                $responses['rev-parse --verify HEAD'].Output = $commit
+            # AfterBuild replaces git answers once cargo has run.
+            if ($step -ceq 'cargo' -and $response.ContainsKey('AfterBuild')) {
+                foreach ($key in $response.AfterBuild.Keys) { $responses[$key] = $response.AfterBuild[$key] }
             }
             $response.Output
             $ExitCode.Value = $response.Code
@@ -78,17 +53,14 @@ BeforeAll {
 
         [pscustomobject]@{
             Repository = $repository
-            Checkout = $checkout
             Binary = $binary
             Target = $target
             Commit = $commit
-            InitialCommit = $initialCommit
             Responses = $responses
             Calls = $calls
             ChildResult = $childResult
             Parameters = @{
                 RepositoryRoot = $repository
-                MorningCheckout = $checkout
                 ProcessRunner = $runner
                 EnvironmentVariableProbe = {}
             }
@@ -131,9 +103,7 @@ BeforeAll {
     function Assert-MorningGitSafety {
         param($Calls)
         foreach ($call in $Calls | Where-Object Command -CEQ 'git') {
-            $verb = if ($call.Arguments[0] -ceq '-C') { $call.Arguments[2] } else { $call.Arguments[0] }
-            @('reset', 'clean', 'checkout', 'stash', 'rebase', 'worktree') | Should -Not -Contain $verb
-            if ($verb -ceq 'fetch') { ($call.Arguments[-3..-1] -join ' ') | Should -BeExactly 'fetch origin morning' }
+            @('rev-parse', 'symbolic-ref', 'status') | Should -Contain $call.Arguments[0]
         }
     }
 }
@@ -174,113 +144,53 @@ Describe 'Harvester morning launch policy' {
         Assert-MorningFailure $output 'usage_error' $reason
     }
 
-    It 'clones a missing checkout once, then verifies the fetched tip before building' {
-        $fixture = New-MorningTestCase $TestDrive -MissingCheckout
-        $params = $fixture.Parameters
-        $output = @(Invoke-HarvesterMorningLaunch @params -ArgumentList @('--archive-out', $fixture.Target) -ExitCode ([ref]$code))
-
-        @($fixture.Calls | Where-Object Step -CEQ 'clone').Count | Should -Be 1
-        $clone = $fixture.Calls[2]
-        $clone.Command | Should -BeExactly 'git'
-        ($clone.Arguments -join '|') | Should -BeExactly "clone|--branch|morning|--single-branch|$($fixture.Repository)|$($fixture.Checkout)"
-        $clone.Directory | Should -BeExactly $fixture.Repository
-        ($fixture.Calls.Step -join '|') | Should -Match '\|clone\|.*\|rev-parse HEAD\|cargo\|child$'
-        $code | Should -Be 10
-        $output[-1] | Should -BeExactly $fixture.ChildResult
-    }
-
-    It 'stops immediately if the clone fails' {
-        $fixture = New-MorningTestCase $TestDrive -MissingCheckout
-        $fixture.Responses['clone'].Code = 1
-        $params = $fixture.Parameters
-        $output = @(Invoke-HarvesterMorningLaunch @params -ArgumentList @('--archive-out', $fixture.Target) -ExitCode ([ref]$code))
-
-        ($fixture.Calls.Step -join '|') |
-            Should -BeExactly "rev-parse --verify --quiet refs/heads/morning|merge-base --is-ancestor $($fixture.Commit) refs/heads/main|clone"
-        $code | Should -Be 23
-        Assert-MorningFailure $output 'update_failed' 'clone_failed'
-    }
-
-    It 'refuses to clone when the release branch is missing' {
-        $fixture = New-MorningTestCase $TestDrive -MissingCheckout
-        $fixture.Responses['rev-parse --verify --quiet refs/heads/morning'] = @{ Code = 1; Output = @() }
-        $params = $fixture.Parameters
-        $output = @(Invoke-HarvesterMorningLaunch @params -ArgumentList @('--archive-out', $fixture.Target) -ExitCode ([ref]$code))
-
-        ($fixture.Calls.Step -join '|') | Should -BeExactly 'rev-parse --verify --quiet refs/heads/morning'
-        $code | Should -Be 23
-        Assert-MorningFailure $output 'update_failed' 'no_morning_branch'
-    }
-
-    It 'validates and fast-forwards a clean checkout in order' {
+    It 'checks the folder, builds, checks again and runs, in that order' {
         $params = $fixture.Parameters
         Invoke-HarvesterMorningLaunch @params -ArgumentList @('--archive-out', $fixture.Target) -ExitCode ([ref]$code) | Out-Null
 
-        $expected = @(
-            'rev-parse --show-toplevel', 'rev-parse --verify HEAD', 'remote get-url origin', 'symbolic-ref --quiet HEAD',
-            'status --porcelain --untracked-files=normal', 'rev-parse --verify --quiet refs/heads/morning',
-            "merge-base --is-ancestor $($fixture.Commit) refs/heads/main", 'fetch origin morning', 'rev-parse FETCH_HEAD',
-            'merge-base --is-ancestor HEAD FETCH_HEAD', 'merge --ff-only FETCH_HEAD', 'rev-parse HEAD',
-            'cargo', 'child'
-        )
-        ($fixture.Calls.Step -join '|') | Should -BeExactly ($expected -join '|')
-        foreach ($call in $fixture.Calls | Where-Object Command -CEQ 'git') {
-            $call.Directory | Should -BeExactly $fixture.Repository
-            if ($call.Arguments[0] -ceq '-C') { $call.Arguments[1] | Should -BeExactly $fixture.Checkout }
-        }
-        $fixture.Calls[4].Environment.GIT_OPTIONAL_LOCKS | Should -BeExactly '0'
+        $check = @('rev-parse --show-toplevel', 'rev-parse --verify HEAD', 'symbolic-ref --quiet HEAD', 'status')
+        ($fixture.Calls.Step -join '|') | Should -BeExactly (($check + 'cargo' + $check + 'child') -join '|')
+        foreach ($call in $fixture.Calls) { $call.Directory | Should -BeExactly $fixture.Repository }
+        $fixture.Calls[3].Environment.GIT_OPTIONAL_LOCKS | Should -BeExactly '0'
         $code | Should -Be 10
     }
 
-    It 'builds the same release when main advances and the morning merge is already up to date' {
-        # A newer descendant main still yields a successful ancestry check for the same release.
-        $fixture.Responses['rev-parse --verify HEAD'].Output = $fixture.Commit
-        $fixture.Responses['merge --ff-only FETCH_HEAD'].Output = 'Already up to date.'
-        $params = $fixture.Parameters
-        $output = @(Invoke-HarvesterMorningLaunch @params -ArgumentList @('--archive-out', $fixture.Target) -ExitCode ([ref]$code))
-
-        $code | Should -Be 10
-        $fixture.Calls.Step | Should -Contain "merge-base --is-ancestor $($fixture.Commit) refs/heads/main"
-        $fixture.Calls.Step | Should -Contain 'fetch origin morning'
-        $fixture.Calls.Step | Should -Contain 'merge --ff-only FETCH_HEAD'
-        $fixture.Calls[-2].Command | Should -BeExactly 'cargo'
-        $fixture.Calls[-1].Environment.HARVESTER_MORNING_COMMIT | Should -BeExactly $fixture.Commit
-        $output[-1] | Should -BeExactly $fixture.ChildResult
-    }
-
-    It 'stops after <name> without building or running' -ForEach @(
-        @{ name = 'a non-repository'; step = 'rev-parse --show-toplevel'; response = @{ Code = 128; Output = @() }; count = 1; reason = 'checkout_foreign' }
-        @{ name = 'a mismatched top level'; step = 'rev-parse --show-toplevel'; response = @{ Code = 0; Output = 'C:\other' }; count = 1; reason = 'checkout_foreign' }
-        @{ name = 'the wrong origin'; step = 'remote get-url origin'; response = @{ Code = 0; Output = 'C:\other' }; count = 3; reason = 'checkout_foreign' }
-        @{ name = 'the old main branch'; step = 'symbolic-ref --quiet HEAD'; response = @{ Code = 0; Output = 'refs/heads/main' }; count = 4; reason = 'checkout_foreign' }
-        @{ name = 'a detached HEAD'; step = 'symbolic-ref --quiet HEAD'; response = @{ Code = 1; Output = @() }; count = 4; reason = 'checkout_foreign' }
-        @{ name = 'a dirty checkout'; step = 'status --porcelain --untracked-files=normal'; response = @{ Code = 0; Output = '?? local-note.txt' }; count = 5; reason = 'checkout_dirty' }
-        @{ name = 'a missing release branch'; step = 'rev-parse --verify --quiet refs/heads/morning'; response = @{ Code = 1; Output = @() }; count = 6; reason = 'no_morning_branch' }
-        @{ name = 'a release branch outside main'; step = 'merge-base --is-ancestor <commit> refs/heads/main'; response = @{ Code = 1; Output = @() }; count = 7; reason = 'morning_not_on_main' }
-        @{ name = 'fetch failure'; step = 'fetch origin morning'; response = @{ Code = 1; Output = @() }; count = 8; reason = 'fast_forward_failed' }
-        @{ name = 'an unreadable FETCH_HEAD'; step = 'rev-parse FETCH_HEAD'; response = @{ Code = 128; Output = @() }; count = 9; reason = 'fast_forward_failed' }
-        @{ name = 'the release moving during the fetch'; step = 'rev-parse FETCH_HEAD'; response = @{ Code = 0; Output = ('d' * 40) }; count = 9; reason = 'fast_forward_failed' }
-        # Both histories are reported by Git as HEAD not being an ancestor of FETCH_HEAD.
-        @{ name = 'a clean but ahead checkout'; step = 'merge-base --is-ancestor HEAD FETCH_HEAD'; response = @{ Code = 1; Output = @() }; count = 10; reason = 'checkout_diverged' }
-        @{ name = 'a diverged checkout'; step = 'merge-base --is-ancestor HEAD FETCH_HEAD'; response = @{ Code = 1; Output = @() }; count = 10; reason = 'checkout_diverged' }
-        @{ name = 'merge failure'; step = 'merge --ff-only FETCH_HEAD'; response = @{ Code = 1; Output = @() }; count = 11; reason = 'fast_forward_failed' }
-        @{ name = 'HEAD differs from the fetched commit after merge'; step = 'rev-parse HEAD'; response = @{ Code = 0; Output = ('d' * 40) }; count = 12; reason = 'fast_forward_failed' }
+    It 'stops before building with <name>' -ForEach @(
+        @{ name = 'a non-repository'; step = 'rev-parse --show-toplevel'; response = @{ Code = 128; Output = @() }; count = 1; reason = 'checkout_unreadable'; message = '*Git could not read*' }
+        @{ name = 'a mismatched top level'; step = 'rev-parse --show-toplevel'; response = @{ Code = 0; Output = 'C:\other' }; count = 1; reason = 'checkout_unreadable'; message = '*Git could not read*' }
+        @{ name = 'git missing'; step = 'rev-parse --show-toplevel'; response = @{ StartError = 'git not found' }; count = 1; reason = 'checkout_unreadable'; message = '*Git could not read*' }
+        @{ name = 'an unreadable HEAD'; step = 'rev-parse --verify HEAD'; response = @{ Code = 128; Output = @() }; count = 2; reason = 'checkout_unreadable'; message = '*Git could not read*' }
+        @{ name = 'another branch'; step = 'symbolic-ref --quiet HEAD'; response = @{ Code = 0; Output = 'refs/heads/feature/x' }; count = 3; reason = 'not_on_main'; message = "*it is on 'feature/x'. Switch back to main*" }
+        @{ name = 'a detached HEAD'; step = 'symbolic-ref --quiet HEAD'; response = @{ Code = 1; Output = @() }; count = 3; reason = 'not_on_main'; message = '*it is not on any branch. Switch back to main*' }
+        @{ name = 'a failed status'; step = 'status'; response = @{ Code = 128; Output = @() }; count = 4; reason = 'checkout_unreadable'; message = '*Git could not read*' }
+        @{ name = 'one code change'; step = 'status'; response = @{ Code = 0; Output = ' M crates/a.rs' }; count = 4; reason = 'uncommitted_code'; message = '*(1 path: crates/a.rs)*uncommitted docs are fine*' }
+        @{ name = 'several code changes'; step = 'status'; response = @{ Code = 0; Output = @(' M crates/a.rs', '?? new.rs') }; count = 4; reason = 'uncommitted_code'; message = '*(2 paths, for example crates/a.rs)*' }
     ) {
-        $expectedStep = $step.Replace('<commit>', $fixture.Commit)
-        $fixture.Responses[$expectedStep] = $response
+        $fixture.Responses[$step] = $response
         $params = $fixture.Parameters
-        $output = @(Invoke-HarvesterMorningLaunch @params -ArgumentList @('--archive-out', $fixture.Target) -ExitCode ([ref]$code))
+        $output = @(Invoke-HarvesterMorningLaunch @params -ArgumentList @('--archive-out', $fixture.Target) -ExitCode ([ref]$code) -InformationVariable said 6>$null)
 
         $fixture.Calls.Count | Should -Be $count
-        $fixture.Calls[-1].Step | Should -BeExactly $expectedStep
-        $fixture.Calls.Step | Should -Not -Contain 'cargo'
-        $fixture.Calls.Step | Should -Not -Contain 'child'
-        if ($count -le 10) {
-            $fixture.Calls.Step | Should -Not -Contain 'merge --ff-only FETCH_HEAD'
-        }
         $code | Should -Be 23
-        $expectedCommit = if ($step -ceq 'rev-parse HEAD') { $response.Output } elseif ($count -ge 3) { $fixture.InitialCommit }
+        ($said -join "`n") | Should -BeLike "[[]morning-archive] $message"
+        $expectedCommit = if ($count -ge 3) { $fixture.Commit }
         Assert-MorningFailure $output 'update_failed' $reason $expectedCommit
+    }
+
+    It 'does not run the build when <name> during it' -ForEach @(
+        @{ name = 'main moves'; after = @{ 'rev-parse --verify HEAD' = @{ Code = 0; Output = ('d' * 40) } } }
+        @{ name = 'code is edited'; after = @{ 'status' = @{ Code = 0; Output = ' M crates/a.rs' } } }
+        @{ name = 'the branch changes'; after = @{ 'symbolic-ref --quiet HEAD' = @{ Code = 0; Output = 'refs/heads/other' } } }
+    ) {
+        $fixture.Responses['cargo'].AfterBuild = $after
+        $params = $fixture.Parameters
+        $output = @(Invoke-HarvesterMorningLaunch @params -ArgumentList @('--archive-out', $fixture.Target) -ExitCode ([ref]$code) -InformationVariable said 6>$null)
+
+        $fixture.Calls.Step | Should -Contain 'cargo'
+        $fixture.Calls.Step | Should -Not -Contain 'child'
+        $code | Should -Be 23
+        ($said -join "`n") | Should -BeLike '*changed while the morning run was building*'
+        Assert-MorningFailure $output 'update_failed' 'changed_during_build' $fixture.Commit
     }
 
     It 'stops after a failed cargo build' {
@@ -310,7 +220,6 @@ Describe 'Harvester morning launch policy' {
         $params = $fixture.Parameters
         $output = @(Invoke-HarvesterMorningLaunch @params -ArgumentList @('--archive-out', $fixture.Target) -ExitCode ([ref]$code) *>&1)
 
-        $fixture.Calls[-2].Command | Should -BeExactly 'cargo'
         $fixture.Calls[-1].Command | Should -BeExactly $fixture.Binary
         $code | Should -Be 24
         Assert-MorningFailure $output 'build_failed' 'child_start_failed' $fixture.Commit
@@ -331,12 +240,12 @@ Describe 'Harvester morning launch policy' {
         $argumentList = @($inputArguments | ForEach-Object { $_.Replace('<target>', $fixture.Target) })
         $output = @(Invoke-HarvesterMorningLaunch @params -ArgumentList $argumentList -ExitCode ([ref]$code) *>&1)
 
-        $build = $fixture.Calls[-2]
+        $build = $fixture.Calls | Where-Object Step -CEQ 'cargo'
         $build.Command | Should -BeExactly 'cargo'
         ($build.Arguments -join '|') | Should -BeExactly 'build|--locked|-p|harvester_batch|--bin|harvester_batch'
-        $build.Directory | Should -BeExactly $fixture.Checkout
-        $build.Environment.CARGO_INCREMENTAL | Should -BeExactly '0'
-        $build.Environment.CARGO_TARGET_DIR | Should -BeExactly (Join-Path $fixture.Checkout 'target')
+        $build.Directory | Should -BeExactly $fixture.Repository
+        $build.Environment.Count | Should -Be 1
+        $build.Environment.CARGO_TARGET_DIR | Should -BeExactly (Join-Path $fixture.Repository 'target')
 
         $child = $fixture.Calls[-1]
         $child.Command | Should -BeExactly $fixture.Binary
@@ -359,64 +268,59 @@ Describe 'Harvester morning launch policy' {
     }
 }
 
-Describe 'Harvester release branch advance' {
+Describe 'Harvester morning folder check against real git' {
     BeforeEach {
-        $fixture = New-MorningTestCase $TestDrive
-        $next = $fixture.Commit
-        $old = $fixture.InitialCommit
-        $commitInput = $next.Substring(0, 8)
-        $resolveStep = "rev-parse --verify --quiet --end-of-options $($commitInput)^{commit}"
-        $onMainStep = "merge-base --is-ancestor $next refs/heads/main"
-        $currentStep = 'rev-parse --verify --quiet refs/heads/morning'
-        $ancestorStep = "merge-base --is-ancestor $old $next"
-        $updateStep = "update-ref --no-deref refs/heads/morning $next $old"
-        $fixture.Responses[$resolveStep] = @{ Code = 0; Output = $next }
-        $fixture.Responses[$currentStep].Output = $old
-        $fixture.Responses[$ancestorStep] = @{ Code = 0; Output = @() }
-        $fixture.Responses[$updateStep] = @{ Code = 0; Output = @() }
-        $advanceParameters = @{
-            RepositoryRoot = $fixture.Repository
-            ProcessRunner = $fixture.Parameters.ProcessRunner
-            Commit = $commitInput
+        Mock -ModuleName HarvesterLaunch Set-HarvesterLaunchUtf8ProcessEncoding {}
+        $repository = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        New-Item -ItemType Directory -Path $repository | Out-Null
+        # TestDrive can be a short path, while git reports the long one.
+        $repository = (& { git init -q -b main $repository; git -C $repository rev-parse --show-toplevel }) -replace '/', '\'
+        git -C $repository config user.name test
+        git -C $repository config user.email test@example.invalid
+        git -C $repository config commit.gpgsign false
+        git -C $repository config core.autocrlf false
+        # The launcher must see untracked files even when config hides them.
+        git -C $repository config status.showUntrackedFiles no
+        foreach ($path in 'code.rs', 'README.md', 'docs/a.md', 'contexts/c.toml', 'crates/x/README.md') {
+            New-Item -ItemType File -Path (Join-Path $repository $path) -Value $path -Force | Out-Null
         }
+        git -C $repository add -A
+        git -C $repository commit -q -m base
+        $built = [System.Collections.Generic.List[string]]::new()
+        $runner = {
+            param($Command, $ArgumentList, $WorkingDirectory, $ExitCode, $Environment)
+            if ($Command -cne 'git') { $built.Add($Command); $ExitCode.Value = 101; return }
+            Push-Location -LiteralPath $WorkingDirectory
+            try { & git @ArgumentList 2>$null; $ExitCode.Value = $LASTEXITCODE } finally { Pop-Location }
+        }.GetNewClosure()
+        $code = -1
     }
 
-    AfterEach {
-        Assert-MorningGitSafety $fixture.Calls
-    }
+    It '<result> with <name>' -ForEach @(
+        @{ name = 'a clean folder'; change = {}; result = 'builds' }
+        @{ name = 'edited and new docs'; change = { 'x' > README.md; 'x' > docs/a.md; 'x' > docs/new.txt; 'x' > NOTES.md }; result = 'builds' }
+        @{ name = 'edited code'; change = { 'x' > code.rs }; result = 'uncommitted_code' }
+        @{ name = 'staged code'; change = { 'x' > code.rs; git add code.rs }; result = 'uncommitted_code' }
+        @{ name = 'a new untracked file'; change = { 'x' > new.rs }; result = 'uncommitted_code' }
+        @{ name = 'an edited context'; change = { 'x' > contexts/c.toml }; result = 'uncommitted_code' }
+        @{ name = 'Markdown inside a crate'; change = { 'x' > crates/x/README.md }; result = 'uncommitted_code' }
+        @{ name = 'code moved into docs'; change = { git mv code.rs docs/code.rs }; result = 'uncommitted_code' }
+        @{ name = 'another branch'; change = { git switch -q -c other }; result = 'not_on_main' }
+        @{ name = 'a detached HEAD'; change = { git switch -q --detach }; result = 'not_on_main' }
+    ) {
+        Push-Location -LiteralPath $repository
+        try { & $change } finally { Pop-Location }
+        $output = @(Invoke-HarvesterMorningLaunch -RepositoryRoot $repository -ProcessRunner $runner -EnvironmentVariableProbe {} `
+                -ArgumentList @('--archive-out', 'C:\archive.md') -ExitCode ([ref]$code) 6>$null)
 
-    It 'refuses a candidate outside local main' {
-        $fixture.Responses[$onMainStep].Code = 1
-        { Invoke-HarvesterMorningBranchAdvance @advanceParameters } | Should -Throw '*on local main*'
-        ($fixture.Calls.Step -join '|') | Should -BeExactly "$resolveStep|$onMainStep"
-    }
-
-    It 'refuses a candidate that cannot fast-forward the release branch' {
-        $fixture.Responses[$ancestorStep].Code = 1
-        { Invoke-HarvesterMorningBranchAdvance @advanceParameters } | Should -Throw '*fast-forward morning*'
-        ($fixture.Calls.Step -join '|') | Should -BeExactly "$resolveStep|$onMainStep|$currentStep|$ancestorStep"
-    }
-
-    It 'creates the release branch with an expected absent value' {
-        $fixture.Responses[$currentStep] = @{ Code = 1; Output = @() }
-        $createStep = "update-ref --no-deref refs/heads/morning $next $('0' * 40)"
-        $fixture.Responses[$createStep] = @{ Code = 0; Output = @() }
-
-        Invoke-HarvesterMorningBranchAdvance @advanceParameters | Should -BeExactly "morning (absent) -> $next"
-        ($fixture.Calls.Step -join '|') | Should -BeExactly "$resolveStep|$onMainStep|$currentStep|$createStep"
-    }
-
-    It 'advances the release branch using the previously observed ref value' {
-        Invoke-HarvesterMorningBranchAdvance @advanceParameters | Should -BeExactly "morning $old -> $next"
-        ($fixture.Calls.Step -join '|') | Should -BeExactly "$resolveStep|$onMainStep|$currentStep|$ancestorStep|$updateStep"
-        foreach ($call in $fixture.Calls) { $call.Directory | Should -BeExactly $fixture.Repository }
-    }
-
-    It 'refuses a concurrent ref change without retrying' {
-        $fixture.Responses[$updateStep].Code = 128
-        { Invoke-HarvesterMorningBranchAdvance @advanceParameters } | Should -Throw '*Cannot update morning*'
-        $fixture.Calls.Count | Should -Be 5
-        $fixture.Calls[-1].Step | Should -BeExactly $updateStep
+        $reason = ($output[-1].Substring('HARVESTER_RESULT '.Length) | ConvertFrom-Json).reason
+        if ($result -ceq 'builds') {
+            $built | Should -Be @('cargo')
+            $reason | Should -BeExactly 'cargo_failed'
+        } else {
+            $built.Count | Should -Be 0
+            $reason | Should -BeExactly $result
+        }
     }
 }
 

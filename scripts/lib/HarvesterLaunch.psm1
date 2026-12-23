@@ -272,90 +272,50 @@ function Test-HarvesterCheckoutPath {
     [string]::Equals($actual, $ExpectedPath, [StringComparison]::OrdinalIgnoreCase)
 }
 
-function Get-HarvesterMorningCheckoutFailure {
-    param([hashtable]$Git, [string]$MorningCheckout, [ref]$CheckoutCommit)
-
-    $inCheckout = @('-C', $MorningCheckout)
-    $topLevel = Invoke-HarvesterMorningGit @Git -ArgumentList ($inCheckout + @('rev-parse', '--show-toplevel'))
-    if ($topLevel.Code -ne 0 -or -not (Test-HarvesterCheckoutPath $topLevel.Output $MorningCheckout)) {
-        return 'checkout_foreign'
-    }
-    $head = Invoke-HarvesterMorningGit @Git -ArgumentList ($inCheckout + @('rev-parse', '--verify', 'HEAD'))
-    $CheckoutCommit.Value = Get-HarvesterGitCommitId $head
-    if (-not $CheckoutCommit.Value) { return 'checkout_foreign' }
-
-    $origin = Invoke-HarvesterMorningGit @Git -ArgumentList ($inCheckout + @('remote', 'get-url', 'origin'))
-    if ($origin.Code -ne 0 -or -not (Test-HarvesterCheckoutPath $origin.Output $Git.RepositoryRoot)) {
-        return 'checkout_foreign'
-    }
-    $branch = Invoke-HarvesterMorningGit @Git -ArgumentList ($inCheckout + @('symbolic-ref', '--quiet', 'HEAD'))
-    if ($branch.Code -ne 0 -or $branch.Output.Count -ne 1 -or $branch.Output[0] -cne 'refs/heads/morning') {
-        return 'checkout_foreign'
-    }
-
-    # Keep the preflight read-only and include untracked files even if Git config hides them.
-    $statusEnvironment = @{ GIT_OPTIONAL_LOCKS = '0' }
-    $statusArgs = $inCheckout + @('status', '--porcelain', '--untracked-files=normal')
-    $status = Invoke-HarvesterMorningGit @Git -ArgumentList $statusArgs -Environment $statusEnvironment
-    if ($status.Code -ne 0) { return 'checkout_foreign' }
-    if ($status.Output.Count -ne 0) { return 'checkout_dirty' }
-}
-
-function Get-HarvesterMorningUpdateFailure {
-    param([string]$RepositoryRoot, [string]$MorningCheckout, [scriptblock]$ProcessRunner, [ref]$CheckoutCommit)
+# Returns $null when the folder is on main with no uncommitted code, else the reason and a plain message.
+function Get-HarvesterMorningFolderFailure {
+    param([string]$RepositoryRoot, [scriptblock]$ProcessRunner, [ref]$Commit)
 
     $git = @{ RepositoryRoot = $RepositoryRoot; ProcessRunner = $ProcessRunner }
-    $inCheckout = @('-C', $MorningCheckout)
-    $failureReason = 'checkout_foreign'
+    $unreadable = [pscustomobject]@{
+        Reason  = 'checkout_unreadable'
+        Message = "Git could not read the Harvester folder '$RepositoryRoot', so the morning run did not start."
+    }
     try {
-        $exists = Test-Path -LiteralPath $MorningCheckout
-        if ($exists) {
-            $checkoutFailure = Get-HarvesterMorningCheckoutFailure $git $MorningCheckout $CheckoutCommit
-            if ($checkoutFailure) { return $checkoutFailure }
+        $topLevel = Invoke-HarvesterMorningGit @git -ArgumentList @('rev-parse', '--show-toplevel')
+        if ($topLevel.Code -ne 0 -or -not (Test-HarvesterCheckoutPath $topLevel.Output $RepositoryRoot)) { return $unreadable }
+        $Commit.Value = Get-HarvesterGitCommitId (Invoke-HarvesterMorningGit @git -ArgumentList @('rev-parse', '--verify', 'HEAD'))
+        if (-not $Commit.Value) { return $unreadable }
+
+        $branch = Invoke-HarvesterMorningGit @git -ArgumentList @('symbolic-ref', '--quiet', 'HEAD')
+        if ($branch.Code -notin 0, 1) { return $unreadable }
+        if ($branch.Code -eq 1 -or $branch.Output.Count -ne 1 -or $branch.Output[0] -cne 'refs/heads/main') {
+            $where = if ($branch.Code -eq 1) { 'not on any branch' } else { "on '$(($branch.Output -join ' ') -creplace '^refs/heads/', '')'" }
+            return [pscustomobject]@{
+                Reason  = 'not_on_main'
+                Message = "The morning run builds the Harvester folder on branch main, but it is $where. Switch back to main and run again."
+            }
         }
 
-        $failureReason = 'fast_forward_failed'
-        $release = Invoke-HarvesterMorningGit @git -ArgumentList @('rev-parse', '--verify', '--quiet', 'refs/heads/morning')
-        if ($release.Code -eq 1) { return 'no_morning_branch' }
-        $releaseCommit = Get-HarvesterGitCommitId $release
-        if (-not $releaseCommit) { return $failureReason }
-        $onMain = Invoke-HarvesterMorningGit @git -ArgumentList @('merge-base', '--is-ancestor', $releaseCommit, 'refs/heads/main')
-        if ($onMain.Code -eq 1) { return 'morning_not_on_main' }
-        if ($onMain.Code -ne 0) { return $failureReason }
-
-        if (-not $exists) {
-            $failureReason = 'clone_failed'
-            $clone = Invoke-HarvesterMorningGit @git -ArgumentList @(
-                'clone', '--branch', 'morning', '--single-branch', $RepositoryRoot, $MorningCheckout
-            )
-            if ($clone.Code -ne 0) { return $failureReason }
-            $failureReason = 'checkout_foreign'
-            $checkoutFailure = Get-HarvesterMorningCheckoutFailure $git $MorningCheckout $CheckoutCommit
-            if ($checkoutFailure) { return $checkoutFailure }
+        # Everything outside docs/ and the top-level Markdown files counts as code. Without rename
+        # detection, a code file moved into docs/ still shows as a deletion. The check stays
+        # read-only and includes untracked files even if Git config hides them.
+        $status = Invoke-HarvesterMorningGit @git -Environment @{ GIT_OPTIONAL_LOCKS = '0' } -ArgumentList @(
+            'status', '--porcelain', '--no-renames', '--untracked-files=normal', '--', '.', ':(exclude)docs', ':(exclude,glob)*.md'
+        )
+        if ($status.Code -ne 0) { return $unreadable }
+        if ($status.Output.Count -ne 0) {
+            $count = $status.Output.Count
+            $example = ([string]$status.Output[0]).Substring(3)
+            $files = if ($count -eq 1) { "1 path: $example" } else { "$count paths, for example $example" }
+            return [pscustomobject]@{
+                Reason  = 'uncommitted_code'
+                Message = "The Harvester folder has uncommitted code changes ($files). Commit or undo them and run again; uncommitted docs are fine."
+            }
         }
-
-        $failureReason = 'fast_forward_failed'
-        $fetch = Invoke-HarvesterMorningGit @git -ArgumentList ($inCheckout + @('fetch', 'origin', 'morning'))
-        if ($fetch.Code -ne 0) { return $failureReason }
-        $fetched = Invoke-HarvesterMorningGit @git -ArgumentList ($inCheckout + @('rev-parse', 'FETCH_HEAD'))
-        $fetchedCommit = Get-HarvesterGitCommitId $fetched
-        # If the release ref moved during this run, the next launch validates the new tip.
-        if ($fetchedCommit -cne $releaseCommit) { return $failureReason }
-
-        # A fast-forward-only merge alone also accepts a checkout that is already ahead.
-        $failureReason = 'checkout_diverged'
-        $ancestor = Invoke-HarvesterMorningGit @git -ArgumentList ($inCheckout + @('merge-base', '--is-ancestor', 'HEAD', 'FETCH_HEAD'))
-        if ($ancestor.Code -ne 0) { return $failureReason }
-
-        $failureReason = 'fast_forward_failed'
-        $merge = Invoke-HarvesterMorningGit @git -ArgumentList ($inCheckout + @('merge', '--ff-only', 'FETCH_HEAD'))
-        if ($merge.Code -ne 0) { return $failureReason }
-        $head = Invoke-HarvesterMorningGit @git -ArgumentList ($inCheckout + @('rev-parse', 'HEAD'))
-        $CheckoutCommit.Value = Get-HarvesterGitCommitId $head
-        if ($CheckoutCommit.Value -cne $fetchedCommit) { return $failureReason }
     }
     catch {
-        return $failureReason
+        return $unreadable
     }
 }
 
@@ -372,8 +332,6 @@ function Invoke-HarvesterMorningLaunch {
 
         [Parameter(Mandatory)]
         [ref]$ExitCode,
-
-        [string]$MorningCheckout = 'C:\Users\larsp\src\harvester-morning',
 
         [scriptblock]$ProcessRunner,
 
@@ -408,37 +366,47 @@ function Invoke-HarvesterMorningLaunch {
     }
 
     $main = [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath($RepositoryRoot))
-    $checkout = [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath($MorningCheckout))
     $runner = Get-HarvesterMorningProcessRunner $ProcessRunner
-    $checkoutCommit = $null
-    $updateFailure = Get-HarvesterMorningUpdateFailure $main $checkout $runner ([ref]$checkoutCommit)
-    if ($null -ne $updateFailure) {
+    $commit = $null
+    $failure = Get-HarvesterMorningFolderFailure $main $runner ([ref]$commit)
+    if ($null -ne $failure) {
         $ExitCode.Value = 23
-        Write-HarvesterMorningFailure 'update_failed' $updateFailure $checkoutCommit
+        # AI_portfolio shows lines with this prefix on screen while the run goes.
+        Write-Host "[morning-archive] $($failure.Message)"
+        Write-HarvesterMorningFailure 'update_failed' $failure.Reason $commit
         return
     }
 
-    $spec = Get-HarvesterLaunchSpec -Name Batch -RepositoryRoot $checkout
-    $buildEnvironment = @{
-        CARGO_INCREMENTAL = '0'
-        CARGO_TARGET_DIR = Join-Path $checkout 'target'
-    }
+    $spec = Get-HarvesterLaunchSpec -Name Batch -RepositoryRoot $main
+    # Pin the folder's own target so an inherited setting cannot leave an older executable to run.
+    $buildEnvironment = @{ CARGO_TARGET_DIR = Join-Path $main 'target' }
     $buildArguments = @('build', '--locked', '-p', $spec.Package, '--bin', $spec.Package)
     $buildCode = -1
     try {
-        & $runner 'cargo' $buildArguments $checkout ([ref]$buildCode) $buildEnvironment | Out-Host
+        & $runner 'cargo' $buildArguments $main ([ref]$buildCode) $buildEnvironment | Out-Host
     }
     catch {
         $buildCode = 1
     }
     if ($buildCode -ne 0) {
         $ExitCode.Value = 24
-        Write-HarvesterMorningFailure 'build_failed' 'cargo_failed' $checkoutCommit
+        Write-HarvesterMorningFailure 'build_failed' 'cargo_failed' $commit
         return
     }
     if (-not (Test-Path -LiteralPath $spec.ExecutablePath -PathType Leaf)) {
         $ExitCode.Value = 24
-        Write-HarvesterMorningFailure 'build_failed' 'binary_missing' $checkoutCommit
+        Write-HarvesterMorningFailure 'build_failed' 'binary_missing' $commit
+        return
+    }
+
+    # Work may have been edited or committed while cargo read the files.
+    $builtCommit = $null
+    $failure = Get-HarvesterMorningFolderFailure $main $runner ([ref]$builtCommit)
+    if ($null -ne $failure -or $builtCommit -cne $commit) {
+        $ExitCode.Value = 23
+        Write-Host '[morning-archive] The Harvester folder changed while the morning run was building, so nothing was run. Run it again.'
+        if ($null -ne $failure) { Write-Host "[morning-archive] $($failure.Message)" }
+        Write-HarvesterMorningFailure 'update_failed' 'changed_during_build' $commit
         return
     }
 
@@ -449,61 +417,15 @@ function Invoke-HarvesterMorningLaunch {
         '--prompts-dir', (Join-Path $main 'prompts')
         '--archive-out', $archiveOut
     )
-    $childEnvironment = @{ HARVESTER_MORNING_COMMIT = $checkoutCommit }
+    $childEnvironment = @{ HARVESTER_MORNING_COMMIT = $commit }
     try {
         # Stream the batch's result directly and leave it as the final line.
         & $runner $spec.ExecutablePath $childArguments $main $ExitCode $childEnvironment
     }
     catch {
         $ExitCode.Value = 24
-        Write-HarvesterMorningFailure 'build_failed' 'child_start_failed' $checkoutCommit
+        Write-HarvesterMorningFailure 'build_failed' 'child_start_failed' $commit
     }
 }
 
-function Invoke-HarvesterMorningBranchAdvance {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$RepositoryRoot,
-
-        [Parameter(Mandatory)]
-        [ValidatePattern('\A[0-9a-fA-F]{4,40}\z')]
-        [string]$Commit,
-
-        [scriptblock]$ProcessRunner
-    )
-
-    $git = @{
-        RepositoryRoot = $RepositoryRoot
-        ProcessRunner = Get-HarvesterMorningProcessRunner $ProcessRunner
-    }
-    $resolved = Invoke-HarvesterMorningGit @git -ArgumentList @(
-        'rev-parse', '--verify', '--quiet', '--end-of-options', "$Commit^{commit}"
-    )
-    $next = Get-HarvesterGitCommitId $resolved
-    if (-not $next -or -not $next.StartsWith($Commit, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "Cannot resolve '$Commit' to a commit hash."
-    }
-    $onMain = Invoke-HarvesterMorningGit @git -ArgumentList @('merge-base', '--is-ancestor', $next, 'refs/heads/main')
-    if ($onMain.Code -ne 0) { throw "Cannot verify that commit $next is on local main." }
-
-    $ref = 'refs/heads/morning'
-    $current = Invoke-HarvesterMorningGit @git -ArgumentList @('rev-parse', '--verify', '--quiet', $ref)
-    if ($current.Code -eq 1) {
-        $old = '0' * 40
-        $oldLabel = '(absent)'
-    } else {
-        $old = Get-HarvesterGitCommitId $current
-        if (-not $old) { throw 'Cannot resolve the current morning branch.' }
-        $ancestor = Invoke-HarvesterMorningGit @git -ArgumentList @('merge-base', '--is-ancestor', $old, $next)
-        if ($ancestor.Code -ne 0) { throw "Cannot fast-forward morning from $old to $next." }
-        $oldLabel = $old
-    }
-
-    # Compare-and-swap protects the release ref if it changed during the checks.
-    $update = Invoke-HarvesterMorningGit @git -ArgumentList @('update-ref', '--no-deref', $ref, $next, $old)
-    if ($update.Code -ne 0) { throw "Cannot update morning from $oldLabel to $next." }
-    "morning $oldLabel -> $next"
-}
-
-Export-ModuleMember -Function Get-HarvesterLaunchSpec, Invoke-HarvesterLaunch, Invoke-HarvesterMorningLaunch, Invoke-HarvesterMorningBranchAdvance
+Export-ModuleMember -Function Get-HarvesterLaunchSpec, Invoke-HarvesterLaunch, Invoke-HarvesterMorningLaunch

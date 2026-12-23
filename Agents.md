@@ -43,12 +43,12 @@ terms of observable outcomes.
   APIs. This includes the morning launcher. Use the keyless build, test, Pester,
   and IPC-probe paths. Tests and tools never pass `--use-stored-keys` to a Harvester
   executable.
-- The morning launcher owns `C:\Users\larsp\src\harvester-morning` and updates it
-  by clone and fast-forward only. Agents never use it as a working directory,
-  build location, or command location. Lars measures its size after the first build.
-  The morning run builds the local `morning` branch, which only the Orchestrator
-  advances with `Advance-MorningBranch.ps1` to a green commit on `main`, and
-  agents never commit to the release branch directly.
+- The morning run builds and runs the latest commit on local `main` in this folder,
+  so every commit on `main` goes live at the next morning run. It stops when the
+  folder is not on `main` or has uncommitted changes outside `docs/` and the
+  top-level Markdown files. Do code work in a separate worktree and bring only
+  checked commits to `main`; keep this folder on `main`. Never move `main` back
+  below a commit a morning run has used without Lars's decision.
 - Select checks appropriate to the change. Documentation-only edits do not need
   application builds or tests. Report checks that could not be completed.
 - For Rust changes, build with `cargo build`, run relevant tests, and finish with
@@ -58,10 +58,9 @@ terms of observable outcomes.
   `cargo clippy -p harvester_ui --all-targets -- -D warnings`.
 - Frontend checks run from `frontend/`: `npm run check`, `npm run build`, and
   `npm run fmt`.
-- A running plain batch locks the main repository's `target/debug/harvester_batch.exe`.
-  While it runs, build shared-crate changes with
-  `cargo build --workspace --exclude harvester_batch`. A morning run locks
-  `C:\Users\larsp\src\harvester-morning\target\debug\harvester_batch.exe`.
+- A running plain batch or morning run locks the main repository's
+  `target/debug/harvester_batch.exe`. While it runs, build shared-crate changes with
+  `cargo build --workspace --exclude harvester_batch`.
 - The keyless IPC probe is `cargo run -p harvester_ui -- --probe-ipc`. It needs a
   display and the GUI lock, takes about 150 seconds, writes
   `.local/probe/ipc-report.json`, and exits non-zero on a failed gate.

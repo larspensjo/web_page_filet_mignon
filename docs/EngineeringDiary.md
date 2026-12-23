@@ -3252,3 +3252,9 @@ Change: Summary validation skips blank entity names and keeps the first eight ke
 Lessons Learned: A strict check on model output should fail only when the result is unusable. A flaw that can be dropped without changing the meaning should be dropped and logged.
 Prevention: Tests cover both repairs with exact counts, a number hidden after the eighth key point, and a missing summary.
 Refs: crates/harvester_engine/src/llm/validation.rs, validate_summary_skips_empty_entity_names_and_keeps_the_rest, validate_summary_keeps_the_first_eight_key_points
+
+## 2026-12-23 - The morning run builds main in place
+Type: Implementation
+Context: The hand-moved release branch fell 30 commits behind `main`, so finished fixes did not reach the morning brief.
+Change: The morning launcher checks that its own repository is on `main` with no uncommitted code, builds there, repeats the check after the build and runs the result. The separate clone, the release-branch checks and `Advance-MorningBranch.ps1` are gone. Status runs with `--no-renames`, so code moved into `docs/` still counts as a code change.
+Refs: scripts/lib/HarvesterLaunch.psm1, scripts/tests/HarvesterMorningLaunch.Tests.ps1, docs/Architecture.md
