@@ -1,7 +1,7 @@
 # Plan: more of the important news reaches AI_portfolio
 
-**Status: revision 2, draft (2026-12-22). Planning only.** Nothing here is started, and no phase
-starts without its own go from Lars. Written from commit `814f609`; code references were read there.
+**Status (2026-12-23): Phases 1-4 and 2b are built and on `main`. Phase 5 is prepared, but no trial search
+has been made.** No phase starts without its own go from Lars. Written from commit `814f609`; code references were read there.
 
 This repository is public. The plan names public outlets and general industry terms only. Anything
 that says what is owned, watched or believed stays in the private audit folder
@@ -45,11 +45,11 @@ meant 39 of 67 (58%).
 
 | Step | Phase |
 |---|---|
-| Approve the theme search phrases, word for word | 5 |
+| Approve the theme search phrases, word for word (done 2026-12-23; any new wording needs a new approval) | 5 |
 | Edit the live source list `output\.sources.ron` (an agent prepares the exact file) | 5-9 |
 | Start every live run: launchers, real searches and paid AI calls | all go-lives |
 | Accept the keep/remove result | 8, 9 |
-| Approve the decision-log texts | 3, 5, 9 |
+| Approve the decision-log texts (Phase 5's was approved 2026-12-23) | 3, 5, 9 |
 
 Agents write code and tests, make keyless trials and
 prepare files.
@@ -64,7 +64,7 @@ prepare files.
 | 3 | A feed can no longer pass old news off as new; searches have a monthly ceiling | code | merge to `main` |
 | 3b | Only if days are skipped: searches look back over the gap | code | merge to `main` |
 | 4 | A paid summary is no longer thrown away over a trivial flaw | code | merge to `main` |
-| 5 | Silent searches are explained and repaired; theme searches are tried out | source list | Lars |
+| 5 | Silent searches are repaired; theme searches are tried out | source list | Lars |
 | 6 | The feeds are chosen on evidence | keyless trial | trial entries only |
 | 6b | Only if the trial shows the need: broad feeds are narrowed by headline words | code | merge to `main` |
 | 7 | The chosen sources go live, then everything is frozen | source list | Lars |
@@ -560,7 +560,7 @@ must fail before the change.
 
 ## Phase 5: repair silent searches and try theme searches
 
-**Outcome.** It is known why some searches return nothing, they are repaired, and candidate theme
+**Outcome.** It is known which form of the silent searches returns results, they are repaired, and candidate theme
 searches have shown what they would bring.
 
 **Step 1: which remedy would have helped (Claude, private folder, no network).** For each of the 18
@@ -568,7 +568,25 @@ never-found events, note which remedy would have caught it: repaired search, hig
 search or feed. Also note whether it would then have passed rating, summary and scoring. Only the
 totals go into this plan. Names go no further than the private folder.
 
-**Step 2: find the cause.** Lars adds these to the live list **in trial mode** for three runs of
+Done 2026-12-23. An event can count under several remedies. "Fits" means that the outlet, the name or the
+event's own headline matches; it is not proof that the search would have returned it.
+
+| Remedy | Fits | Possible |
+|---|---|---|
+| Repaired search | 3 | 0 |
+| Theme search, revised wording | 4 | 5 |
+| Feed proposed in Phase 6 | 6 | 3 |
+| Higher limit | 0 | 9 |
+
+- **11 of 18 fit at least one of the first three remedies**, 4 more are possible, 2 could only have come
+  through a higher limit, and 1 (a company filing) through none.
+- Of the 11, 4 would probably have passed rating, summary and scoring. For 7 that is unclear.
+- Higher limits cannot be judged for the audit period, because held-back links were not recorded then.
+- Three of the theme events are known only from outlets that refuse downloads. A theme search helps
+  there only if it finds another outlet.
+- One feed event was an update of a page dated five weeks earlier. The seven-day age limit would drop it.
+
+**Step 2: find the form that works.** Lars adds these to the live list **in trial mode** for three runs of
 either kind, on different days.
 The originals keep running.
 
@@ -576,35 +594,58 @@ The originals keep running.
 |---|---|
 | `brave-watch-ai-labs` split into two searches of 7 names, past day | number of alternatives |
 | The same 14 names in one search, past week | the past-day window |
-| The other 14-name search split into two of 7, past week | whether the same cause applies there |
+| The other 14-name search split into two of 7, past week | whether the same split helps there |
 
 **How to compare.** Use the number of results Brave **returned**, not the number of new links, since
 an earlier search may already have found the same ones. Compare only searches made in the same run
 whose answers could be read. Skipped, refused and unreadable searches are left out, and the trial
 continues until three comparable runs exist.
 
-If the halves return results and the originals do not, the number of alternatives is the cause. If
-only the past-week version returns results, it is the window. If all stay near zero, try single names
-in a second round to test the wording. Cost: 5 extra requests a day.
+If the halves return clearly more than the originals, that split works better and is used. If only the
+past-week version does, the longer window is used. If all stay near zero, try single names in a second
+round to test the wording. This shows which form works for these two searches. It does not prove why:
+splitting also changes the length, the mix of names and the ranking. Cost: 5 extra requests a day.
 
-**Step 3: repair.** Replace each affected search with the working form. Expected: at most 7
-alternatives per search. The space search also becomes two, after dropping spelling variants. That
+The entries are ready in the private folder with instructions for adding and removing them
+(2026-12-23). They only add to the live list, and Harvester's own list checker reads them as intended.
+Lars adds them before a day's first run, so that originals and trials are searched in the same run.
+On the morning of 23 December the two searches returned 0 and 2 results.
+
+**Step 3: repair.** Replace each affected search with the form that worked. The space search is not part
+of step 2, so it is split, after dropping spelling variants, only if its own trial of two halves also
+returns clearly more in three comparable runs. That trial starts only if splitting helped in step 2, and
+costs 2 extra requests a day (32 in all beside the other trials). If all three are split, that
 makes 23 searches, which leaves room for five theme searches within the limit of 28.
 
-**Step 4: theme searches in trial mode**, for at least five runs of either kind, on
-different days including three weekdays.
-**These phrases are a draft. None may be used before Lars has approved the exact wording.**
+**Step 4: theme searches in trial mode**, until **each** theme search has five answers that could be
+read, on different days including three weekdays. Skipped, refused and unreadable searches do not count.
+**Lars approved these five phrases, word for word, on 2026-12-23.** A phrase with any other wording needs
+a new approval before use. The approval does not cover the searches in step 2.
 
-| Id | Phrase |
+| Id | Approved phrase |
 |---|---|
-| `brave-theme-chip-prices` | "memory chip prices" OR "DRAM prices" OR "NAND prices" OR "GPU prices" OR "cloud GPU pricing" |
-| `brave-theme-data-center-power` | "data center" AND ("power grid" OR "grid connection" OR "electricity demand" OR "power purchase agreement") |
-| `brave-theme-chip-rules` | "chip export controls" OR "semiconductor tariffs" OR "AI chip exports" OR "AI legislation" |
-| `brave-theme-ai-economics` | "AI spending" OR "AI adoption" OR "AI pricing" OR "inference costs" |
-| `brave-theme-ai-safety` | "frontier AI" AND ("safety" OR "security" OR "evaluation") |
+| `brave-theme-chip-prices` | "memory prices" OR "DRAM prices" OR "NAND prices" OR "GPU prices" OR "GPU rental" |
+| `brave-theme-data-center-power` | "data center" AND ("power grid" OR "grid connection" OR "grid operator" OR "electricity demand" OR "permitting") |
+| `brave-theme-chip-rules` | "chip export controls" OR "chip exports" OR "chip tariffs" OR "Section 301" OR "AI legislation" |
+| `brave-theme-ai-economics` | "AI spending" OR "AI adoption" OR "inference costs" OR "token prices" OR "open-weight models" |
+| `brave-theme-ai-safety` | "frontier AI" OR "AI safety" OR "AI risk" |
 
-After the trial, keep a theme search only if the recorded headlines show dated events that no other
-source offered. Commentary, stock tips and market-report sales pitches do not count.
+All look back a week, because the past-day window is itself under suspicion in step 2. Cost: 5 extra
+requests a day, so **10 with step 2, and 30 searches a day in all**.
+
+**Why the first draft was changed.** It carried the wording of none of the four events that fit now. In
+the 1,933 articles saved 30 November - 14 December, "semiconductor tariffs" never occurred and "AI pricing"
+once, while "memory prices", "GPU rental" and "permitting" were common. The revised phrases occur in
+about 4-14 saved articles a day each. The broadest is `ai-economics`, where a third scored 60 or more;
+if it fills with commentary, propose a version without "AI adoption" to Lars. The wording was fitted to the audit's weeks, so only the trial
+and the measured weeks can show what it brings.
+
+After the trial, list the dated events in the recorded headlines that no **existing** source offered.
+Commentary, stock tips and market-report sales pitches do not count. If an existing source could not be
+read in a run, an event it might have offered is marked unclear and decides nothing alone. Judge the trial
+sources of Phases 5 and 6 as a group, as in Phase 8: keep the smallest combination that still brings all
+these events. Two trial sources that share an event are never both dropped because of each other. A
+theme search that brings no such event is dropped.
 
 **Step 5: higher limits.** The record now lists what the limits hold back. Propose a higher limit only
 for a search whose held-back headlines include events that would count as must-see and that no other
@@ -617,12 +658,9 @@ The repaired and approved searches go live in Phase 7, not here.
 **Rollback.** Remove the trial entries or restore the dated copy. Trials never affect the archive, but
 the requests they used stay used.
 **Human testing:** yes, all live searches are made by Lars's own runs.
-**Docs.** Diary (cause and rule for the number of alternatives), ThreatModel (what is sent to the
-search provider), and this decision-log draft for approval:
-
-> **2026-12-xx - Theme searches use general industry terms only**
-> Decision: A search by theme shall use general industry terms, and Lars approves its exact phrase before use. Never send the thesis's assumptions, conditions, positions or views to a search provider.
-> Context: Most searches name companies, so thesis evidence from elsewhere was missed. Lars allowed theme searches within this limit on 2026-12-22.
+**Docs.** Diary (which form worked, and what that does not prove), ThreatModel (what is sent to the
+search provider). The decision-log entry "Theme searches use general industry terms only" was approved by
+Lars and recorded on 2026-12-23.
 
 ## Phase 6: choose the feeds on evidence
 
@@ -675,7 +713,8 @@ passed step 1 run with limit 0 for at least five runs of either kind on differen
 Phase 5's trials.
 
 **Step 3: select.** From the record, count per feed the dated, relevant events that no current source
-offered. Drop feeds with none. Compare the number of fresh items a day with the limit: if a feed
+offered. Drop feeds with none, and choose among the rest together with Phase 5's trials, by the group rule
+in its step 4. Compare the number of fresh items a day with the limit: if a feed
 offers more than its limit, taking the newest few would miss most of it, and Phase 6b is needed.
 
 **Go-live.** Trial entries only. **Rollback.** Remove them. **Docs.** None yet.
@@ -1010,7 +1049,8 @@ run and the checks say what improved and what it cost.
 ## Decided by Lars
 
 - Never-found events first, then summaries. Measured on other weeks than the audit's.
-- Theme searches with general industry terms only, exact phrases approved by him.
+- Theme searches with general industry terms only, exact phrases approved by him. He approved the
+  decision-log entry and the five phrases in Phase 5 on 2026-12-23.
 - Techmeme: yardstick first, then a source if it would have added must-see events (2026-12-22).
 - The morning run will build the latest `main` directly, so the plan has no branch-advance steps
   (2026-12-23).
@@ -1039,12 +1079,12 @@ run and the checks say what improved and what it cost.
   a separate search tool would need a new launch policy.
 - **No retry for refused articles.** The site would refuse again. Feeds that suffer from it are dropped.
 - **Data Center Dynamics and similar closed sites stay out**, and headline-only notes are not planned.
-- **At most 7 alternatives per search** as the working rule, if Phase 5 confirms the cause.
+- **About 7 alternatives per search** as a working guide, if splitting helps in Phase 5. It is not a proven
+  limit, and each further search is tried before it is split.
 
 ## Open questions
 
-1. **Are the five theme phrases in Phase 5 acceptable, word for word?** Lars approves or edits them when
-   Phase 5 starts, before anything is sent. **Recommended: approve them as drafted.**
+None at present.
 
 ## Risks and unknowns
 

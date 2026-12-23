@@ -615,3 +615,7 @@ Consequences: Refines 2026-10-30 "Brave sources are searched at most once per 20
 Decision: The morning run builds and runs the latest commit on local main in the normal Harvester folder. Before building, it stops with a clear message if that folder is not on main or has uncommitted changes outside the documentation (docs/ and the top-level Markdown files); uncommitted documentation never stops it. There is no separate morning copy and no release branch. The morning path still accepts only the archive target. Moving main back below a commit a morning run has used is a data downgrade and needs Lars. This supersedes 2026-11-27 "The morning run builds only the released morning branch".
 Context: Why: the release branch was moved by hand and fell 30 commits behind main, so finished fixes did not reach the morning brief. Approved by Lars 2026-12-23.
 Refs: docs/Architecture.md (launch policy); scripts/lib/HarvesterLaunch.psm1
+
+## 2026-12-23 - Theme searches use general industry terms only
+Decision: A search by theme shall use general industry terms, and Lars approves its exact phrase before use. Never send the thesis's assumptions, conditions, positions or views to a search provider.
+Context: Most searches name companies, so thesis evidence from elsewhere was missed. Lars allowed theme searches within this limit on 2026-12-22.
