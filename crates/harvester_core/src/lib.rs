@@ -60,7 +60,7 @@ pub use run_progress::{
 };
 pub use signal_candidate::{
     compute_dialog_default, ArchiveFinalSelection, ArchiveSelectionSource, ExclusionWindow,
-    FullArchiveSelection, OverrideKey, ScoredCandidate, SelectionPolicy,
+    FullArchiveSelection, OverrideKey, ScoredCandidate, ScoringFailureClass, SelectionPolicy,
     SignalCandidateArchiveSelection, SignalCandidateDialogDefault, SignalCandidateGroupMembership,
     SignalCandidateSelection, SignalCandidateSession, SignalCandidateState, SignalOverride,
 };
@@ -96,9 +96,8 @@ pub use view_model::{
     ArchiveMeterView, ArchivePartialCoverageView, DesktopJobListView, JobFilterStatus,
     JobListRowView, JobRowView, LinkRowView, LlmModelUsageView, ReprocessNoticeView, RightPaneView,
     ScoreBand, SelectedJobView, SelectedJobVisibility, SignalCandidateOutcome, SignalCandidateRow,
-    SignalCandidateRowState, StopFinishButtonState, TriageAnnotationView, ARCHIVE_ARTICLE_TARGET,
-    DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, DESKTOP_JOB_LIST_MAX_ROWS,
-    DESKTOP_JOB_LIST_RECENT_WINDOW_HOURS,
+    SignalCandidateRowState, StopFinishButtonState, TriageAnnotationView, DEFAULT_WINDOW_HEIGHT,
+    DEFAULT_WINDOW_WIDTH, DESKTOP_JOB_LIST_MAX_ROWS, DESKTOP_JOB_LIST_RECENT_WINDOW_HOURS,
 };
 pub use working_corpus::{CurrentWorkingCorpus, CurrentWorkingCorpusSource};
 

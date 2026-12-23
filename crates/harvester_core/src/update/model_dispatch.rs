@@ -7,7 +7,7 @@ use super::summary_cache_support::{
     summary_cache_key_error_reason,
 };
 use crate::briefing::BriefingPhase;
-use crate::{AppState, Effect};
+use crate::{AppState, Effect, ScoringFailureClass};
 use engine_logging::{engine_info, engine_warn};
 use harvester_engine::llm::prompt::PromptId;
 
@@ -42,7 +42,10 @@ pub(super) fn dispatch_model_work(state: &mut AppState, effects: &mut Vec<Effect
             state.briefing_mut().fail_all_pending(&reason);
         }
         if state.signal_candidate().next_pending_url().is_some() {
-            for url in state.signal_candidate_mut().fail_all_pending(&reason) {
+            for url in state
+                .signal_candidate_mut()
+                .fail_all_pending(ScoringFailureClass::Wait, &reason)
+            {
                 state.clear_signal_candidate_input_snapshot(&url);
             }
         }
@@ -76,9 +79,11 @@ fn dispatch_scoring(state: &mut AppState, effects: &mut Vec<Effect>) -> bool {
         return false;
     };
     let Some(snapshot) = state.signal_candidate_input_snapshot(&url).cloned() else {
-        state
-            .signal_candidate_mut()
-            .fail(&url, "missing scoring input snapshot");
+        state.signal_candidate_mut().fail(
+            &url,
+            ScoringFailureClass::Wait,
+            "missing scoring input snapshot",
+        );
         return true;
     };
     if super::reuse::reuse_score(state, &url) {

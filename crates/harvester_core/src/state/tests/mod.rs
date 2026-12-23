@@ -1378,6 +1378,123 @@ mod app_state_tests {
         assert_eq!(view.desktop_job_list.hidden_without_fetch_time, 1);
     }
 
+    fn recorded_downloads_and_unfinished_jobs() -> AppState {
+        let mut state = AppState::new();
+        state.restore_completed_jobs(
+            [
+                ("missing-file", None),
+                ("dated", Some("2026-05-02T10:00:00Z")),
+            ]
+            .map(|(slug, fetched)| crate::CompletedJobSnapshot {
+                url: format!("https://example.com/{slug}"),
+                final_url: None,
+                fetched_utc: fetched.map(str::to_owned),
+                tokens: None,
+                bytes: None,
+                links: vec![],
+            })
+            .into(),
+        );
+        for (id, stage, outcome) in [
+            (20, Stage::Queued, None),
+            (21, Stage::Done, Some(JobResultKind::Cancelled)),
+            (
+                22,
+                Stage::Done,
+                Some(JobResultKind::Failed {
+                    reason: "failed".into(),
+                }),
+            ),
+        ] {
+            state.jobs.insert(
+                id,
+                JobState {
+                    url: format!("https://example.com/{id}"),
+                    stage,
+                    outcome,
+                    ..Default::default()
+                },
+            );
+        }
+        state
+    }
+
+    #[test]
+    fn downloaded_article_count_counts_recorded_successful_downloads() {
+        let view = recorded_downloads_and_unfinished_jobs().view();
+        assert_eq!(view.job_count, 5);
+        assert_eq!(view.downloaded_article_count, 2);
+    }
+
+    #[test]
+    fn undated_note_counts_recorded_downloads_only() {
+        let mut state = recorded_downloads_and_unfinished_jobs();
+        assert_eq!(state.view().desktop_job_list.hidden_without_fetch_time, 0);
+        state.briefing_since_utc = Some(utc("2026-05-01T00:00:00Z"));
+        state = update(state, Msg::tick_at(utc("2026-05-02T12:00:00Z"))).0;
+        state = update(state, Msg::JobsSearchQueryChanged("no matches".into())).0;
+        for (mode, expected) in [
+            (JobListMode::SinceCheckpoint, 1),
+            (JobListMode::Last24Hours, 1),
+            (JobListMode::Results, 0),
+        ] {
+            state.job_list_mode = mode;
+            assert_eq!(
+                state.view().desktop_job_list.hidden_without_fetch_time,
+                expected,
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn archive_disabled_reason_explains_run_and_export() {
+        let mut state = AppState::new();
+        assert!(state.view().archive_enabled);
+        state.begin_archive_export(1);
+        assert!(!state.view().archive_enabled);
+        assert_eq!(
+            state.view().archive_disabled_reason.as_deref(),
+            Some("An archive export is already running.")
+        );
+        state.finish_archive_export(1);
+
+        crate::update::test_support::arm_admitted(&mut state);
+        for (phase, expected_state) in [
+            (crate::PipelineRunPhase::Requested, crate::RunState::Active),
+            (
+                crate::PipelineRunPhase::Stopping,
+                crate::RunState::Stopping { in_flight: 0 },
+            ),
+        ] {
+            state.set_pipeline_run_phase(phase);
+            let view = state.view();
+            assert_eq!(view.run_state, expected_state);
+            assert!(!view.archive_enabled);
+            assert_eq!(
+                view.archive_disabled_reason.as_deref(),
+                Some("Archive is available when the run has finished.")
+            );
+        }
+        state = update(
+            state,
+            Msg::RuntimeStateUnavailable {
+                file: ".harvester_state.ron".into(),
+                cause: crate::RuntimeStateFailure::Unreadable {
+                    reason: "locked".into(),
+                },
+            },
+        )
+        .0;
+        let view = state.view();
+        assert!(!view.archive_enabled);
+        assert_eq!(view.archive_disabled_reason, view.run_disabled_reason);
+        assert!(view
+            .archive_disabled_reason
+            .unwrap()
+            .contains("Run, Resume, Add URLs and Archive are off"));
+    }
+
     #[test]
     fn desktop_list_last_24_hours_is_empty_before_first_tick() {
         let mut state = AppState::new();

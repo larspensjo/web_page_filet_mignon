@@ -10,7 +10,6 @@ use harvester_engine::llm::dto::SourceTier;
 use harvester_engine::LinkKind;
 use serde::{Deserialize, Serialize};
 
-pub const ARCHIVE_ARTICLE_TARGET: usize = 150;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ArchiveMeterStatus {
     Loading,
@@ -21,7 +20,6 @@ pub enum ArchiveMeterStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArchiveMeterView {
     pub selected_count: usize,
-    pub target: usize,
     pub token_estimate: u64,
     pub unsettled_count: usize,
     pub status: ArchiveMeterStatus,
@@ -31,7 +29,6 @@ impl Default for ArchiveMeterView {
     fn default() -> Self {
         Self {
             selected_count: 0,
-            target: ARCHIVE_ARTICLE_TARGET,
             token_estimate: 0,
             unsettled_count: 0,
             status: ArchiveMeterStatus::Loading,
@@ -72,7 +69,13 @@ pub enum ScoreBand {
 pub enum SignalCandidateRowState {
     Scoring,
     Scored,
-    Failed { reason: String },
+    Waiting {
+        reason: String,
+        retries_next_run: bool,
+    },
+    Failed {
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,6 +166,7 @@ pub struct ArchiveExportNotice {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppViewModel {
     pub job_count: usize,
+    pub downloaded_article_count: usize,
     pub desktop_job_list: DesktopJobListView,
     pub last_paste_stats: Option<LastPasteStats>,
     pub archive_meter: ArchiveMeterView,
@@ -200,6 +204,7 @@ impl Default for AppViewModel {
     fn default() -> Self {
         Self {
             job_count: 0,
+            downloaded_article_count: 0,
             desktop_job_list: DesktopJobListView::default(),
             last_paste_stats: None,
             archive_meter: ArchiveMeterView::default(),

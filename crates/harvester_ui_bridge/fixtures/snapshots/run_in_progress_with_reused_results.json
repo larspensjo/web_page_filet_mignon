@@ -1,16 +1,15 @@
 {
   "generation": 1,
-  "schema_version": 22,
+  "schema_version": 23,
   "view": {
     "add_urls_enabled": true,
     "ai_unavailable_message": null,
-    "archive_disabled_reason": null,
+    "archive_disabled_reason": "Archive is available when the run has finished.",
     "archive_enabled": false,
     "archive_export_notice": null,
     "archive_meter": {
       "selected_count": 1,
       "status": "Scored",
-      "target": 150,
       "token_estimate": 5,
       "unsettled_count": 4
     },
@@ -127,6 +126,7 @@
       "truncated": false,
       "visible_count": 5
     },
+    "downloaded_article_count": 5,
     "job_count": 5,
     "key_status_line": null,
     "last_paste_stats": null,

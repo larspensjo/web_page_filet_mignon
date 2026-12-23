@@ -1,16 +1,15 @@
 {
   "generation": 1,
-  "schema_version": 22,
+  "schema_version": 23,
   "view": {
     "add_urls_enabled": true,
     "ai_unavailable_message": null,
-    "archive_disabled_reason": null,
+    "archive_disabled_reason": "Archive is available when the run has finished.",
     "archive_enabled": false,
     "archive_export_notice": null,
     "archive_meter": {
       "selected_count": 15,
       "status": "Scored",
-      "target": 150,
       "token_estimate": 75,
       "unsettled_count": 2
     },
@@ -662,6 +661,7 @@
       "truncated": false,
       "visible_count": 17
     },
+    "downloaded_article_count": 19,
     "job_count": 19,
     "key_status_line": "Keys: OpenAI found, Brave missing",
     "last_paste_stats": null,

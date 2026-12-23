@@ -3272,3 +3272,11 @@ Context: The desktop review needs repeatable screenshots and browser checks at b
 Change: Reducer-generated scenarios cover score states, long metadata, expanded runs with short and full feeds, replay, corpus counts and archive defaults. A separate Vite entry renders the real app against a fake Tauri bridge and a fixed clock. A dependency-free Node driver uses CDP in installed headless Edge, with report-only layout, contrast and focus checks. It removes its isolated profile after shutdown.
 Lessons Learned: The body response needs the current content hash, and a clickable summary link needs a recorded job link. An archive reply delivered before the browser renders can mask lost opener focus. A check must confirm it reached the state it measures, such as a list that actually scrolled or an enabled control that the dialog prevents from taking focus.
 Refs: crates/harvester_ui_bridge/src/fixtures.rs, frontend/src/render/, frontend/scripts/render-ui.mjs, docs/plans/Plan.UIReview.md
+
+## 2026-12-23 - Desktop scoring states and archive counts
+Type: Bug Fix
+Context: Results rendered a missing score as zero. The archive dialog called attempted scores “scored” and gave no mode-specific account of left-out stories. Other desktop counts described all jobs as articles.
+Change: Results and the reader render scoring, waiting and failure separately. The archive dialog pins mode-specific exclusions, successful scores and failures in the current actionable window at the click. The full-archive labels give its folded count. A Waiting article outside the checkpoint window stops offering a next-run retry. The header shows the picked count and the idle line and undated note count recorded successful downloads.
+Lessons Learned: A count from one export mode cannot describe another mode's membership. Full mode can include below-threshold exclusions and fold identical stories into one document.
+Prevention: Reducer and fixture tests cover mode-specific counts, identical-content followers, pinned counts after state changes, attempts with no saved score, and the effect of moving the checkpoint on counts and retry text.
+Refs: crates/harvester_core/src/update/archive.rs, crates/harvester_core/src/state/view_builder.rs, docs/plans/Plan.UIReview.md

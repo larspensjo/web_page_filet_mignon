@@ -14,12 +14,25 @@ use crate::cache_utils::hex_digest;
 const ACTIVE_PROMPT_ID: &str = "ArticleSignalCandidate";
 pub const DEFAULT_SELECTION_THRESHOLD: u8 = 60;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScoringFailureClass {
+    Wait,
+    Content,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignalCandidateState {
     Pending,
-    Scoring { request_id: u64 },
-    Completed { result: SignalCandidateResult },
-    Failed { reason: String },
+    Scoring {
+        request_id: u64,
+    },
+    Completed {
+        result: SignalCandidateResult,
+    },
+    Failed {
+        class: ScoringFailureClass,
+        reason: String,
+    },
 }
 
 /// Current-epoch signal-candidate state counts for batch observation.
@@ -206,10 +219,14 @@ impl SignalCandidateSession {
             .map(String::as_str)
     }
 
-    pub(crate) fn fail_all_pending(&mut self, reason: &str) -> Vec<String> {
+    pub(crate) fn fail_all_pending(
+        &mut self,
+        class: ScoringFailureClass,
+        reason: &str,
+    ) -> Vec<String> {
         let mut failed = Vec::new();
         while let Some(url) = self.next_pending_url().map(str::to_owned) {
-            self.fail(&url, reason);
+            self.fail(&url, class, reason);
             failed.push(url);
         }
         failed
@@ -240,7 +257,7 @@ impl SignalCandidateSession {
         }
     }
 
-    pub fn fail(&mut self, url: &str, reason: impl Into<String>) {
+    pub fn fail(&mut self, url: &str, class: ScoringFailureClass, reason: impl Into<String>) {
         if let Some(slot) = self.states.get_mut(url) {
             if matches!(
                 slot,
@@ -249,6 +266,7 @@ impl SignalCandidateSession {
                 return;
             }
             *slot = SignalCandidateState::Failed {
+                class,
                 reason: reason.into(),
             };
             self.failed += 1;
@@ -386,6 +404,7 @@ impl Default for SelectionPolicy {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignalCandidateArchiveSelection {
+    pub(crate) dialog_counts: ArchiveDialogCounts,
     pub selected_urls: Vec<String>,
     pub folds: ArchiveFoldReport,
     pub threshold: u8,
@@ -393,6 +412,14 @@ pub struct SignalCandidateArchiveSelection {
     pub cache_fingerprint: String,
     pub token_estimates: crate::ArchiveTokenEstimates,
     pub scoring_in_progress: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ArchiveDialogCounts {
+    pub scored_selection_excluded: usize,
+    pub full_archive_excluded: usize,
+    pub scored: u32,
+    pub failed: u32,
 }
 
 impl SignalCandidateArchiveSelection {
@@ -406,6 +433,7 @@ impl SignalCandidateArchiveSelection {
         scoring_in_progress: bool,
     ) -> Self {
         Self {
+            dialog_counts: ArchiveDialogCounts::default(),
             selected_urls,
             folds,
             threshold,
@@ -427,6 +455,7 @@ pub struct SignalCandidateGroupMembership {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignalCandidateSelection {
+    pub(crate) excluded_count: usize,
     pub selected_urls: Vec<String>,
     pub folds: ArchiveFoldReport,
     key_groups: SignalKeyGroups,
@@ -478,6 +507,7 @@ impl SignalCandidateSelection {
                 !excluded_keys.contains(&canonical_signal_key(&candidate.result.signal_key))
             })
             .collect();
+        let excluded_count = above_threshold.len() - eligible.len();
         let mut by_hash = HashMap::new();
         let mut content_rep_for_url = HashMap::new();
         let mut survivors_by_group: HashMap<_, Vec<_>> = HashMap::new();
@@ -603,6 +633,7 @@ impl SignalCandidateSelection {
                 .then(a.url.cmp(&b.url))
         });
         Self {
+            excluded_count,
             selected_urls: reps.iter().map(|candidate| candidate.url.clone()).collect(),
             folds,
             key_groups,
@@ -1062,7 +1093,7 @@ mod tests {
         let mut s = SignalCandidateSession::default();
         s.enqueue("u".into(), "fixture-input".to_string());
         s.mark_scoring("u", 1);
-        s.fail("u", "validation: bad");
+        s.fail("u", ScoringFailureClass::Content, "validation: bad");
         assert_eq!(s.failed_count(), 1);
         assert!(matches!(
             s.state_for("u"),
@@ -1077,7 +1108,7 @@ mod tests {
         s.mark_scoring("u", 1);
         s.complete("u", sample_result(80, "k-one", SourceTier::Tier1));
         s.complete("u", sample_result(70, "k-two", SourceTier::Tier2));
-        s.fail("u", "late failure");
+        s.fail("u", ScoringFailureClass::Content, "late failure");
 
         assert_eq!(s.enqueued_count(), 1);
         assert_eq!(s.completed_count(), 1);
@@ -1090,7 +1121,7 @@ mod tests {
         let mut s = SignalCandidateSession::default();
         s.enqueue("u".into(), "fixture-input".to_string());
         s.mark_scoring("u", 1);
-        s.fail("u", "validation: bad");
+        s.fail("u", ScoringFailureClass::Content, "validation: bad");
         s.complete("u", sample_result(80, "k-one", SourceTier::Tier1));
 
         assert_eq!(s.enqueued_count(), 1);
@@ -1136,7 +1167,7 @@ mod tests {
             sample_result(80, "complete", SourceTier::Tier1),
         );
         session.enqueue("failed".into(), "fixture-input".to_string());
-        session.fail("failed", "validation: bad");
+        session.fail("failed", ScoringFailureClass::Content, "validation: bad");
 
         let counts = session.observation_counts();
 
@@ -1160,7 +1191,7 @@ mod tests {
             sample_result(80, "complete", SourceTier::Tier1),
         );
         session.enqueue("failed".into(), "first".into());
-        session.fail("failed", "validation: bad");
+        session.fail("failed", ScoringFailureClass::Content, "validation: bad");
         assert!(session.enqueue("completed".into(), "new-input".into()));
         assert!(session.enqueue("failed".into(), "new-input".into()));
         session.enqueue("new-member".into(), "first".into());

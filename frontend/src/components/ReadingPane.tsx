@@ -13,13 +13,14 @@ import {
 	priorityClass,
 	retryOutcomeMarker,
 	visibilityExplanation,
+	waitingScoreLabel,
 } from "./jobPresentation";
 
 type ReadingPaneProps = {
 	selected: SelectedJobView | null | undefined;
 	summary: BodyRef | null | undefined;
 	aiUnavailableMessage?: string | null;
-	/** The selected job's scored signal candidate, when it has one. */
+	/** The selected article's scoring row, when available. */
 	candidate: SignalCandidateRow | null;
 	onToggleExclusion: (signalKey: string) => void;
 };
@@ -125,15 +126,31 @@ function ExclusionToggle({
 }) {
 	const excluded = candidate.outcome === "Excluded";
 	return (
-		<button
-			className="exclusion-toggle"
-			type="button"
-			aria-pressed={excluded}
-			onClick={() => onToggle(candidate.signal_key)}
-		>
-			{excluded ? "Excluded from archive" : "Exclude from archive"}
-		</button>
+		<>
+			{excluded && <span className="pill">Left out of next brief</span>}
+			<button
+				className={
+					excluded
+						? "exclusion-toggle exclusion-toggle--left-out"
+						: "exclusion-toggle"
+				}
+				type="button"
+				aria-describedby={excluded ? "exclusion-note" : undefined}
+				onClick={() => onToggle(candidate.signal_key)}
+			>
+				{excluded ? "Put back" : "Leave out of next brief"}
+			</button>
+		</>
 	);
+}
+
+function scoringStatus(candidate: SignalCandidateRow | null): string | null {
+	const state = candidate?.state_label;
+	if (!state || state === "Scored") return null;
+	if (state === "Scoring") return "Scoring…";
+	if ("Waiting" in state)
+		return `${waitingScoreLabel(state.Waiting.retries_next_run)}. Last attempt: ${state.Waiting.reason}`;
+	return `Scoring failed: ${state.Failed.reason}`;
 }
 
 export function ReadingPane({
@@ -153,6 +170,7 @@ export function ReadingPane({
 
 	const sourceDomain = domain(selected.url);
 	const retryMarker = retryOutcomeMarker(selected.outcome);
+	const scoreStatus = scoringStatus(candidate);
 	return (
 		<section className="reading-pane" aria-labelledby="reading-title">
 			<header className="document-header">
@@ -176,7 +194,7 @@ export function ReadingPane({
 				</div>
 				<div className="document-meta">
 					{retryMarker && <span className="retry-marker">{retryMarker}</span>}
-					{candidate && (
+					{candidate?.state_label === "Scored" && candidate.signal_key && (
 						<ExclusionToggle
 							candidate={candidate}
 							onToggle={onToggleExclusion}
@@ -192,6 +210,14 @@ export function ReadingPane({
 					)}
 				</div>
 			</header>
+			{candidate?.outcome === "Excluded" && (
+				<p className="selection-visibility" id="exclusion-note">
+					Lasts until the checkpoint moves: when a morning archive is published,
+					a desktop export moves it, or you change it by hand. A related story
+					can still be picked instead.
+				</p>
+			)}
+			{scoreStatus && <p className="selection-visibility">{scoreStatus}</p>}
 			<AnnotationBand selected={selected} />
 			<div className="reading-body">
 				<BodyContent

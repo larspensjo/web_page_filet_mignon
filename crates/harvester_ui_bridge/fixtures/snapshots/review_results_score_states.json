@@ -1,16 +1,15 @@
 {
   "generation": 1,
-  "schema_version": 22,
+  "schema_version": 23,
   "view": {
     "add_urls_enabled": true,
     "ai_unavailable_message": null,
-    "archive_disabled_reason": null,
+    "archive_disabled_reason": "Archive is available when the run has finished.",
     "archive_enabled": false,
     "archive_export_notice": null,
     "archive_meter": {
       "selected_count": 1,
       "status": "Scored",
-      "target": 150,
       "token_estimate": 5,
       "unsettled_count": 3
     },
@@ -66,6 +65,7 @@
       "truncated": false,
       "visible_count": 0
     },
+    "downloaded_article_count": 8,
     "job_count": 8,
     "key_status_line": null,
     "last_paste_stats": null,
@@ -359,6 +359,24 @@
       {
         "dupes_count": 0,
         "gist_truncated": "",
+        "job_id": 4,
+        "outcome": null,
+        "score": 0,
+        "score_band": "Low",
+        "signal_key": "",
+        "source_tier": "Tier3",
+        "state_label": {
+          "Waiting": {
+            "reason": "Connection lost during scoring",
+            "retries_next_run": true
+          }
+        },
+        "themes": [],
+        "url": "https://review.invalid/system-scoring-failure"
+      },
+      {
+        "dupes_count": 0,
+        "gist_truncated": "",
         "job_id": 5,
         "outcome": null,
         "score": 0,
@@ -372,23 +390,6 @@
         },
         "themes": [],
         "url": "https://review.invalid/content-scoring-failure"
-      },
-      {
-        "dupes_count": 0,
-        "gist_truncated": "",
-        "job_id": 4,
-        "outcome": null,
-        "score": 0,
-        "score_band": "Low",
-        "signal_key": "",
-        "source_tier": "Tier3",
-        "state_label": {
-          "Failed": {
-            "reason": "Connection lost during scoring"
-          }
-        },
-        "themes": [],
-        "url": "https://review.invalid/system-scoring-failure"
       }
     ],
     "stop_finish_button": {

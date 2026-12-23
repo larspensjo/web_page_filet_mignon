@@ -2169,3 +2169,25 @@ fn held_url_is_retried_before_polling_again_in_the_same_session() {
         "the next run must enqueue the held URL before polling"
     );
 }
+
+#[test]
+fn scoring_activity_keeps_the_failure_reason_for_both_classes() {
+    use crate::ScoringFailureClass::{Content, Wait};
+    for (class, reason) in [
+        (Wait, "connection unavailable"),
+        (Content, "invalid response"),
+    ] {
+        let mut state = AppState::new();
+        let url = "https://example.com/scoring";
+        state
+            .signal_candidate_mut()
+            .enqueue(url.into(), "input".into());
+        state.signal_candidate_mut().fail(url, class, reason);
+        assert_eq!(
+            activity_outcome_after(&state, PipelineStage::ScoringSignals, url),
+            Some(ActivityOutcome::Failed {
+                reason: reason.into()
+            })
+        );
+    }
+}

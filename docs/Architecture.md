@@ -262,13 +262,15 @@ record has a window start. The dialog takes this information from the loaded
 checkpoint alone, including starts seeded from the desktop checkpoint. It displays
 one note above the checkpoint box.
 
-- With a window start, "The morning brief is not affected: its next archive starts at
-  \<date and time, local> or later." The date is a lower bound. The morning run reads
-  AI_portfolio's processed mark and advances the start when it confirms a later bound
-  within the published window.
+- With a window start, "Ticking the box does not change where the morning brief starts: its next
+  archive starts at \<date and time, local> or later." The date is a lower bound. The morning run
+  reads AI_portfolio's processed mark and advances the start when it confirms a later bound within
+  the published window.
 - Without a window start, "No morning archive has been made yet. The first one starts where
   the last processed archive ended, or at the checkpoint if there is none, so ticking the box
   below may move where it starts."
+- Both statements add “If you tick it, every "Left out of next brief" choice ends once the moved
+  checkpoint is saved; without it they stay.”
 
 After an archive export requests a new checkpoint, its matching successful checkpoint
 write switches the desktop job list to Since checkpoint and persists that mode. This
@@ -809,7 +811,10 @@ and log article files with no frontmatter or an empty `url`, `title` or
 An unavailable selected article is replaced by its first surviving folded
 member; without one, the export holds one fewer document. A present but malformed
 (unparseable RFC3339) fetch date remains inside the export window. Time-scoped
-job lists still exclude jobs without a valid fetch time. Startup selection
+article lists still exclude jobs without a valid fetch time when their time reference is known.
+Both time-based lists report the same number of recorded successful downloads with no fetch date,
+regardless of search. The undated count is zero in Results and when the time reference is unknown.
+Startup selection
 restoration is discarded once a run is active, so late hydration never navigates
 during a run. Keyless
 and keyed startup share prompt-model defaults and model resolution.
@@ -873,7 +878,15 @@ The dialog pins the signal selection and its membership, and a full-mode URL
 list folded by known non-empty clean-text hashes beside the triage corpus.
 Full mode keeps the earliest corpus-ranked copy and records its followers as
 `identical_content`, with no same-event collapse. Its article count and token
-estimates use this folded list. Full mode and the missing-signal-snapshot fallback
+estimates use this folded list. The dialog also pins four counts at the click. The scored-mode
+exclusion count is the number of actionable, above-threshold current-key scores removed by the
+active exclusions. The full-mode exclusion count comes from the full-mode pin, counting a folded
+document once if its representative or any identical-content follower has an excluded current-key
+score at any threshold. The successful-score count covers actionable window articles with
+current-key scores. The failed count covers actionable window articles whose session scoring
+state failed and whose current-key score is missing. The dialog-ready message reuses all four
+counts from the pin. The full-mode labels describe the folded archive size.
+Full mode and the missing-signal-snapshot fallback
 export that same full-mode pin with its membership; triage coverage notices retain
 their original population. Submit sends the chosen
 membership through `ArchiveRequested`, with annotations and summaries covering
@@ -892,15 +905,23 @@ manual exclusions, identical-content folds and merged same-event group
 representatives. It shows the
 recomputed selection count, which may decrease when a newly scored key regroups
 existing articles. Only the dialog pin fixes a selection for one export. It never
-falls back to the triage corpus. Its fixed article target is 150; its summary-token
-estimate uses the same newest-summary-for-content-hash rule over just those selected articles.
+falls back to the triage corpus. The meter shows the count picked for the next brief with no
+target or bar. Its summary-token estimate uses the same newest-summary-for-content-hash rule
+over just those selected articles.
 Its backlog counts actionable window articles missing current-key triage, summary
 above the summary cutoff, or scoring at or above the scoring cutoff. Failed attempts
 remain unfinished; settled articles below the cutoffs do not count. Pending startup
 reads Loading with zero count, estimate and backlog; failed startup reads Unavailable
 with the same zeros. Ready startup reads NotScoredYet when no actionable window
 article has a current score, otherwise Scored even when none is selected. The Run
-idle line uses the meter's selected count. Archive-dialog coverage and export
+idle line uses the meter's selected count and the number of recorded successful downloads,
+including downloads with a missing file. Loading and unavailable results show a dash in the
+meter and omit the picked count from the idle line. Results sorts scored outcomes first, followed
+by Scoring, Waiting and Failed rows. Waiting covers system and other run-level failures, and
+Failed covers content failures. Both carry the reason, and a saved current-key score takes
+precedence over a session failure. The Waiting retry flag uses the corpus window membership
+shared with the load worker, a completed download, pre-triage inclusion and current scoring
+inputs above the summary and scoring cutoffs. Archive-dialog coverage and export
 defaults retain their own corpus counts and fallbacks.
 Global configuration and checkpoint changes rebuild membership and current keys;
 saved completions refresh affected entries, and clock movement expires Last 24h
@@ -940,9 +961,9 @@ unfinished count. A host prints the reducer-recorded notice after initial admiss
 ## Crates and purposes
 - **harvester_batch:** command-line and scheduled batch host orchestration.
 - **harvester_core:** domain state, update logic, and the single desktop view
-  projection. `AppState::view()` emits the 20 top-level fields consumed by the page,
-  including AI availability, run controls and the grouped five-field archive meter
-  (selected count, target, token estimate, unsettled count and status). It builds the scoped, capped
+  projection. `AppState::view()` emits the 27 top-level fields consumed by desktop IPC schema 23,
+  including AI availability, run controls, the downloaded-article count and the four-field
+  archive meter (selected count, token estimate, unsettled count and status). It builds the scoped, capped
   desktop job list and one selected-job record with extracted links directly.
   Summary bodies use the single `SummaryMarkdown` body key. Workspace navigation,
   trends, the entity index, article previews and link download controls are removed.

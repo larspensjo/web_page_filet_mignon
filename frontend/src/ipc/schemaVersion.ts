@@ -1,1 +1,1 @@
-export const IPC_SCHEMA_VERSION = 22;
+export const IPC_SCHEMA_VERSION = 23;

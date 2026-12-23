@@ -146,9 +146,11 @@ fn exclusions_survive_scoring_session_changes() {
         .signal_candidate_mut()
         .enqueue(excluded_url.into(), "changed-input".into());
     state.signal_candidate_mut().mark_scoring(excluded_url, 42);
-    state
-        .signal_candidate_mut()
-        .fail(excluded_url, "fixture failure");
+    state.signal_candidate_mut().fail(
+        excluded_url,
+        crate::ScoringFailureClass::Content,
+        "fixture failure",
+    );
     assert_unchanged(&state);
     state
         .signal_candidate_mut()

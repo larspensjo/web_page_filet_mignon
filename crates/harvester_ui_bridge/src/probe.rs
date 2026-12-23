@@ -148,12 +148,12 @@ pub fn synthetic_view(case: ProbeCase, generation: u64) -> AppViewModel {
     AppViewModel {
         archive_meter: harvester_core::ArchiveMeterView {
             selected_count: 110,
-            target: harvester_core::ARCHIVE_ARTICLE_TARGET,
             token_estimate: 60_000,
             unsettled_count: 40,
             status: harvester_core::ArchiveMeterStatus::Scored,
         },
         job_count: PROBE_CORPUS_JOBS,
+        downloaded_article_count: PROBE_CORPUS_JOBS,
         desktop_job_list: DesktopJobListView {
             mode: if results {
                 JobListMode::Results
@@ -310,15 +310,23 @@ fn synthetic_signal_candidate_rows(generation: u64, count: usize) -> Vec<SignalC
                 "Signal candidate {index} has a realistic concise gist for the probe generation {generation}."
             ),
             dupes_count: index % 8,
-            state_label: match index % 3 {
+            state_label: match index % 13 {
                 0 => SignalCandidateRowState::Scoring,
                 1 => SignalCandidateRowState::Failed {
                     reason: "source metadata did not validate".into(),
                 },
+                2 => SignalCandidateRowState::Waiting {
+                    reason: "connection timed out".into(),
+                    retries_next_run: true,
+                },
                 _ => SignalCandidateRowState::Scored,
             },
-            signal_key: format!("probe-signal-{}-{}", index % 97, generation),
-            outcome: (index % 3 == 2).then_some(SignalCandidateOutcome::Selected),
+            signal_key: if index % 13 < 3 {
+                String::new()
+            } else {
+                format!("probe-signal-{}-{}", index % 97, generation)
+            },
+            outcome: (index % 13 >= 3).then_some(SignalCandidateOutcome::Selected),
         })
         .collect()
 }

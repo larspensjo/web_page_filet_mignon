@@ -6,11 +6,13 @@ import type {
 	SignalCandidateRow,
 } from "../ipc/types";
 import {
+	articleCountFormat,
 	formatLocalDateTime,
 	isFailureOutcome,
 	jobTitle,
 	priorityClass,
 	retryOutcomeMarker,
+	waitingScoreLabel,
 } from "./jobPresentation";
 
 type JobListProps = {
@@ -88,33 +90,82 @@ function CandidateRow({
 	selected: boolean;
 	onSelect: () => void;
 }) {
+	const state = candidate.state_label;
+	const scored = state === "Scored";
+	const failed = typeof state === "object" && "Failed" in state;
+	const retriesNextRun =
+		typeof state === "object" &&
+		"Waiting" in state &&
+		state.Waiting.retries_next_run;
+	const title = candidate.gist_truncated || candidate.url;
+	const band = candidate.score_band.toLowerCase();
+	const tier = candidate.source_tier.replace("Tier", "");
+	const outcome = candidate.outcome;
+	const scoredOutcome =
+		outcome === "Selected"
+			? ", selected"
+			: outcome === "Excluded"
+				? ", left out of next brief"
+				: outcome === "BelowThreshold"
+					? ", below threshold"
+					: outcome === null
+						? ""
+						: ", deduplicated";
+	const status =
+		state === "Scoring"
+			? "Scoring…"
+			: failed
+				? "Scoring failed"
+				: waitingScoreLabel(retriesNextRun);
+	const accessibleState = scored
+		? `score ${candidate.score}, ${band}, tier ${tier}${scoredOutcome}`
+		: state === "Scoring"
+			? "scoring"
+			: failed
+				? "scoring failed"
+				: retriesNextRun
+					? "not scored yet, retries next run"
+					: "not scored";
+
 	return (
 		<li className="job-list-item">
 			<button
 				className="job-row"
 				type="button"
-				aria-label={candidate.gist_truncated || candidate.url}
+				aria-label={`${title}, ${accessibleState}`}
 				aria-pressed={selected}
 				onClick={onSelect}
 			>
-				<span className="priority-badge priority-normal">
-					{candidate.score}
-				</span>
-				<span className="row-content">
-					<span className="category-label">{candidate.source_tier}</span>
-					<span className="row-title">
-						{candidate.gist_truncated || candidate.url}
+				{scored ? (
+					<span className="priority-badge priority-normal">
+						{candidate.score}
 					</span>
+				) : (
+					<span className="priority-placeholder" aria-hidden="true" />
+				)}
+				<span className="row-content">
+					{scored && (
+						<span className="category-label">{candidate.source_tier}</span>
+					)}
+					<span className="row-title">{title}</span>
 					<span className="row-metadata">
-						{candidate.outcome === "Excluded" && (
-							<span className="pill excluded-marker">Excluded</span>
-						)}
-						<span className="pill">{candidate.score_band}</span>
-						{candidate.themes.map((theme) => (
-							<span className="pill" key={theme}>
-								{theme}
+						{scored ? (
+							<>
+								{outcome === "Excluded" && (
+									<span className="pill excluded-marker">Left out</span>
+								)}
+								<span className="pill">{candidate.score_band}</span>
+								{candidate.themes.map((theme) => (
+									<span className="pill" key={theme}>
+										{theme}
+									</span>
+								))}
+							</>
+						) : (
+							<span className={failed ? "pill failure-marker" : "retry-marker"}>
+								{status}
 							</span>
-						))}
+						)}
 					</span>
 				</span>
 			</button>
@@ -127,12 +178,12 @@ function emptyMessage(
 	jobCount: number | undefined,
 	mode: JobListMode,
 ) {
-	if (!list) return "Loading jobs…";
-	if (jobCount === 0) return "No jobs yet.";
+	if (!list) return "Loading articles…";
+	if (jobCount === 0) return "No articles yet.";
 	if (list.query) return "No matches.";
 	switch (mode) {
 		case "SinceCheckpoint":
-			return "No jobs since checkpoint.";
+			return "Nothing since the checkpoint.";
 		case "Last24Hours":
 			return "Nothing fetched in the last 24 hours.";
 		case "Results":
@@ -162,9 +213,19 @@ export function JobList({
 	return (
 		<section className="job-pane" aria-labelledby="jobs-title">
 			<div className="pane-heading">
-				<h2 id="jobs-title">Jobs</h2>
+				<div>
+					<h2 id="jobs-title">Articles</h2>
+					{list && (
+						<p className="list-hint">
+							{articleCountFormat.format(
+								mode === "Results" ? candidates.length : list.scoped_count,
+							)}{" "}
+							in this list
+						</p>
+					)}
+				</div>
 				<fieldset className="mode-selector">
-					<legend className="visually-hidden">Job list mode</legend>
+					<legend className="visually-hidden">Article list</legend>
 					<button
 						type="button"
 						aria-pressed={mode === "SinceCheckpoint"}
@@ -192,8 +253,8 @@ export function JobList({
 				<div className="search-control">
 					<input
 						ref={searchInputRef}
-						aria-label="Search jobs"
-						placeholder="Search jobs"
+						aria-label="Search articles"
+						placeholder="Search articles"
 						value={searchText}
 						onChange={onChange}
 					/>
@@ -210,13 +271,18 @@ export function JobList({
 			)}
 			{list?.truncated && (
 				<p className="list-hint">
-					Showing {list.visible_count} of {list.scoped_count} jobs.
+					Showing the newest {articleCountFormat.format(list.visible_count)} of{" "}
+					{articleCountFormat.format(list.scoped_count)}.
 				</p>
 			)}
 			{list && list.hidden_without_fetch_time > 0 && (
 				<p className="list-hint">
-					{list.hidden_without_fetch_time} jobs are hidden because their fetch
-					time is missing.
+					{articleCountFormat.format(list.hidden_without_fetch_time)} downloaded{" "}
+					{list.hidden_without_fetch_time === 1
+						? "article has"
+						: "articles have"}{" "}
+					no fetch date, so time-based lists leave{" "}
+					{list.hidden_without_fetch_time === 1 ? "it" : "them"} out.
 				</p>
 			)}
 			{mode === "Results" ? (

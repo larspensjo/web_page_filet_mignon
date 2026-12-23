@@ -15,6 +15,10 @@
     },
     "signal_candidate_default": "OnAllSettled",
     "signal_candidate_count": 1,
+    "signal_candidate_excluded_count": 1,
+    "full_archive_excluded_count": 1,
+    "signal_candidate_scored_count": 2,
+    "signal_candidate_failed_count": 0,
     "signal_candidate_scoring_done": 2,
     "signal_candidate_scoring_total": 2,
     "signal_candidate_token_estimates": {

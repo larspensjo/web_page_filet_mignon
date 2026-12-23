@@ -441,6 +441,10 @@
 	line-height: var(--metadata-line-height);
 }
 
+.pane-heading .list-hint {
+	margin: 0;
+}
+
 .job-list {
 	margin: var(--space-control) 0 0;
 	padding: 0;
@@ -580,6 +584,7 @@
 
 .job-row[aria-pressed="true"] .category-label,
 .job-row[aria-pressed="true"] .fetched-time,
+.job-row[aria-pressed="true"] .retry-marker,
 .job-row[aria-pressed="true"] .pill {
 	color: var(--text-primary);
 }

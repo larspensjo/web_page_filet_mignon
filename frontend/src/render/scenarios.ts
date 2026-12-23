@@ -4,12 +4,14 @@ import excludedOnly from "@fixtures/snapshots/archive_only_candidate_excluded.js
 import pendingStages from "@fixtures/snapshots/review_active_run_pending_stages.json";
 import betweenRuns from "@fixtures/snapshots/review_between_runs_idle.json";
 import combined from "@fixtures/snapshots/review_combined_workspace.json";
+import failedReader from "@fixtures/snapshots/review_failed_reader.json";
 import scoredCorpus from "@fixtures/snapshots/review_idle_scored_undated_corpus.json";
 import longArticle from "@fixtures/snapshots/review_long_article.json";
 import results from "@fixtures/snapshots/review_results_score_states.json";
 import runOne from "@fixtures/snapshots/review_run_one_full_activity.json";
 import shortFeed from "@fixtures/snapshots/review_run_two_activity_entries.json";
 import runTwo from "@fixtures/snapshots/review_run_two_full_activity.json";
+import waitingReader from "@fixtures/snapshots/review_waiting_reader.json";
 import notice from "@fixtures/snapshots/run_finished_with_notice.json";
 import allFailedCommand from "@fixtures/ui_commands/archive_every_score_failed.json";
 import excludedPairCommand from "@fixtures/ui_commands/archive_one_of_two_candidates_excluded.json";
@@ -32,6 +34,8 @@ export type Scenario = {
 
 export const reviewSnapshots = [
 	["review results score states", results],
+	["review waiting reader", waitingReader],
+	["review failed reader", failedReader],
 	["review long article", longArticle],
 	["review idle scored undated corpus", scoredCorpus],
 	["review active run with pending stages", pendingStages],
@@ -72,6 +76,14 @@ export const scenarios: Record<string, Scenario> = {
 	results: {
 		steps: [
 			step("results", results, { selector: ".job-row .excluded-marker" }),
+			step("waiting-reader", waitingReader, {
+				selector: ".reading-pane .selection-visibility",
+				text: "Last attempt: Connection lost during scoring",
+			}),
+			step("failed-reader", failedReader, {
+				selector: ".reading-pane .selection-visibility",
+				text: "Scoring failed: validation: Scoring response omitted the evidence",
+			}),
 		],
 	},
 	"long-article": { steps: [reader] },
@@ -81,7 +93,7 @@ export const scenarios: Record<string, Scenario> = {
 				...step("excluded-article", excludedOnly, {
 					selector: "#reading-title",
 				}),
-				contrast: [".exclusion-toggle[aria-pressed=true]"],
+				contrast: [".exclusion-toggle--left-out"],
 			},
 		],
 	},
@@ -122,7 +134,7 @@ export const scenarios: Record<string, Scenario> = {
 			step(
 				"combined-workspace",
 				combined,
-				{ selector: ".list-hint", text: "Showing 400" },
+				{ selector: ".job-pane > .list-hint", text: "Showing the newest 400" },
 				{ selector: ".activity-entry:nth-child(50)" },
 			),
 		],

@@ -1079,15 +1079,22 @@ describe("RunSurface", () => {
 	it("collapses to the projected idle summary when no run is active", () => {
 		const view = {
 			...finished.view,
-			job_count: 312,
-			archive_meter: { ...finished.view.archive_meter, selected_count: 47 },
+			job_count: 20_000,
+			downloaded_article_count: 19_935,
+			archive_meter: {
+				...finished.view.archive_meter,
+				selected_count: 47,
+				status: "Scored" as const,
+			},
 			run_completion_notice: null,
 			run_progress: { stages: [], run_active: false, activity: [] },
 		};
 		render(<RunSurface view={view} />);
 
 		expect(
-			screen.getByText("Idle · 312 articles · 47 ready to archive"),
+			screen.getByText(
+				"Idle · 19,935 downloaded articles · 47 picked for the next brief",
+			),
 		).toBeInTheDocument();
 		expect(
 			screen.queryByRole("list", { name: "Pipeline stages" }),
@@ -1096,6 +1103,23 @@ describe("RunSurface", () => {
 			screen.queryByRole("button", { name: "Show run details" }),
 		).not.toBeInTheDocument();
 	});
+
+	it.each(["Loading", "Unavailable"] as const)(
+		"shows only the downloaded count while saved results are %s",
+		(status) => {
+			render(
+				<RunSurface
+					view={{
+						...finished.view,
+						downloaded_article_count: 1,
+						archive_meter: { ...finished.view.archive_meter, status },
+					}}
+				/>,
+			);
+			expect(screen.getByText("Idle · 1 downloaded article")).toBeVisible();
+			expect(screen.queryByText(/picked for the next brief/)).toBeNull();
+		},
+	);
 
 	it("replaces the activity feed on successive snapshots without accumulating history", () => {
 		const firstActivity = [1, 2].map((seq) => ({

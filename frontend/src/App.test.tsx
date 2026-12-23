@@ -88,7 +88,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 async function renderLoaded() {
 	render(<App />);
-	await screen.findByRole("heading", { name: "Jobs" });
+	await screen.findByRole("heading", { name: "Articles" });
 	await waitFor(() => expect(listeners.has("harvester://snapshot")).toBe(true));
 }
 
@@ -138,9 +138,10 @@ describe("job list", () => {
 		}
 	});
 
-	it("pins the desktop IPC 20 snapshot in every bridge fixture", () => {
+	it("pins the desktop IPC 23 snapshot in every bridge fixture", () => {
 		const fields = [
 			"job_count",
+			"downloaded_article_count",
 			"desktop_job_list",
 			"last_paste_stats",
 			"archive_meter",
@@ -167,14 +168,13 @@ describe("job list", () => {
 			"llm_quota",
 			"right_pane",
 		].sort();
-		expect(fields).toHaveLength(26);
+		expect(fields).toHaveLength(27);
 		for (const [, fixture] of reviewFixtures) {
 			expect(Object.keys(fixture.view).sort()).toEqual(fields);
-			expect(fixture.schema_version).toBe(22);
+			expect(fixture.schema_version).toBe(23);
 			expect(Object.keys(fixture.view.archive_meter).sort()).toEqual(
 				[
 					"selected_count",
-					"target",
 					"token_estimate",
 					"unsettled_count",
 					"status",
@@ -229,10 +229,10 @@ describe("job list", () => {
 	it("shows a neutral state before the first snapshot arrives", async () => {
 		snapshot = null;
 		await renderLoaded();
-		expect(screen.getByText("Loading jobs…")).toBeInTheDocument();
-		expect(screen.queryByText("No jobs yet.")).not.toBeInTheDocument();
+		expect(screen.getByText("Loading articles…")).toBeInTheDocument();
+		expect(screen.queryByText("No articles yet.")).not.toBeInTheDocument();
 		expect(
-			screen.queryByText("No jobs since checkpoint."),
+			screen.queryByText("Nothing since the checkpoint."),
 		).not.toBeInTheDocument();
 		expect(screen.queryByText("No matches.")).not.toBeInTheDocument();
 	});
@@ -339,20 +339,22 @@ describe("job list", () => {
 						dupes_count: 0,
 						state_label: "Scored",
 						signal_key: "candidate",
-						outcome: null,
+						outcome: "Selected",
 					},
 				],
 			},
 		};
 		await renderLoaded();
 		expect(
-			await screen.findByRole("button", { name: "Candidate gist" }),
+			await screen.findByRole("button", {
+				name: "Candidate gist, score 90, high, tier 3, selected",
+			}),
 		).toBeInTheDocument();
 		expect(
 			screen.queryByText("https://example.invalid/fixture"),
 		).not.toBeInTheDocument();
 		expect(
-			screen.queryByRole("textbox", { name: "Search jobs" }),
+			screen.queryByRole("textbox", { name: "Search articles" }),
 		).not.toBeInTheDocument();
 	});
 
@@ -382,7 +384,7 @@ describe("job list", () => {
 			"true",
 		);
 		expect(
-			screen.getByRole("textbox", { name: "Search jobs" }),
+			screen.getByRole("textbox", { name: "Search articles" }),
 		).toBeInTheDocument();
 		expect(
 			Array.from(document.querySelectorAll(".job-list .job-row")).map(
@@ -395,7 +397,7 @@ describe("job list", () => {
 		);
 		expect(
 			screen.getByText(
-				"1 jobs are hidden because their fetch time is missing.",
+				"1 downloaded article has no fetch date, so time-based lists leave it out.",
 			),
 		).toBeInTheDocument();
 	});
@@ -445,9 +447,9 @@ describe("job list", () => {
 		};
 		await renderLoaded();
 		await waitFor(() =>
-			expect(screen.getByRole("textbox", { name: "Search jobs" })).toHaveValue(
-				"rust",
-			),
+			expect(
+				screen.getByRole("textbox", { name: "Search articles" }),
+			).toHaveValue("rust"),
 		);
 
 		fireEvent.click(screen.getByRole("button", { name: "Last 24h" }));
@@ -462,9 +464,9 @@ describe("job list", () => {
 				},
 			},
 		});
-		expect(screen.getByRole("textbox", { name: "Search jobs" })).toHaveValue(
-			"rust",
-		);
+		expect(
+			screen.getByRole("textbox", { name: "Search articles" }),
+		).toHaveValue("rust");
 
 		fireEvent.click(screen.getByRole("button", { name: "Since checkpoint" }));
 		emitSnapshot({
@@ -478,9 +480,9 @@ describe("job list", () => {
 				},
 			},
 		});
-		expect(screen.getByRole("textbox", { name: "Search jobs" })).toHaveValue(
-			"rust",
-		);
+		expect(
+			screen.getByRole("textbox", { name: "Search articles" }),
+		).toHaveValue("rust");
 	});
 
 	it("shows the truncation hint with both counts", async () => {
@@ -497,8 +499,9 @@ describe("job list", () => {
 			},
 		};
 		await renderLoaded();
+		expect(screen.getByText("400 in this list")).toBeVisible();
 		expect(
-			await screen.findByText("Showing 12 of 400 jobs."),
+			await screen.findByText("Showing the newest 12 of 400."),
 		).toBeInTheDocument();
 	});
 
@@ -516,7 +519,7 @@ describe("job list", () => {
 		await renderLoaded();
 		expect(
 			await screen.findByText(
-				"3 jobs are hidden because their fetch time is missing.",
+				"3 downloaded articles have no fetch date, so time-based lists leave them out.",
 			),
 		).toBeInTheDocument();
 	});
@@ -524,7 +527,7 @@ describe("job list", () => {
 	it("dispatches SetJobsSearchQuery once after the debounce", async () => {
 		await renderLoaded();
 		vi.useFakeTimers();
-		const input = screen.getByRole("textbox", { name: "Search jobs" });
+		const input = screen.getByRole("textbox", { name: "Search articles" });
 		fireEvent.change(input, { target: { value: "a" } });
 		fireEvent.change(input, { target: { value: "ab" } });
 		fireEvent.change(input, { target: { value: "abc" } });
@@ -540,7 +543,7 @@ describe("job list", () => {
 	it("clearing the search cancels the pending query dispatch", async () => {
 		await renderLoaded();
 		vi.useFakeTimers();
-		const input = screen.getByRole("textbox", { name: "Search jobs" });
+		const input = screen.getByRole("textbox", { name: "Search articles" });
 		fireEvent.change(input, { target: { value: "pending" } });
 		fireEvent.change(input, { target: { value: "" } });
 		act(() => vi.advanceTimersByTime(JOBS_SEARCH_DEBOUNCE_MS));
@@ -560,7 +563,7 @@ describe("job list", () => {
 	it("changing the list mode cancels the pending query dispatch", async () => {
 		await renderLoaded();
 		vi.useFakeTimers();
-		fireEvent.change(screen.getByRole("textbox", { name: "Search jobs" }), {
+		fireEvent.change(screen.getByRole("textbox", { name: "Search articles" }), {
 			target: { value: "pending" },
 		});
 		fireEvent.click(screen.getByRole("button", { name: "Results" }));
@@ -576,7 +579,7 @@ describe("job list", () => {
 			},
 		});
 		expect(
-			screen.queryByRole("textbox", { name: "Search jobs" }),
+			screen.queryByRole("textbox", { name: "Search articles" }),
 		).not.toBeInTheDocument();
 		act(() => vi.advanceTimersByTime(JOBS_SEARCH_DEBOUNCE_MS));
 		expect(intents()).toEqual([
@@ -590,7 +593,7 @@ describe("job list", () => {
 	it("does not keep an undispatched query across a mode change", async () => {
 		await renderLoaded();
 		vi.useFakeTimers();
-		fireEvent.change(screen.getByRole("textbox", { name: "Search jobs" }), {
+		fireEvent.change(screen.getByRole("textbox", { name: "Search articles" }), {
 			target: { value: "rust" },
 		});
 		fireEvent.click(screen.getByRole("button", { name: "Results" }));
@@ -606,7 +609,7 @@ describe("job list", () => {
 			},
 		});
 		expect(
-			screen.queryByRole("textbox", { name: "Search jobs" }),
+			screen.queryByRole("textbox", { name: "Search articles" }),
 		).not.toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Since checkpoint" }));
 		emitSnapshot({
@@ -621,9 +624,9 @@ describe("job list", () => {
 				},
 			},
 		});
-		expect(screen.getByRole("textbox", { name: "Search jobs" })).toHaveValue(
-			"",
-		);
+		expect(
+			screen.getByRole("textbox", { name: "Search articles" }),
+		).toHaveValue("");
 		act(() => vi.advanceTimersByTime(JOBS_SEARCH_DEBOUNCE_MS));
 		expect(intents()).toEqual([
 			[
@@ -645,7 +648,7 @@ describe("job list", () => {
 	it("unmounting cancels the pending query dispatch", async () => {
 		await renderLoaded();
 		vi.useFakeTimers();
-		fireEvent.change(screen.getByRole("textbox", { name: "Search jobs" }), {
+		fireEvent.change(screen.getByRole("textbox", { name: "Search articles" }), {
 			target: { value: "pending" },
 		});
 		cleanup();
@@ -884,7 +887,9 @@ describe("job list", () => {
 		};
 		await renderLoaded();
 		fireEvent.click(
-			await screen.findByRole("button", { name: "Candidate gist" }),
+			await screen.findByRole("button", {
+				name: "Candidate gist, score 90, high, tier 3",
+			}),
 		);
 		expect(intents()).toEqual([
 			[
@@ -912,7 +917,7 @@ describe("job list", () => {
 			}),
 		).toBeInTheDocument();
 		expect(
-			screen.getByText("Selected job is outside this list's scope."),
+			screen.getByText("This article is not in this list."),
 		).toBeInTheDocument();
 	});
 
@@ -934,10 +939,10 @@ describe("job list", () => {
 		const selectedJob = selected.view.desktop_job_list.selected_job;
 		if (!selectedJob) throw new Error("selection fixture must select a job");
 		for (const [visibility, message] of Object.entries({
-			Visible: "Selected job is visible in this list.",
-			OutsideScope: "Selected job is outside this list's scope.",
-			QueryMismatch: "Selected job does not match this search.",
-			Capped: "Selected job is outside the displayed row limit.",
+			Visible: "This article is in this list.",
+			OutsideScope: "This article is not in this list.",
+			QueryMismatch: "This article does not match the search.",
+			Capped: "This article is beyond the newest rows shown.",
 		}) as [SelectedJobVisibility, string][]) {
 			snapshot = {
 				...selected,
@@ -989,7 +994,9 @@ describe("job list", () => {
 		async (_, fixture) => {
 			snapshot = fixture as unknown as SnapshotEnvelope;
 			await renderLoaded();
-			expect(screen.getByRole("heading", { name: "Jobs" })).toBeInTheDocument();
+			expect(
+				screen.getByRole("heading", { name: "Articles" }),
+			).toBeInTheDocument();
 			expect(document.querySelector(".reading-pane")).not.toBeNull();
 		},
 	);
@@ -1145,7 +1152,7 @@ describe("job list", () => {
 	it("distinguishes an empty corpus, an empty scope and an empty search result", async () => {
 		snapshot = empty;
 		let rendered = render(<App />);
-		expect(await screen.findByText("No jobs yet.")).toBeInTheDocument();
+		expect(await screen.findByText("No articles yet.")).toBeInTheDocument();
 		rendered.unmount();
 		snapshot = {
 			...corpus,
@@ -1160,7 +1167,7 @@ describe("job list", () => {
 		};
 		rendered = render(<App />);
 		expect(
-			await screen.findByText("No jobs since checkpoint."),
+			await screen.findByText("Nothing since the checkpoint."),
 		).toBeInTheDocument();
 		rendered.unmount();
 		snapshot = {
@@ -1264,7 +1271,9 @@ describe("modals and chrome", () => {
 	it("submits the archive modal with the request id from the command", async () => {
 		await renderWithCommands();
 		emitUiCommand(showArchiveDialog);
-		fireEvent.click(screen.getByRole("button", { name: "Export 2 articles" }));
+		fireEvent.click(
+			screen.getByRole("button", { name: "Export full archive (2 articles)" }),
+		);
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		expect(intents()).toEqual([
 			[
@@ -1420,7 +1429,7 @@ describe("modals and chrome", () => {
 
 	it("Ctrl+F focuses the search box locally without dispatching an intent", async () => {
 		await renderWithCommands();
-		const input = screen.getByRole("textbox", { name: "Search jobs" });
+		const input = screen.getByRole("textbox", { name: "Search articles" });
 		expect(document.activeElement).not.toBe(input);
 		fireEvent.keyDown(window, { key: "f", ctrlKey: true });
 		expect(intents()).toEqual([]);
@@ -1438,7 +1447,7 @@ describe("modals and chrome", () => {
 	it("Escape outside a modal clears an active search", async () => {
 		await renderWithCommands();
 		vi.useFakeTimers();
-		const input = screen.getByRole("textbox", { name: "Search jobs" });
+		const input = screen.getByRole("textbox", { name: "Search articles" });
 		fireEvent.change(input, { target: { value: "rust" } });
 		act(() => vi.advanceTimersByTime(JOBS_SEARCH_DEBOUNCE_MS));
 		fireEvent.keyDown(window, { key: "Escape" });
@@ -1459,7 +1468,9 @@ describe("modals and chrome", () => {
 		};
 		await renderWithCommands();
 		const header = document.querySelector("header") as HTMLElement;
-		expect(within(header).getByText("0 / 150 articles")).toBeInTheDocument();
+		expect(
+			within(header).getByText("0 picked for the next brief"),
+		).toBeInTheDocument();
 		expect(
 			within(header).getByText("LLM calls 0 / unlimited"),
 		).toBeInTheDocument();
@@ -1479,8 +1490,9 @@ describe("modals and chrome", () => {
 			},
 		};
 		await renderWithCommands();
-		const toggle = screen.getByRole("button", { name: "Exclude from archive" });
-		expect(toggle).toHaveAttribute("aria-pressed", "false");
+		const toggle = screen.getByRole("button", {
+			name: "Leave out of next brief",
+		});
 		fireEvent.click(toggle);
 		expect(intents()).toEqual([
 			[
@@ -1503,9 +1515,14 @@ describe("modals and chrome", () => {
 				],
 			},
 		});
-		expect(
-			screen.getByRole("button", { name: "Excluded from archive" }),
-		).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByText("Left out of next brief")).toBeVisible();
+		const putBack = screen.getByRole("button", { name: "Put back" });
+		expect(putBack).toHaveAccessibleDescription(
+			"Lasts until the checkpoint moves: when a morning archive is published, a desktop export moves it, or you change it by hand. A related story can still be picked instead.",
+		);
+		fireEvent.click(putBack);
+		expect(intents()).toHaveLength(2);
+		expect(intents()[1]).toEqual(intents()[0]);
 	});
 
 	it("offers no exclusion toggle for a job without a scored candidate", async () => {
@@ -1518,9 +1535,111 @@ describe("modals and chrome", () => {
 		};
 		await renderWithCommands();
 		expect(
-			screen.queryByRole("button", { name: /from archive/ }),
+			screen.queryByRole("button", {
+				name: /Leave out of next brief|Put back/,
+			}),
 		).not.toBeInTheDocument();
 	});
+	it("shows the scoring state without a placeholder score, tier or band", async () => {
+		const fixture = reviewSnapshots.find(
+			([name]) => name === "review results score states",
+		)?.[1];
+		snapshot = fixture as unknown as SnapshotEnvelope;
+		await renderLoaded();
+		expect(screen.getByText("6 in this list")).toBeVisible();
+		for (const { suffix, text, failed } of [
+			{ suffix: "scoring", text: "Scoring…", failed: false },
+			{
+				suffix: "not scored yet, retries next run",
+				text: "Not scored yet – retries next run",
+				failed: false,
+			},
+			{ suffix: "scoring failed", text: "Scoring failed", failed: true },
+		]) {
+			const row = screen.getByRole("button", {
+				name: new RegExp(`, ${suffix}$`),
+			});
+			expect(row).not.toHaveTextContent(/\b0\b|Tier3|Low/);
+			expect(row.querySelector(".priority-badge")).toBeNull();
+			expect(
+				within(row).getByText(text).classList.contains("failure-marker"),
+			).toBe(failed);
+		}
+		const base = snapshot;
+		emitSnapshot({
+			...base,
+			generation: base.generation + 1,
+			view: {
+				...base.view,
+				signal_candidate_rows: base.view.signal_candidate_rows.map((row) => {
+					const label = row.state_label;
+					return typeof label === "object" && "Waiting" in label
+						? {
+								...row,
+								state_label: {
+									Waiting: { ...label.Waiting, retries_next_run: false },
+								},
+							}
+						: row;
+				}),
+			},
+		});
+		const waiting = screen.getByRole("button", {
+			name: /system-scoring-failure, not scored$/,
+		});
+		expect(within(waiting).getByText("Not scored")).toBeVisible();
+		const zero = screen.getByRole("button", {
+			name: /completed zero score.*score 0, low, tier 1, below threshold/,
+		});
+		expect(within(zero).getByText("0")).toBeVisible();
+		const leftOut = screen.getByRole("button", {
+			name: /score 84, high, tier 1, left out of next brief$/,
+		});
+		expect(within(leftOut).getByText("Left out")).toBeVisible();
+	});
+
+	it.each([
+		["Scoring", "Scoring…"],
+		[
+			{ Waiting: { reason: "connection lost", retries_next_run: true } },
+			"Not scored yet – retries next run. Last attempt: connection lost",
+		],
+		[
+			{ Waiting: { reason: "connection lost", retries_next_run: false } },
+			"Not scored. Last attempt: connection lost",
+		],
+		[
+			{ Failed: { reason: "invalid response" } },
+			"Scoring failed: invalid response",
+		],
+	] as const)(
+		"shows %j in the reader for the selected unscored article",
+		async (state_label, text) => {
+			const selectedJobId = selected.view.desktop_job_list.selected_job?.job_id;
+			snapshot = {
+				...selected,
+				view: {
+					...selected.view,
+					signal_candidate_rows: [
+						candidateRow({
+							job_id: selectedJobId,
+							signal_key: "",
+							state_label,
+							outcome: null,
+						}),
+					],
+				},
+			};
+			await renderWithCommands();
+			expect(screen.getByText(text)).toBeVisible();
+			expect(
+				screen.queryByRole("button", {
+					name: /Leave out of next brief|Put back/,
+				}),
+			).toBeNull();
+		},
+	);
+
 	it("starts the running panel compact outside probe mode", async () => {
 		snapshot = overlappingActiveStages as unknown as SnapshotEnvelope;
 		await renderLoaded();

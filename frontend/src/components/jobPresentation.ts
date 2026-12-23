@@ -4,6 +4,16 @@ const DATE_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
 	dateStyle: "medium",
 	timeStyle: "short",
 };
+export const articleCountFormat = new Intl.NumberFormat("en-GB");
+
+export function formatArticleCount(count: number): string {
+	return `${articleCountFormat.format(count)} ${count === 1 ? "article" : "articles"}`;
+}
+
+export function waitingScoreLabel(retriesNextRun: boolean): string {
+	return retriesNextRun ? "Not scored yet – retries next run" : "Not scored";
+}
+
 const LOCAL_DATE_TIME = new Intl.DateTimeFormat("en-GB", DATE_TIME_OPTIONS);
 
 export function jobTitle(job: {
@@ -46,13 +56,13 @@ export function visibilityExplanation(
 ): string {
 	switch (visibility) {
 		case "Visible":
-			return "Selected job is visible in this list.";
+			return "This article is in this list.";
 		case "OutsideScope":
-			return "Selected job is outside this list's scope.";
+			return "This article is not in this list.";
 		case "QueryMismatch":
-			return "Selected job does not match this search.";
+			return "This article does not match the search.";
 		case "Capped":
-			return "Selected job is outside the displayed row limit.";
+			return "This article is beyond the newest rows shown.";
 	}
 }
 

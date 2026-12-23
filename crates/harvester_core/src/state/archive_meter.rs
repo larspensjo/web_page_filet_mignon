@@ -1,6 +1,6 @@
 //! Read-only projection over saved current-key results, with no corpus fallback.
 use super::{AppState, StartupReadinessStatus};
-use crate::{ArchiveMeterStatus, ArchiveMeterView, ARCHIVE_ARTICLE_TARGET};
+use crate::{ArchiveMeterStatus, ArchiveMeterView};
 impl AppState {
     pub fn archive_meter_view(&self) -> ArchiveMeterView {
         let status = match self.startup_readiness() {
@@ -19,7 +19,6 @@ impl AppState {
         };
         let mut meter = ArchiveMeterView {
             selected_count: 0,
-            target: ARCHIVE_ARTICLE_TARGET,
             token_estimate: 0,
             unsettled_count: 0,
             status,

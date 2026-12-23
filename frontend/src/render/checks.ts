@@ -480,7 +480,7 @@ function resetDialogFocus() {
 function showFullArchive() {
 	const mode = all(".modal-check", dialog() ?? document)
 		.find((label) =>
-			label.textContent?.includes("Use signal-candidate selection"),
+			label.textContent?.includes("Export only the scored selection"),
 		)
 		?.querySelector<HTMLInputElement>("input");
 	if (!mode?.checked)

@@ -9,7 +9,9 @@ use harvester_engine::llm::prompt::{PromptId, PromptVersion};
 use harvester_engine::llm::validation::validate_signal_candidate;
 
 use crate::msg::LlmResultKind;
-use crate::signal_candidate::{end_for_checkpoint, ExclusionWindow, OverrideKey, SignalOverride};
+use crate::signal_candidate::{
+    end_for_checkpoint, ExclusionWindow, OverrideKey, ScoringFailureClass, SignalOverride,
+};
 use crate::signal_candidate_cache::{
     SignalCandidateCacheKey, SignalCandidateCacheKeyError, SignalCandidateInputBundle,
 };
@@ -37,6 +39,19 @@ pub struct SignalCandidateInputSnapshot {
     pub context: Vec<(String, String)>,
     pub prompt_version: PromptVersion,
     pub model_id: String,
+}
+
+fn scoring_failure_class(result: &LlmResultKind) -> ScoringFailureClass {
+    match result {
+        LlmResultKind::SystemFailure { .. }
+        | LlmResultKind::RateLimited { .. }
+        | LlmResultKind::QuotaExhausted { .. }
+        | LlmResultKind::AccessRefused { .. } => ScoringFailureClass::Wait,
+        // A Success reaches a failure path only if its output failed validation.
+        LlmResultKind::Success { .. }
+        | LlmResultKind::ValidationFailed { .. }
+        | LlmResultKind::Failed { .. } => ScoringFailureClass::Content,
+    }
 }
 
 pub(crate) fn handle_signal_candidate_completion(
@@ -86,9 +101,11 @@ pub(crate) fn handle_signal_candidate_completion(
                     url,
                     err
                 );
-                state
-                    .signal_candidate_mut()
-                    .fail(&url, format!("validation: {err}"));
+                state.signal_candidate_mut().fail(
+                    &url,
+                    scoring_failure_class(result),
+                    format!("validation: {err}"),
+                );
                 state.clear_signal_candidate_input_snapshot(&url);
             }
         },
@@ -98,9 +115,11 @@ pub(crate) fn handle_signal_candidate_completion(
                 url,
                 reason
             );
-            state
-                .signal_candidate_mut()
-                .fail(&url, format!("validation: {reason}"));
+            state.signal_candidate_mut().fail(
+                &url,
+                scoring_failure_class(result),
+                format!("validation: {reason}"),
+            );
             state.clear_signal_candidate_input_snapshot(&url);
         }
         LlmResultKind::QuotaExhausted { reason, .. } => {
@@ -109,9 +128,11 @@ pub(crate) fn handle_signal_candidate_completion(
                 url,
                 reason
             );
-            state
-                .signal_candidate_mut()
-                .fail(&url, format!("quota exhausted: {reason}"));
+            state.signal_candidate_mut().fail(
+                &url,
+                scoring_failure_class(result),
+                format!("quota exhausted: {reason}"),
+            );
             state.clear_signal_candidate_input_snapshot(&url);
         }
         LlmResultKind::RateLimited { reason } => {
@@ -120,7 +141,9 @@ pub(crate) fn handle_signal_candidate_completion(
                 url,
                 reason
             );
-            state.signal_candidate_mut().fail(&url, reason.clone());
+            state
+                .signal_candidate_mut()
+                .fail(&url, scoring_failure_class(result), reason.clone());
             state.clear_signal_candidate_input_snapshot(&url);
         }
         LlmResultKind::SystemFailure { reason } => {
@@ -129,12 +152,18 @@ pub(crate) fn handle_signal_candidate_completion(
                 url,
                 reason.label()
             );
-            state.signal_candidate_mut().fail(&url, reason.message());
+            state.signal_candidate_mut().fail(
+                &url,
+                scoring_failure_class(result),
+                reason.message(),
+            );
             state.clear_signal_candidate_input_snapshot(&url);
         }
         LlmResultKind::AccessRefused { reason } | LlmResultKind::Failed { reason } => {
             engine_warn!("[signal-dispatch] llm failed url={} reason={}", url, reason);
-            state.signal_candidate_mut().fail(&url, reason.clone());
+            state
+                .signal_candidate_mut()
+                .fail(&url, scoring_failure_class(result), reason.clone());
             state.clear_signal_candidate_input_snapshot(&url);
         }
     }

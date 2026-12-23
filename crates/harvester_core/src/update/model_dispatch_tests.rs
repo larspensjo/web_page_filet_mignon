@@ -423,7 +423,11 @@ fn changed_summary_replaces_completed_and_failed_scores_but_same_digest_is_refus
             .unwrap()
             .to_owned();
         if failed {
-            state.signal_candidate_mut().fail(&url, "provider failure");
+            state.signal_candidate_mut().fail(
+                &url,
+                crate::ScoringFailureClass::Content,
+                "provider failure",
+            );
         } else {
             state.signal_candidate_mut().complete(&url, score_result());
         }
@@ -473,7 +477,7 @@ fn refused_key_halts_dispatch_and_fails_pending_work_unsaved() {
     for name in ["score", "pending-score"] {
         assert!(
             matches!(state.signal_candidate().state_for(&article(name).url),
-            Some(SignalCandidateState::Failed { reason }) if reason == "denied")
+            Some(SignalCandidateState::Failed { class: ScoringFailureClass::Wait, reason }) if reason == "denied")
         );
     }
     assert!(!effects
@@ -499,7 +503,7 @@ fn quota_halts_all_stages_and_future_admissions_with_provider_reason() {
         assert_eq!(state.triage().pending_count(), 0);
         assert_eq!(state.briefing().pending_count(), 0);
         assert!(
-            matches!(state.signal_candidate().state_for(&article("pending-score").url), Some(SignalCandidateState::Failed { reason }) if reason == "quota reason")
+            matches!(state.signal_candidate().state_for(&article("pending-score").url), Some(SignalCandidateState::Failed { class: ScoringFailureClass::Wait, reason }) if reason == "quota reason")
         );
         assert!(
             matches!(&state.triage().articles()[0].triage_state, crate::triage::ArticleTriageState::Failed { reason } if reason == "quota reason")
@@ -512,7 +516,7 @@ fn quota_halts_all_stages_and_future_admissions_with_provider_reason() {
         let (state, effects) = crate::update(state, Msg::PipelineRunAdvance);
         assert!(requests(&effects).is_empty());
         assert!(
-            matches!(state.signal_candidate().state_for(&article("later").url), Some(SignalCandidateState::Failed { reason }) if reason == "quota reason")
+            matches!(state.signal_candidate().state_for(&article("later").url), Some(SignalCandidateState::Failed { class: ScoringFailureClass::Wait, reason }) if reason == "quota reason")
         );
     }
 }
@@ -1055,4 +1059,92 @@ fn processing_failure_mid_run_stops_dispatch_but_keeps_in_flight_replies() {
         &article.triage_state,
         crate::triage::ArticleTriageState::Failed { reason } if reason == "article list unreadable"
     )));
+}
+
+#[test]
+fn scoring_failure_class_table() {
+    use crate::ScoringFailureClass::{Content, Wait};
+    let reason = String::from("fixture failure");
+    for (result, expected) in [
+        (
+            LlmResultKind::Success {
+                output_json: "invalid JSON".into(),
+                input_tokens: 0,
+                output_tokens: 0,
+                prompt_version: 1,
+                resolved_model: "test-model".into(),
+            },
+            Content,
+        ),
+        (
+            LlmResultKind::ValidationFailed {
+                reason: reason.clone(),
+                raw_response: "{}".into(),
+            },
+            Content,
+        ),
+        (
+            LlmResultKind::Failed {
+                reason: reason.clone(),
+            },
+            Content,
+        ),
+        (
+            LlmResultKind::RateLimited {
+                reason: reason.clone(),
+            },
+            Wait,
+        ),
+        (
+            LlmResultKind::QuotaExhausted {
+                reason: reason.clone(),
+                origin: QuotaOrigin::Provider,
+            },
+            Wait,
+        ),
+        (LlmResultKind::AccessRefused { reason }, Wait),
+        (
+            LlmResultKind::SystemFailure {
+                reason: crate::SystemFailureReason::WorkerUnavailable,
+            },
+            Wait,
+        ),
+    ] {
+        let url = article("scoring").url;
+        let mut state = state_with_work(&[], &[], &["scoring"]);
+        state.signal_candidate_mut().mark_scoring(&url, 91);
+        crate::update::signal_candidate::handle_signal_candidate_completion(
+            &mut state, 91, &result,
+        );
+        assert!(
+            matches!(state.signal_candidate().state_for(&url),
+            Some(SignalCandidateState::Failed { class, .. }) if *class == expected),
+            "{result:?}"
+        );
+    }
+
+    let mut state = state_with_work(&[], &[], &["pending"]);
+    let url = article("pending").url;
+    state
+        .signal_candidate_mut()
+        .fail_all_pending(Wait, "halted");
+    assert_eq!(
+        state.signal_candidate().state_for(&url),
+        Some(&SignalCandidateState::Failed {
+            class: Wait,
+            reason: "halted".into()
+        })
+    );
+
+    let mut state = state_with_work(&[], &[], &["missing-snapshot"]);
+    let url = article("missing-snapshot").url;
+    state.clear_signal_candidate_input_snapshot(&url);
+    assert!(dispatch_scoring(&mut state, &mut Vec::new()));
+    assert_eq!(
+        state.signal_candidate().state_for(&url),
+        Some(&SignalCandidateState::Failed {
+            class: Wait,
+            reason: "missing scoring input snapshot".into()
+        })
+    );
 }

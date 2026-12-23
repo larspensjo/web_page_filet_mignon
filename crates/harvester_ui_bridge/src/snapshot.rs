@@ -223,7 +223,7 @@ mod tests {
 #[cfg(test)]
 mod desktop_shape_tests {
     #[test]
-    fn desktop_snapshot_pins_only_rendered_fields() {
+    fn meter_has_no_target() {
         let (snapshot, _) = super::project(&harvester_core::AppViewModel::default());
         let actual = snapshot
             .view
@@ -234,6 +234,7 @@ mod desktop_shape_tests {
             .collect::<std::collections::BTreeSet<_>>();
         let expected = [
             "job_count",
+            "downloaded_article_count",
             "desktop_job_list",
             "last_paste_stats",
             "archive_meter",
@@ -263,7 +264,7 @@ mod desktop_shape_tests {
         .into_iter()
         .collect();
         assert_eq!(actual, expected);
-        assert_eq!(actual.len(), 26);
+        assert_eq!(actual.len(), 27);
         assert_eq!(
             snapshot.view["archive_meter"]
                 .as_object()
@@ -273,7 +274,6 @@ mod desktop_shape_tests {
                 .collect::<std::collections::BTreeSet<_>>(),
             [
                 "selected_count",
-                "target",
                 "token_estimate",
                 "unsettled_count",
                 "status"
@@ -284,7 +284,7 @@ mod desktop_shape_tests {
         assert_eq!(
             snapshot.view["archive_meter"],
             serde_json::json!({
-                "selected_count": 0, "target": 150, "token_estimate": 0,
+                "selected_count": 0, "token_estimate": 0,
                 "unsettled_count": 0, "status": "Loading"
             })
         );

@@ -8,6 +8,8 @@ import type {
 	StopFinishButtonState,
 } from "../ipc/types";
 
+import { articleCountFormat } from "./jobPresentation";
+
 const ETA_REFRESH_INTERVAL_MS = 5_000;
 
 type RunView = SnapshotEnvelope["view"];
@@ -359,8 +361,12 @@ export function RunSurface({
 						</button>
 					) : (
 						<span className="run-state">
-							Idle · {view.job_count} articles ·{" "}
-							{view.archive_meter.selected_count} ready to archive
+							Idle · {articleCountFormat.format(view.downloaded_article_count)}{" "}
+							downloaded{" "}
+							{view.downloaded_article_count === 1 ? "article" : "articles"}
+							{(view.archive_meter.status === "Scored" ||
+								view.archive_meter.status === "NotScoredYet") &&
+								` · ${articleCountFormat.format(view.archive_meter.selected_count)} picked for the next brief`}
 						</span>
 					)}
 				</div>

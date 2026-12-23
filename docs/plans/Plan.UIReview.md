@@ -1,6 +1,6 @@
 # Plan: act on the desktop UI review (docs/UIReview.md)
 
-**Status: revision 3 (2026-12-23). Phase 0 done.**
+**Status: revision 3 (2026-12-23). Phase 0 done. Phase 1 done (wording approved by Lars and connection check passed 2026-12-23).**
 Revision 2 was written from `main` at `34cb7fc`. Revision 1 was written at `900d737`; three
 Plan.NewsCoverage commits came in between
 (its planning documents; a private per-source link record, with a new activity-record effect in
@@ -193,8 +193,8 @@ Done: every item fixed and checked as the review's "Check" describes, `VisualDes
   `crates/harvester_ui_bridge/src/snapshot.rs:267-290`.
 - The list has no count of its own unless truncated ("Showing X of Y jobs.", `JobList.tsx:211-215`).
 - **The undated note counts more than undated articles.** `hidden_without_fetch_time` counts every
-  job without `fetched_utc` whenever the scope's time reference is known
-  (`view_builder.rs:270-280`), whatever the scope; new jobs start without a fetch time
+  job without `fetched_utc` in the two time-based lists when their time reference is known
+  (`view_builder.rs:270-280`); new jobs start without a fetch time
   (`crates/harvester_core/src/state/ingest.rs:296`), so queued, in-flight and failed downloads are
   counted too. A failed download has no article file and is never archived, and even a recorded
   successful download may have lost its file (above). The brief's draft ("hidden from the time
@@ -363,7 +363,7 @@ hexes.
 - **XL2** Excluding, putting back and the stored behaviour do not change: same intent
   (`ToggleSignalCandidateExclusion` with `signal_key`), same lifetime (DecisionLog 2026-12-22),
   same selection rules.
-- **XL3** The archive dialog payload carries three counts, each computed when the dialog pins its
+- **XL3** The archive dialog payload carries four counts, each computed when the dialog pins its
   selections and stored with that pin, so none can disagree with the membership the export will
   use:
   - `signal_candidate_excluded_count` (the scored count): window articles, actionable, with a
@@ -374,20 +374,21 @@ hexes.
     key is excluded at the active prompt version. It is derived from the full-mode pin, so it
     counts exported documents, not exclusions.
   - `signal_candidate_scored_count`: window articles, actionable, with a current-key score (the
-    successful attempts; the same population as `saved_signal_count`). Failed attempts never
-    count.
+    successful attempts; the same population as `saved_signal_count`).
+  - `signal_candidate_failed_count`: actionable window articles with no current-key score
+    whose session scoring state is Failed, in either failure class.
 - **XL4** The dialog names the export mode in its checkbox and submit button, and says, before
   confirming, whether left-out articles are in the export. In scored-selection mode it states the
   scored count as left out. In full mode it says that the full export ignores "Left out of next
   brief" and states the full count; with a full count of 0 it adds no note. When the selection is
-  empty because of exclusions, it says so instead of blaming the threshold. It never presents a
-  failed attempt as a score: the `OffEmpty` text uses the scored count, and when every attempt
-  failed it says so.
+  empty because of exclusions, it says so. OffEmpty uses the window's successful and failed counts
+  to describe why the scored selection is empty. OffEmpty and OffDisabled name the full archive
+  and its size when it has articles.
 - **XL5** The morning statement next to the checkpoint checkbox no longer says "not affected"; it
   keeps its lower-bound meaning for the morning start and adds that every left-out choice ends
   once the moved checkpoint is saved (not when the export file is saved), and that exporting
   without ticking the box keeps them.
-- **XL6** Results rows show "Left out" instead of "Excluded".
+- **XL6** Results rows show "Left out" using neutral styling. "Put back" is also neutral.
 
 ### Score states (SS): Phase 1
 
@@ -395,8 +396,10 @@ hexes.
   `RateLimited`, `QuotaExhausted`, `AccessRefused`, every `fail_all_pending` cause (halt, AI
   unavailable, processing failure, refused result store) and a missing input snapshot. Content:
   `ValidationFailed`, `Failed`, and a `Success` whose output fails validation.
-- **SS2** `SignalCandidateRowState` gains `Waiting { reason }`; `Failed { reason }` means a content
-  failure only. Results sort: selection outcomes as today, then Scoring, Waiting, Failed.
+- **SS2** `SignalCandidateRowState` gains `Waiting { reason, retries_next_run }`; `Failed { reason }` means a content
+  failure only. Results sort: selection outcomes as today, then Scoring, Waiting, Failed. Waiting
+  promises a retry only for a completed download eligible for loading and scoring in the current
+  checkpoint window under the current configuration.
 - **SS3** The Results list shows no number, tier or band for Scoring, Waiting or Failed rows; it
   shows the state text instead. A completed score of 0 shows "0". Only Failed uses the warning
   treatment; Scoring and Waiting are neutral.
@@ -413,9 +416,10 @@ hexes.
   `ARCHIVE_ARTICLE_TARGET` are removed. The selected count, backlog and status rules of DecisionLog
   2026-10-07 and 2026-10-12 are otherwise unchanged.
 - **SC2** Hint texts stay, except two clearer equivalents (wording settled 2026-12-22 as drafts
-  for Lars to judge in the renders): "Not scored yet" becomes "Nothing scored since the
-  checkpoint" and "None selected yet" becomes "None picked yet". "Loading saved results…", "Saved
-  results unavailable" and the backlog words stay.
+  for Lars to judge in the renders): "Not scored yet" becomes "No scored articles yet" and
+  "None selected yet" becomes "None picked yet". "Loading saved results…", "Saved results
+  unavailable" and the backlog words stay. Loading or unavailable results show a dash in place
+  of the picked count, and the idle line omits that count.
 - **SC3** The view gains `downloaded_article_count`: jobs whose download is recorded as
   successful, which is all core can confirm (a recorded download's file can be missing). The Run
   idle line uses it, labelled as downloaded articles, and the meter's picked count; it never calls
@@ -425,11 +429,13 @@ hexes.
   time, still independent of scope. The note says they have no fetch date, so time-based lists
   leave them out. It makes no claim about archive membership, because job state cannot confirm the
   article file or what an archive window will export.
+  Both time-based lists report the same count regardless of search text, and the count stays zero
+  in Results or when the time reference is unknown.
 - **SC5** The list heading reads "Articles" with the list's own count; every user-facing "job" in
   the frontend becomes "article". Internal names and intents do not change.
 - **SC6** `archive_disabled_reason` also explains a disabled Archive while a run is working or
   stopping and while an export is running. Withheld runtime state keeps precedence.
-- **SC7** One schema bump for SS, XL3 (all three counts), SC1, SC3 and SC4: desktop IPC 22 → 23
+- **SC7** One schema bump for SS, XL3 (all four counts), SC1, SC3 and SC4: desktop IPC 22 → 23
   (`frontend/src/ipc/schemaVersion.ts` and `crates/harvester_ui_bridge/src/ipc.rs` together),
   fixtures regenerated, the frontend schema pins in `App.test.tsx:139-180` rewritten in place,
   one IPC probe run.
@@ -538,20 +544,24 @@ Item 1, reading pane:
 | Note, left out (`aria-describedby`) | – | **Lasts until the checkpoint moves: when a morning archive is published, a desktop export moves it, or you change it by hand. A related story can still be picked instead.** |
 | Results pill | Excluded | **Left out** |
 
-Item 1, archive dialog (S = scored count, F = full count, N = `signal_candidate_scored_count`; see
-XL3):
+Item 1, archive dialog (S = scored selection exclusions, F = full archive exclusions,
+N = successful scores, K = failed articles; see XL3). Omit the full-archive sentence when its
+count is zero.
 
 | Where | Today | Draft |
 |---|---|---|
 | Mode checkbox | Use signal-candidate selection | **Export only the scored selection** |
-| Submit, scored mode | Export 5 articles | **Export 5 selected articles** |
-| Submit, full mode | Export 12 articles | **Export all 12 triaged articles** |
-| Note, scored mode, S > 0 | – | **2 articles above the threshold that you left out are not in this export.** |
+| Selected count and full archive facts | 1 candidates selected; (1 articles) | **1 candidate selected (threshold + dedup)** and **(1 article)** |
+| Submit, scored mode | Export 5 articles | **Export 5 selected articles** / **Export 1 selected article** |
+| Submit, full mode | Export 12 articles | **Export full archive (12 articles)** / **Export full archive (1 article)** |
+| Note, scored mode, S > 0 | – | **The scored selection skips 2 articles above the threshold that you left out.** (singular: **The scored selection skips 1 article above the threshold that you left out.**) |
 | Note, full mode, F > 0 | – | **The full export ignores "Left out of next brief": 1 exported article contains a story you left out.** (plural: **3 exported articles contain stories you left out.**) |
 | Note, full mode, F = 0 | – | (no note) |
-| `OffEmpty`, S > 0 | No candidates above threshold (N scored). Exporting the full triage set. | **The scored selection is empty because you left out every article above the threshold (2). Exporting all 12 triaged articles.** + the full-mode note when F > 0 |
-| `OffEmpty`, S = 0, N > 0 | (same) | **No scored article reached the threshold (N scored). Exporting all 12 triaged articles.** |
-| `OffEmpty`, N = 0 (every attempt failed) | (same) | **No article could be scored: every scoring attempt failed. Exporting all 12 triaged articles.** |
+| `OffEmpty`, S > 0 | No candidates above threshold (N scored). Exporting the full triage set. | **The scored selection is empty because you left out every article above the threshold (2). Exporting the full archive instead (12 articles).** + the full-mode note when F > 0 |
+| `OffEmpty`, S = 0, N > 0 | (same) | **No scored article reached the threshold (N scored). Exporting the full archive instead (12 articles).** |
+| `OffEmpty`, S = 0, N = 0, K > 0 | (same) | **No article in this export has a score: scoring failed for 3. Exporting the full archive instead (12 articles).** Use **for 1.** in the singular. |
+| `OffEmpty`, S = 0, N = 0, K = 0 | (same) | **No article in this export has a score. Exporting the full archive instead (12 articles).** |
+| `OffDisabled` | No candidates settled yet | **No article has been scored yet. Exporting the full archive (12 articles).** |
 | Morning statement, confirmed start | The morning brief is not affected: its next archive starts at X or later. | **Ticking the box does not change where the morning brief starts: its next archive starts at X or later. If you tick it, every "Left out of next brief" choice ends once the moved checkpoint is saved; without it they stay.** |
 | Morning statement, no morning archive yet | No morning archive has been made yet. … may move where it starts. | (unchanged) **+ If you tick it, every "Left out of next brief" choice ends once the moved checkpoint is saved; without it they stay.** |
 
@@ -560,25 +570,25 @@ Item 2:
 | Where | Draft |
 |---|---|
 | Results row, in flight | **Scoring…** (neutral) |
-| Results row, wait | **Not scored yet – retries next run** (neutral) |
+| Results row, wait | **Not scored yet – retries next run** if eligible, otherwise **Not scored** (neutral) |
 | Results row, content failure | **Scoring failed** (warning pill) |
-| Row accessible names | **"<title>, score 72, high, tier 1, selected"**; **"<title>, scoring"**; **"<title>, not scored yet, retries next run"**; **"<title>, scoring failed"**; **"<title>, score 64, mid, tier 2, left out of next brief"** |
+| Row accessible names | **"<title>, score 72, high, tier 1, selected"**; **"<title>, scoring"**; **"<title>, not scored yet, retries next run"** or **"<title>, not scored"**; **"<title>, scoring failed"**; **"<title>, score 64, mid, tier 2, left out of next brief"** |
 | Reader, scoring | **Scoring…** |
-| Reader, wait | **Not scored yet – retries next run. Last attempt: <reason>** |
+| Reader, wait | **Not scored yet – retries next run. Last attempt: <reason>** if eligible, otherwise **Not scored. Last attempt: <reason>** |
 | Reader, content failure | **Scoring failed: <reason>** |
 
 Item 4:
 
 | Where | Today | Draft |
 |---|---|---|
-| Meter label | 0 / 150 articles (+ bar) | **42 picked for the next brief** (no bar) |
-| Meter hints | Not scored yet; None selected yet | **Nothing scored since the checkpoint**; **None picked yet** (others unchanged) |
-| Run idle line | Idle · 19935 articles · 0 ready to archive | **Idle · 19,935 downloaded articles · 42 picked for the next brief** |
+| Meter label | 0 / 150 articles (+ bar) | **42 picked for the next brief** (no bar), or **Picked for the next brief: –** while loading or unavailable |
+| Meter hints | Not scored yet; None selected yet | **No scored articles yet**; **None picked yet** (others unchanged) |
+| Run idle line | Idle · 19935 articles · 0 ready to archive | **Idle · 19,935 downloaded articles · 42 picked for the next brief**. Use **1 downloaded article** in the singular. Omit the picked part while loading or unavailable. |
 | List heading | Jobs | **Articles** with **37 in this list** (Results: same) |
 | Search | Search jobs | **Search articles** |
 | Mode legend (hidden) | Job list mode | **Article list** |
 | Truncated hint | Showing 400 of 512 jobs. | **Showing the newest 400 of 512.** |
-| Undated note | 13 jobs are hidden because their fetch time is missing. | **13 downloaded articles have no fetch date, so time-based lists leave them out.** |
+| Undated note | 13 jobs are hidden because their fetch time is missing. | **13 downloaded articles have no fetch date, so time-based lists leave them out.** / **1 downloaded article has no fetch date, so time-based lists leave it out.** |
 | Empty states | Loading jobs… / No jobs yet. / No jobs since checkpoint. | **Loading articles…** / **No articles yet.** / **Nothing since the checkpoint.** |
 | Reader visibility | Selected job is outside this list's scope. (and three others) | **This article is not in this list.** / **This article does not match the search.** / **This article is beyond the newest rows shown.** / **This article is in this list.** |
 | Archive title, run working | (none) | **Archive is available when the run has finished.** |
@@ -627,14 +637,15 @@ background.
   tested as a table over every `LlmResultKind`. The exhaustive `Failed { reason }` matches in
   `display_signal_states` (`signal_candidate_access.rs:156`) and the scoring activity outcome
   (`update/pipeline_run.rs:683`) take the new field; the activity feed keeps its `Failed: <reason>`
-  text for both classes. `SignalCandidateRowState::Waiting { reason }` and the sort rank.
+  text for both classes. `SignalCandidateRowState::Waiting { reason, retries_next_run }` and the sort rank.
 - Core, dialog counts: when `pin_archive_selection` pins the two selections at `ArchiveClicked`
-  (`archive.rs:36`), it also stores the three counts. The scored count comes from
+  (`archive.rs:36`), it also stores the four counts. The scored count comes from
   `SignalCandidateSelection::compute`, which already knows which keys it removed. The full count
   walks the pinned `FullArchiveSelection` (ordered URLs and their identical-content followers) and
   tests each article's current-key score against the exclusions at the active prompt version. The
-  scored-article count is `saved_signal_count` at the same moment. `handle_dialog_ready`
-  (`crates/harvester_core/src/update/archive.rs:120-161`) reads all three from the pin into
+  scored-article count is `saved_signal_count` at the same moment. The failed count filters the
+  current actionable window to failed rows without a current score. `handle_dialog_ready`
+  (`crates/harvester_core/src/update/archive.rs:120-161`) reads all four from the pin into
   `Effect::ShowArchiveDialog`. So `Effect::OpenArchiveDialog`, `Msg::ArchiveDialogReady` and the
   I/O round trip (`crates/harvester_io/src/effect_runner/dispatch.rs`) stay unchanged. The
   existing `signal_candidate_scoring_done`/`_total` stay for the unchanged `OffPartial` progress
@@ -645,7 +656,7 @@ background.
   existing pass at `view_builder.rs:270-280`. `downloaded_article_count` is one pass over `jobs`;
   if the timing tests show a cost, it becomes a reducer-maintained count instead.
   `archive_disabled_reason` adds the run and export reasons.
-- Bridge: `ArchiveDialogRequest` gains the three counts; `IPC_SCHEMA_VERSION` 23; the probe's
+- Bridge: `ArchiveDialogRequest` gains the four counts; `IPC_SCHEMA_VERSION` 23; the probe's
   synthetic view drops `target` and includes a few Waiting rows in the populated-results case;
   fixtures regenerated.
 - Frontend: types and schema version; `ReadingPane` exclusion control, note and state section;
@@ -723,8 +734,8 @@ tests cover the component logic, the harness's dialog-focus group covers the bro
   commit. Item 3 follows as Phase 2; contrast tokens (Phase 3) come before the layout polish that
   uses them (Phase 4); dialogs last.
 - **Wait includes run-level stops.** Rate limits, quota, a refused key, a halt and unavailable AI
-  show "Not scored yet – retries next run", like connection and system failures: none is the
-  article's fault, and the desktop retries all of them. The morning's own split (SF1) is unchanged.
+  use the neutral Waiting state, as do connection and system failures. Waiting rows advertise a retry
+  only while eligible for another run under the current window and configuration.
 - **"Scoring failed" claims nothing about retries,** because the desktop also retries content
   failures; the wait text alone mentions the next run.
 - **A downloaded-article count instead of relabelling the job count** (SC3), since the schema
@@ -774,10 +785,10 @@ tests cover the component logic, the harness's dialog-focus group covers the bro
 
 ### Entry for Phase 1
 
-> **2026-12-2x - The archive meter shows the picked count without a target**
-> Decision: The header archive meter shows how many articles the scored selection has picked for the next brief, with its token estimate and short hints, and no target or bar. Never present the picked count as progress toward a fixed number.
-> Context: The fixed 150 target read as a goal beside counts of other scopes; the count alone answers "do I have enough?" (Lars, 2026-12-22).
-> Consequences: Refines 2026-10-07 "The desktop archive meter counts selected scored articles toward a fixed target" and 2026-10-12 "The live archive meter shows the recomputed selection count"; neither is edited. Their selection, backlog and readiness rules stay; the hints keep their meanings, their words live in the visual spec, and the bar-colour rule lapses with the bar. Desktop IPC schema 23 drops the target.
+> **2026-12-23 - The archive meter shows the picked count without a target**
+> Decision: The archive meter at the top of the desktop window shows how many articles are picked for the next brief, with no target and no progress bar. Never present that count as progress toward a fixed number.
+> Context: Each morning run restarts the count, and the number of days between morning runs varies, so a goal of 150 no longer means anything.
+> Consequences: Refines 2026-10-07 "The desktop archive meter counts selected scored articles toward a fixed target" and 2026-10-12 "The live archive meter shows the recomputed selection count"; how articles are picked and counted is unchanged.
 
 ### Entry for Phase 2
 
@@ -921,7 +932,12 @@ Tests (Rust; each must fail before the change unless marked):
   `OffEmpty` with scored count 0, while `signal_candidate_scoring_total` is nonzero (pins why the
   total must not be shown as "scored").
 - `dialog_counts_come_from_the_dialog_pin` (core): a toggle or a newly saved score between
-  `ArchiveClicked` and `ArchiveDialogReady` changes none of the three counts shown.
+  `ArchiveClicked` and `ArchiveDialogReady` changes none of the four counts shown.
+- `archive_dialog_failed_count_follows_the_checkpoint_and_current_scores`: a later score
+  supersedes a failure, and moving past the article removes the failure from the dialog count
+  even while the session failure total still remembers it.
+- `waiting_row_only_promises_a_retry_inside_the_current_scoring_window`: the same Waiting row
+  stops promising a retry after the checkpoint moves past its article.
 - `meter_has_no_target` (bridge `snapshot.rs`, rewritten in place): the meter's keys are
   `selected_count`, `token_estimate`, `unsettled_count`, `status`; top-level keys 27 with
   `downloaded_article_count`.
@@ -952,12 +968,13 @@ Tests (frontend):
 - Archive dialog (against the three new channel-2 fixtures and the existing one): checkbox and
   submit labels follow the mode; the scored-mode note uses S; the full-mode note uses F and says
   the full export ignores left-out choices, and is absent when F is 0; `OffEmpty` with exclusions,
-  without exclusions (shows N, never `signal_candidate_scoring_total`), and failure-only (the
-  every-attempt-failed text, no "scored" figure); both morning statements, each saying the choices
+  without exclusions (shows N), and without a score (shows K when positive). Exercise both forms
+  of each mode-specific note and the singular full-archive label. Test both morning statements, each saying the choices
   end once the moved checkpoint is saved and stay without the box, and neither saying "once the
   export is saved".
 - Results rows: no number, tier or band for the three states; a real 0 shows "0"; accessible names
-  as drafted; only Failed has the warning class.
+  as drafted; only Failed has the warning class. Test both Waiting labels in the list and reader.
+  The Results render scenario also captures the Waiting and Failed articles selected in the reader.
 - Meter: label, no `progressbar`, hints, backlog, tokens. Run idle line with grouped digits.
 - List: heading, count, search label, empty states, truncated and undated hints, visibility texts.
 - Rewritten in place (listed in the note): `App.test.tsx` uses of "Jobs", "Search jobs", "No jobs
@@ -974,7 +991,9 @@ Failed row; the frontend no-number test fails. (3) Compute the counts from live 
 dialog-ready time; the pin test fails. (4) Count every job in the undated note; the
 recorded-downloads test fails. (5) Set the full count equal to the scored count; the per-mode test
 fails on the below-threshold and identical-content cases. (6) Print
-`signal_candidate_scoring_total` in the `OffEmpty` text; the failure-only dialog test fails.
+`signal_candidate_scoring_total` in the `OffEmpty` text; the failure-only dialog test fails. (7) Use the session failed counter in place of the pinned
+window count. The checkpoint regression fails. (8) Always set `retries_next_run` to true.
+The moved-checkpoint Waiting test fails.
 
 Checks: Rust checks, fixture regeneration, frontend checks. Claude outside the sandbox: the full
 workspace run; the seven timing tests in a quiet window (view building changed); **the IPC probe**,
@@ -988,12 +1007,12 @@ bar-fill `.each` at `StatusMeters.test.tsx:92-112`, which the one no-progress-ba
 and which is counted among the new tests).
 
 Docs: `VisualDesignSpec.md` (Archive export dialog: both morning statements, the mode texts, the
-left-out notes per mode and the three `OffEmpty` texts; Lists: Results row states, "Left out";
+left-out notes per mode and the `OffEmpty` and `OffDisabled` texts; Lists: Results row states, "Left out";
 Status Indicators: meter without target or bar, the two hints; a vocabulary line: user-facing text
 says "articles", and counts name what core confirms, such as "downloaded"); `docs/Architecture.md`,
 changed together with the spec where it repeats it (`:247-253` the two quoted morning statements,
 which repeat the spec's "not affected" text; `:857-872` meter without target, Run idle line count;
-`:911-913` field count 27 and a four-field meter; Results row states, and the three dialog counts
+`:911-913` field count 27 and a four-field meter; Results row states, and the four dialog counts
 next to the dialog pin at `:840-846`, including that the full count comes from the full-mode pin;
 the undated count of recorded downloads);
 `README.md:218-219` (one phrase: shown in the desktop as "Left out of next brief");

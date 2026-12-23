@@ -1,6 +1,6 @@
 {
   "generation": 1,
-  "schema_version": 22,
+  "schema_version": 23,
   "view": {
     "add_urls_enabled": true,
     "ai_unavailable_message": null,
@@ -10,7 +10,6 @@
     "archive_meter": {
       "selected_count": 0,
       "status": "Loading",
-      "target": 150,
       "token_estimate": 0,
       "unsettled_count": 0
     },
@@ -63,6 +62,7 @@
       "truncated": false,
       "visible_count": 2
     },
+    "downloaded_article_count": 4,
     "job_count": 4,
     "key_status_line": null,
     "last_paste_stats": null,

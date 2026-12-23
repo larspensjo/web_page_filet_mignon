@@ -160,10 +160,8 @@ export function App() {
 	};
 	const selected = list?.selected_job;
 	const selectedCandidate = selected
-		? (candidates.find(
-				(candidate) =>
-					candidate.job_id === selected.job_id && candidate.signal_key !== "",
-			) ?? null)
+		? (candidates.find((candidate) => candidate.job_id === selected.job_id) ??
+			null)
 		: null;
 
 	return (
