@@ -3265,3 +3265,10 @@ Context: Counting only mornings delayed the coverage baseline even when Harveste
 Change: The read-only report counts finished runs from every host and checks skipped searches against recorded readable answers. Saved growth uses covered days and reports how many saves fall outside them. Archive growth uses complete morning windows with stable non-trial sources and distinct starts. A missing kept copy leaves saved figures available.
 Lessons Learned: Crediting an article only to its first archive undercounts growth when that archive is left out. Count articles across the chosen windows and exclude repeats from archives that ended before or at the window start.
 Refs: docs/plans/Plan.NewsCoverage.md Phase 2b, scripts/Show-SourceReport.ps1, scripts/tests/Show-SourceReport.Tests.ps1
+
+## 2026-12-23 - UI review render harness
+Type: Implementation
+Context: The desktop review needs repeatable screenshots and browser checks at both window sizes before any UI fixes.
+Change: Reducer-generated scenarios cover score states, long metadata, expanded runs with short and full feeds, replay, corpus counts and archive defaults. A separate Vite entry renders the real app against a fake Tauri bridge and a fixed clock. A dependency-free Node driver uses CDP in installed headless Edge, with report-only layout, contrast and focus checks. It removes its isolated profile after shutdown.
+Lessons Learned: The body response needs the current content hash, and a clickable summary link needs a recorded job link. An archive reply delivered before the browser renders can mask lost opener focus. A check must confirm it reached the state it measures, such as a list that actually scrolled or an enabled control that the dialog prevents from taking focus.
+Refs: crates/harvester_ui_bridge/src/fixtures.rs, frontend/src/render/, frontend/scripts/render-ui.mjs, docs/plans/Plan.UIReview.md

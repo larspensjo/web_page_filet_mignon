@@ -1,0 +1,1049 @@
+{
+  "generation": 1,
+  "schema_version": 22,
+  "view": {
+    "add_urls_enabled": true,
+    "ai_unavailable_message": null,
+    "archive_disabled_reason": null,
+    "archive_enabled": true,
+    "archive_export_notice": null,
+    "archive_meter": {
+      "selected_count": 1,
+      "status": "Scored",
+      "target": 150,
+      "token_estimate": 5,
+      "unsettled_count": 0
+    },
+    "archive_partial_coverage": null,
+    "checkpoint_status_message": null,
+    "desktop_job_list": {
+      "hidden_without_fetch_time": 2,
+      "mode": "Last24Hours",
+      "query": "",
+      "rows": [
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": true,
+          "has_summary": true,
+          "is_since_checkpoint": true,
+          "job_id": 1,
+          "link_count": 1,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": "Regional utilities prepare a shared power reserve as demand rises with new storage projects and transmission upgrades scheduled across three provinces",
+          "summary_tokens": 5,
+          "tokens": 42,
+          "triage_annotation": {
+            "category": "news",
+            "priority": 5,
+            "tags": [
+              "energy",
+              "infrastructure",
+              "regional policy",
+              "power reserve",
+              "grid storage",
+              "transmission",
+              "utilities",
+              "demand",
+              "regulation",
+              "investment",
+              "resilience",
+              "planning"
+            ]
+          },
+          "url": "https://review.invalid/regional-power-reserve"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 4,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": {
+            "Failed": {
+              "reason": "Source unavailable"
+            }
+          },
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-00"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 5,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-01"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 6,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-02"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 7,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-03"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 8,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-04"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 9,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-05"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 10,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-06"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 11,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-07"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 12,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-08"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 13,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-09"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 14,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-10"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 15,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-11"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 16,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-12"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 17,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-13"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 18,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-14"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 19,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-15"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 20,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-16"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 21,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-17"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 22,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-18"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 23,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-19"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 24,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-20"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 25,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-21"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 26,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-22"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 27,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-23"
+        },
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": false,
+          "has_summary": false,
+          "is_since_checkpoint": true,
+          "job_id": 28,
+          "link_count": 0,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": null,
+          "summary_tokens": null,
+          "tokens": null,
+          "triage_annotation": null,
+          "url": "https://review.invalid/run-one-activity-24"
+        }
+      ],
+      "scoped_count": 26,
+      "selected_job": {
+        "bytes": 1024,
+        "fetched_utc": "2023-11-14T22:13:20Z",
+        "filter_status": null,
+        "has_summary": true,
+        "job_id": 1,
+        "links": [
+          {
+            "index": 0,
+            "kind": "Hyperlink",
+            "label": "https://review.invalid/original-report",
+            "url": "https://review.invalid/original-report"
+          }
+        ],
+        "list_visibility": "Visible",
+        "origin": "Direct",
+        "outcome": "Success",
+        "stage": "Done",
+        "summary_title": "Regional utilities prepare a shared power reserve as demand rises with new storage projects and transmission upgrades scheduled across three provinces",
+        "summary_tokens": 5,
+        "tokens": 42,
+        "triage_annotation": {
+          "category": "news",
+          "priority": 5,
+          "tags": [
+            "energy",
+            "infrastructure",
+            "regional policy",
+            "power reserve",
+            "grid storage",
+            "transmission",
+            "utilities",
+            "demand",
+            "regulation",
+            "investment",
+            "resilience",
+            "planning"
+          ]
+        },
+        "url": "https://review.invalid/regional-power-reserve"
+      },
+      "truncated": false,
+      "visible_count": 26
+    },
+    "job_count": 28,
+    "key_status_line": "Keys: OpenAI found, Brave missing",
+    "last_paste_stats": null,
+    "llm_quota": {
+      "label": "LLM calls 0 / unlimited",
+      "limit": null,
+      "percent": null,
+      "severity": "Normal",
+      "used": 0
+    },
+    "reprocess_notice": null,
+    "resume_disabled_reason": "There is no unfinished work to process.",
+    "resume_enabled": false,
+    "right_pane": {
+      "summary_markdown": {
+        "byte_len": 123,
+        "content_hash": "b0a65e81b2181dd2e0634d25153da29bb65122b210969fb22e3e30fc0c838092",
+        "key": "SummaryMarkdown"
+      }
+    },
+    "run_completion_notice": null,
+    "run_disabled_reason": null,
+    "run_enabled": true,
+    "run_progress": {
+      "activity": [
+        {
+          "outcome": "Started",
+          "seq": 0,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-00"
+        },
+        {
+          "outcome": {
+            "Failed": {
+              "reason": "Source unavailable"
+            }
+          },
+          "seq": 1,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-00"
+        },
+        {
+          "outcome": "Started",
+          "seq": 2,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-01"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 3,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-01"
+        },
+        {
+          "outcome": "Started",
+          "seq": 4,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-02"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 5,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-02"
+        },
+        {
+          "outcome": "Started",
+          "seq": 6,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-03"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 7,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-03"
+        },
+        {
+          "outcome": "Started",
+          "seq": 8,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-04"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 9,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-04"
+        },
+        {
+          "outcome": "Started",
+          "seq": 10,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-05"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 11,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-05"
+        },
+        {
+          "outcome": "Started",
+          "seq": 12,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-06"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 13,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-06"
+        },
+        {
+          "outcome": "Started",
+          "seq": 14,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-07"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 15,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-07"
+        },
+        {
+          "outcome": "Started",
+          "seq": 16,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-08"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 17,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-08"
+        },
+        {
+          "outcome": "Started",
+          "seq": 18,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-09"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 19,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-09"
+        },
+        {
+          "outcome": "Started",
+          "seq": 20,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-10"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 21,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-10"
+        },
+        {
+          "outcome": "Started",
+          "seq": 22,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-11"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 23,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-11"
+        },
+        {
+          "outcome": "Started",
+          "seq": 24,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-12"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 25,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-12"
+        },
+        {
+          "outcome": "Started",
+          "seq": 26,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-13"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 27,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-13"
+        },
+        {
+          "outcome": "Started",
+          "seq": 28,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-14"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 29,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-14"
+        },
+        {
+          "outcome": "Started",
+          "seq": 30,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-15"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 31,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-15"
+        },
+        {
+          "outcome": "Started",
+          "seq": 32,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-16"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 33,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-16"
+        },
+        {
+          "outcome": "Started",
+          "seq": 34,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-17"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 35,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-17"
+        },
+        {
+          "outcome": "Started",
+          "seq": 36,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-18"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 37,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-18"
+        },
+        {
+          "outcome": "Started",
+          "seq": 38,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-19"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 39,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-19"
+        },
+        {
+          "outcome": "Started",
+          "seq": 40,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-20"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 41,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-20"
+        },
+        {
+          "outcome": "Started",
+          "seq": 42,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-21"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 43,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-21"
+        },
+        {
+          "outcome": "Started",
+          "seq": 44,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-22"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 45,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-22"
+        },
+        {
+          "outcome": "Started",
+          "seq": 46,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-23"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 47,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-23"
+        },
+        {
+          "outcome": "Started",
+          "seq": 48,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-24"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 49,
+          "stage": "DownloadingArticles",
+          "title": null,
+          "url": "https://review.invalid/run-one-activity-24"
+        }
+      ],
+      "run_active": false,
+      "stages": [
+        {
+          "completed": 1,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "ScanningSources",
+          "started_at_utc": "2023-11-14T22:13:24Z",
+          "status": "Done",
+          "total": 2,
+          "total_is_final": true
+        },
+        {
+          "completed": 24,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 1,
+          "reused": 0,
+          "stage": "DownloadingArticles",
+          "started_at_utc": "2023-11-14T22:13:24Z",
+          "status": "Done",
+          "total": 25,
+          "total_is_final": true
+        },
+        {
+          "completed": 0,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "LoadingArticles",
+          "started_at_utc": null,
+          "status": "Done",
+          "total": 0,
+          "total_is_final": true
+        },
+        {
+          "completed": 0,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "Triaging",
+          "started_at_utc": null,
+          "status": "Done",
+          "total": 0,
+          "total_is_final": true
+        },
+        {
+          "completed": 0,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "Summarizing",
+          "started_at_utc": null,
+          "status": "Done",
+          "total": 0,
+          "total_is_final": true
+        },
+        {
+          "completed": 0,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "ScoringSignals",
+          "started_at_utc": null,
+          "status": "Done",
+          "total": 0,
+          "total_is_final": true
+        }
+      ]
+    },
+    "run_state": "Idle",
+    "runtime_state_unavailable_message": null,
+    "signal_candidate_rows": [
+      {
+        "dupes_count": 0,
+        "gist_truncated": "A local outlet reports new details about regional power reserve.",
+        "job_id": 1,
+        "outcome": "Selected",
+        "score": 84,
+        "score_band": "High",
+        "signal_key": "regional-power-reserve",
+        "source_tier": "Tier1",
+        "state_label": "Scored",
+        "themes": [
+          "local-development"
+        ],
+        "url": "https://review.invalid/regional-power-reserve"
+      }
+    ],
+    "stop_finish_button": "Disabled",
+    "unfinished_work": {
+      "Known": {
+        "articles_with_work": 0,
+        "complete": 1,
+        "estimated_calls": 0,
+        "in_progress": 0,
+        "needs_scoring": 0,
+        "needs_summary": 0,
+        "needs_triage": 0,
+        "not_eligible": 0
+      }
+    }
+  },
+  "fatal_message": null
+}

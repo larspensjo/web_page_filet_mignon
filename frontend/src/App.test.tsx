@@ -39,6 +39,7 @@ import type {
 	SignalCandidateRow,
 	SnapshotEnvelope,
 } from "./ipc/types";
+import { reviewSnapshots } from "./render/scenarios";
 
 const listeners = new Map<string, (event: { payload: unknown }) => void>();
 const corpus = withCorpus as unknown as SnapshotEnvelope;
@@ -63,6 +64,7 @@ const reviewFixtures = [
 	["stopped with unfinished work", stoppedWithUnfinishedWork],
 	["export unavailable during run", exportUnavailable],
 	["reprocess notice", reprocessNotice],
+	...reviewSnapshots,
 ] as const;
 const originalUrl = window.location.href;
 let snapshot: SnapshotEnvelope | null = corpus;
