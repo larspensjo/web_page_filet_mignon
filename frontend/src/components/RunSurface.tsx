@@ -460,6 +460,7 @@ export function RunSurface({
 					</button>
 					<button
 						className="run-stop"
+						data-pending={isStopping || undefined}
 						type="button"
 						disabled={isStopping || !canStop}
 						onClick={() => void dispatchIntent({ type: "StopOrFinish" })}

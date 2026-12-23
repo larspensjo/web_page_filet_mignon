@@ -237,6 +237,7 @@ function scopeControls(requireScroll: boolean) {
 }
 
 type Paint = { color: Rgb; alpha: number };
+const canvas: Paint = { color: [1, 1, 1], alpha: 1 };
 
 function paint(css: string): Paint {
 	const srgb = css.match(/^color\(srgb\s+([^)]*)\)$/);
@@ -259,30 +260,42 @@ function paint(css: string): Paint {
 	};
 }
 
-function over(paint: Paint, behind: Rgb): Rgb {
-	const { color, alpha } = paint;
-	return [
-		color[0] * alpha + behind[0] * (1 - alpha),
-		color[1] * alpha + behind[1] * (1 - alpha),
-		color[2] * alpha + behind[2] * (1 - alpha),
-	];
+function over(front: Paint, behind: Paint): Paint {
+	const transmitted = behind.alpha * (1 - front.alpha);
+	const alpha = front.alpha + transmitted;
+	if (!alpha) return front;
+	const channel = (index: number) =>
+		(front.color[index] * front.alpha + behind.color[index] * transmitted) /
+		alpha;
+	return { color: [channel(0), channel(1), channel(2)], alpha };
 }
 
-function background(element: Element | null): Rgb {
-	if (!element) return [1, 1, 1];
-	const layer = paint(getComputedStyle(element).backgroundColor);
-	return layer.alpha === 1
-		? layer.color
-		: over(layer, background(element.parentElement));
+function pixel(element: Element | null, ink?: Paint): Rgb {
+	let layer = ink;
+	for (let current = element; current; current = current.parentElement) {
+		const style = getComputedStyle(current);
+		const fill = paint(style.backgroundColor);
+		const group = layer ? over(layer, fill) : fill;
+		layer = {
+			color: group.color,
+			alpha: group.alpha * Number(style.opacity || 1),
+		};
+	}
+	return layer ? over(layer, canvas).color : canvas.color;
 }
 
 function contrast(
 	label: string,
 	foreground: string,
-	surface: Rgb,
+	surface: Element | null,
 	minimum: number,
+	opacity = 1,
 ) {
-	const ratio = contrastRatio(over(paint(foreground), surface), surface);
+	const ink = paint(foreground);
+	const ratio = contrastRatio(
+		pixel(surface, { ...ink, alpha: ink.alpha * opacity }),
+		pixel(surface),
+	);
 	return finding(label, ratio >= minimum, {
 		ratio: Number(ratio.toFixed(2)),
 		minimum,
@@ -309,7 +322,7 @@ function canMeasure(item: HTMLElement) {
 	if (
 		!item.getClientRects().length ||
 		item.closest(
-			":disabled, [aria-disabled=true], [aria-hidden=true], [inert], .visually-hidden",
+			":disabled:not(button[data-pending]), [aria-disabled=true], [inert], .visually-hidden",
 		) ||
 		item instanceof SVGElement
 	)
@@ -329,7 +342,7 @@ function contrastTargets() {
 		"button, input:not([type=hidden]), textarea, select, a[href], summary, [tabindex]:not([tabindex='-1'])",
 		root,
 	).filter((item) => {
-		if (!canMeasure(item)) return false;
+		if (item.matches(":disabled") || !canMeasure(item)) return false;
 		if (!item.matches(".job-row")) return true;
 		// The descendant classes distinguish scored, failed, excluded and ordinary rows.
 		const classes = new Set(
@@ -377,7 +390,6 @@ function focusFindings(item: HTMLElement, style: CSSStyleDeclaration) {
 	const shadow = /(?:rgba?|color)\([^)]*\)/.exec(style.boxShadow);
 	const ring = outline ? style.outlineColor : shadow?.[0];
 	if (!ring) return [finding(name, false, "No visible outline or shadow")];
-	const results = [contrast(name, ring, background(item.parentElement), 3)];
 	// Compute bounds for outlines and the flat, uniform shadow used by the UI.
 	const flatShadow =
 		shadow &&
@@ -390,15 +402,22 @@ function focusFindings(item: HTMLElement, style: CSSStyleDeclaration) {
 		: flatShadow
 			? Number(flatShadow[1])
 			: 0;
+	const inset = outline && Number.parseFloat(style.outlineOffset) < 0;
+	const results = [contrast(name, ring, inset ? item : item.parentElement, 3)];
 	const edges = clippedRingEdges(item, outset);
 	if (edges.length)
 		results.push(finding(`Focus ring clipped · ${label}`, false, { edges }));
 	return results;
 }
 
-type ExpectedTarget = { selector: string; count?: number; text?: boolean };
+type ExpectedTarget = {
+	selector: string;
+	count?: number;
+	text?: boolean;
+	staticText?: boolean;
+};
 function textContrast(
-	state: "normal" | "hover" | "focus",
+	state: "normal" | "hover" | "focus" | "active" | "hover-focus",
 	expected: readonly ExpectedTarget[] = [],
 ) {
 	const root = contrastRoot();
@@ -419,7 +438,6 @@ function textContrast(
 		if (!canMeasure(item)) continue;
 		const style = getComputedStyle(item);
 		const label = itemName(item);
-		const surface = background(item);
 		if (
 			Array.from(item.childNodes).some(
 				(node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
@@ -431,33 +449,31 @@ function textContrast(
 				contrast(
 					`${selected ? "selected " : ""}${state} text · ${label}`,
 					style.color,
-					surface,
+					item,
 					4.5,
 				),
 			);
 		}
 		if (item.matches("input:not([type=checkbox]), textarea")) {
-			if (item.getAttribute("placeholder"))
+			if (item.getAttribute("placeholder")) {
+				const placeholder = getComputedStyle(item, "::placeholder");
 				save(
 					contrast(
 						`${state} placeholder · ${label}`,
-						getComputedStyle(item, "::placeholder").color,
-						surface,
+						placeholder.color,
+						item,
 						4.5,
+						Number(placeholder.opacity || 1),
 					),
 				);
+			}
 			if (
 				item instanceof HTMLInputElement ||
 				item instanceof HTMLTextAreaElement
 			) {
 				if (item.value)
 					save(
-						contrast(
-							`${state} field text · ${label}`,
-							style.color,
-							surface,
-							4.5,
-						),
+						contrast(`${state} field text · ${label}`, style.color, item, 4.5),
 					);
 			}
 			const border = style.borderTopColor;
@@ -465,7 +481,7 @@ function textContrast(
 				contrast(
 					`${state} input border against surrounding surface · ${label}`,
 					border,
-					background(item.parentElement),
+					item.parentElement,
 					3,
 				),
 			);
@@ -473,16 +489,30 @@ function textContrast(
 				contrast(
 					`${state} input border against field fill · ${label}`,
 					border,
-					surface,
+					item,
 					3,
 				),
 			);
 		}
-		if (state === "focus" && targetSet.has(item))
+		if (item.matches(".job-row[aria-pressed=true]")) {
+			const edge = style.borderInlineStartColor;
+			save(contrast(`${state} selection edge against fill`, edge, item, 3));
+			save(
+				contrast(
+					`${state} selection edge against list`,
+					edge,
+					item.parentElement,
+					3,
+				),
+			);
+		}
+		if ((state === "focus" || state === "hover-focus") && targetSet.has(item))
 			focusFindings(item, style).forEach(save);
 	}
-	for (const { selector, count = 1, text } of expected) {
-		const measured = targets.filter(
+	for (const { selector, count = 1, text, staticText } of expected) {
+		if (staticText && state !== "normal") continue;
+		const candidates = staticText ? [...measuredText] : targets;
+		const measured = candidates.filter(
 			(item) =>
 				item.matches(selector) &&
 				(!text ||
@@ -502,35 +532,110 @@ function textContrast(
 		: [finding(`No ${state} contrast measurements`, false)];
 }
 
+// Browsers give a focused button a Highlight border, so call this without focus.
 function forcedColors() {
-	return [
-		".job-row[aria-pressed=true]",
-		".mode-selector [aria-pressed=true]",
-	].map((selector) => {
-		const selected = one(selector);
-		if (!selected) return finding(selector, false, "Missing selected control");
-		const style = getComputedStyle(selected);
-		const peer =
-			selected.parentElement?.querySelector("button[aria-pressed=false]") ??
-			one(".job-row[aria-pressed=false]");
-		const other = peer && getComputedStyle(peer);
-		const borderDiffers =
-			other &&
-			["top", "bottom", "left", "right"].some((edge) => {
-				const side = (part: string) => `border-${edge}-${part}`;
-				return (
-					Number.parseFloat(style.getPropertyValue(side("width"))) > 0 &&
-					["width", "color", "style"].some(
-						(part) =>
-							style.getPropertyValue(side(part)) !==
-							other.getPropertyValue(side(part)),
-					)
-				);
-			});
-		return finding(
-			`Selected state visible in forced colors · ${selector}`,
-			!!borderDiffers || style.textDecorationLine.includes("underline"),
+	const row = one(".job-row[aria-pressed=true]");
+	const activeScope = one(".mode-selector [aria-pressed=true]");
+	const sample = document.createElement("span");
+	sample.style.borderInlineStartColor = "Highlight";
+	sample.style.backgroundColor = "Canvas";
+	document.body.append(sample);
+	const {
+		borderInlineStartColor: highlightColor,
+		backgroundColor: canvasColor,
+	} = getComputedStyle(sample);
+	sample.remove();
+
+	const edgeBlends = (item: HTMLElement) => {
+		const edge = getComputedStyle(item).borderInlineStartColor;
+		const list = item.closest(".job-pane") ?? document.body;
+		return (
+			edge === canvasColor || edge === getComputedStyle(list).backgroundColor
 		);
+	};
+
+	let edgeVisible = false;
+	if (row) {
+		const {
+			borderInlineStartColor,
+			borderInlineStartWidth,
+			borderInlineStartStyle,
+		} = getComputedStyle(row);
+		row.setAttribute("aria-pressed", "false");
+		try {
+			edgeVisible =
+				!!highlightColor &&
+				borderInlineStartColor === highlightColor &&
+				borderInlineStartWidth === "3px" &&
+				borderInlineStartStyle === "solid" &&
+				edgeBlends(row);
+		} finally {
+			row.setAttribute("aria-pressed", "true");
+		}
+	}
+	const visibleUnselectedEdge = all('.job-row[aria-pressed="false"]').find(
+		(item) => !edgeBlends(item),
+	);
+	return [
+		finding(
+			"Selected row has a distinct Highlight edge in forced colors",
+			edgeVisible,
+		),
+		finding(
+			"Unselected row edges blend into the list in forced colors",
+			!visibleUnselectedEdge,
+			visibleUnselectedEdge && itemName(visibleUnselectedEdge),
+		),
+		finding(
+			"Active scope is underlined in forced colors",
+			!!activeScope &&
+				getComputedStyle(activeScope).textDecorationLine.includes("underline"),
+		),
+	];
+}
+
+function forcedColorsFocus() {
+	const row = one(".job-row[aria-pressed=true]");
+	const focused = row && getComputedStyle(row);
+	return [
+		finding(
+			"Selected row focus outline survives forced colors",
+			!!focused &&
+				focused.outlineStyle === "solid" &&
+				Number.parseFloat(focused.outlineWidth) >= 2,
+		),
+	];
+}
+
+function runComparisonStates() {
+	return ["a", "b"].flatMap((palette) => {
+		const column = one(`.run-comparison [data-run-palette="${palette}"]`);
+		const style = (state: string) => {
+			const button = column?.querySelector(`button[data-state="${state}"]`);
+			return button ? getComputedStyle(button) : null;
+		};
+		const normal = style("Normal");
+		const hover = style("Hover");
+		const focused = style("Keyboard focus");
+		const expectedHover = document.createElement("span").style;
+		expectedHover.backgroundColor =
+			hover?.getPropertyValue("--accent-hover").trim() ?? "";
+		return [
+			finding(
+				`Option ${palette.toUpperCase()} comparison shows its hover fill`,
+				!!normal &&
+					!!expectedHover.backgroundColor &&
+					hover?.backgroundColor === expectedHover.backgroundColor &&
+					hover.backgroundColor !== normal.backgroundColor,
+			),
+			finding(
+				`Option ${palette.toUpperCase()} comparison shows its focus outline`,
+				!!normal &&
+					normal.outlineStyle === "none" &&
+					focused?.outlineStyle === "solid" &&
+					Number.parseFloat(focused.outlineWidth) >= 2,
+			),
+		];
 	});
 }
 
@@ -594,6 +699,8 @@ export const checks = {
 	textContrast,
 	contrastTargets,
 	forcedColors,
+	forcedColorsFocus,
+	runComparisonStates,
 	focusInside,
 	backgroundInert,
 	dialogClosed,

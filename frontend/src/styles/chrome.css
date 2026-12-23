@@ -15,6 +15,21 @@
 	gap: var(--space-compact);
 }
 
+.archive-action {
+	border: 1px solid var(--border-control);
+	background: transparent;
+	color: var(--text-secondary);
+	padding: calc(var(--space-compact) - 1px) calc(var(--space-control) - 1px);
+}
+
+.archive-action:enabled:is(:hover, :active) {
+	background: var(--surface-raised);
+}
+
+.archive-action:disabled {
+	border-color: var(--border-default);
+}
+
 .checkpoint-status {
 	color: var(--text-tertiary);
 	font-size: var(--metadata-size);
@@ -29,7 +44,7 @@
 }
 
 .key-status--warning {
-	color: var(--accent-warning);
+	color: var(--text-warning);
 }
 
 .archive-export-notice {
@@ -49,7 +64,7 @@
 }
 
 .archive-export-notice--working {
-	color: var(--accent-hover);
+	color: var(--accent-text);
 }
 
 .archive-export-notice--done {
@@ -57,7 +72,7 @@
 }
 
 .archive-export-notice--failed {
-	color: var(--accent-warning);
+	color: var(--text-warning);
 }
 
 .archive-export-spinner {
@@ -135,7 +150,7 @@
 }
 
 .meter--warning .meter-label {
-	color: var(--accent-warning);
+	color: var(--text-warning);
 }
 
 .meter--warning .meter-bar::before {
@@ -186,7 +201,7 @@
 }
 
 .modal-facts dt {
-	color: var(--text-tertiary);
+	color: var(--text-secondary);
 	font-size: var(--metadata-size);
 	line-height: var(--body-line-height);
 }
@@ -198,13 +213,13 @@
 
 .modal-note {
 	margin: 0;
-	color: var(--text-tertiary);
+	color: var(--text-secondary);
 	font-size: var(--metadata-size);
 	line-height: var(--metadata-line-height);
 }
 
 .modal-note--warning {
-	color: var(--accent-hover);
+	color: var(--accent-text);
 }
 
 .modal-field {
@@ -219,6 +234,7 @@
 .modal-field textarea {
 	width: 100%;
 	border: var(--border-contained);
+	border-color: var(--border-control);
 	border-radius: var(--radius-standard);
 	background: var(--base-dark);
 	color: var(--text-primary);
@@ -228,14 +244,14 @@
 	resize: vertical;
 }
 
-.modal-field input:focus-visible,
-.modal-field textarea:focus-visible {
-	outline: none;
-	box-shadow: var(--ring-focus-shadow);
+.modal-field input::placeholder,
+.modal-field textarea::placeholder {
+	color: var(--text-tertiary);
+	opacity: 1;
 }
 
 .modal-field input[aria-invalid="true"] {
-	border-color: var(--accent-warning);
+	border-color: var(--text-warning);
 }
 
 .modal-check {
@@ -260,12 +276,6 @@
 	margin-top: var(--space-compact);
 }
 
-.modal-actions button:disabled {
-	background: var(--surface-overlay);
-	color: var(--text-disabled);
-	cursor: not-allowed;
-}
-
 .exclusion-toggle {
 	border: var(--border-contained);
 	background: transparent;
@@ -274,16 +284,12 @@
 	padding: var(--space-tight) var(--space-compact);
 }
 
-.exclusion-toggle:hover {
+.exclusion-toggle:enabled:is(:hover, :active) {
 	background: var(--surface-overlay);
 }
 
 .exclusion-toggle--left-out {
 	border-color: var(--border-default);
-	color: var(--text-secondary);
-}
-
-.excluded-marker {
 	color: var(--text-secondary);
 }
 

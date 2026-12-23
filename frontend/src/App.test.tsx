@@ -1145,7 +1145,9 @@ describe("job list", () => {
 			text: "![Remote image](https://fixture.invalid/image.png)",
 		});
 		await renderLoaded();
-		expect(await screen.findByText("Remote image")).toBeInTheDocument();
+		expect(
+			await screen.findByText("Remote image (image unavailable)"),
+		).toBeInTheDocument();
 		expect(document.querySelector(".markdown-body img")).toBeNull();
 	});
 
@@ -1434,6 +1436,7 @@ describe("modals and chrome", () => {
 		snapshot = noSaveSnapshot;
 		await renderWithCommands();
 		const button = screen.getByRole("button", { name: "Archive…" });
+		expect(button).toHaveClass("archive-action");
 		expect(button).toBeDisabled();
 		expect(button).toHaveAttribute("title", noSaveReason);
 	});

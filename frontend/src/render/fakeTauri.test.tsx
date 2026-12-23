@@ -8,7 +8,7 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { installBridge } from "./fakeTauri";
-import { chooseScenario, scenarios, verifyStep } from "./scenarios";
+import { chooseScenario, scenarios, verifyStep, waitForDom } from "./scenarios";
 
 vi.mock("@tauri-apps/api/core", async () => ({
 	invoke: (await import("./fakeTauri")).invoke,
@@ -87,6 +87,23 @@ it("results replay selects the waiting and failed articles in the reader", async
 	expect(reader).toHaveTextContent(
 		"Scoring failed: validation: Scoring response omitted the evidence",
 	);
+});
+
+it("replays the warning and pending states targeted by the contrast gate", async () => {
+	const { steps } = chooseScenario("run-and-status");
+	const bridge = installBridge(steps[0].snapshot);
+	render(<App />);
+	for (const [index, step] of steps.entries()) {
+		if (index > 0) act(() => bridge.emitSnapshot(step.snapshot));
+		await verifyStep(step, false);
+		if (step.openArchive)
+			fireEvent.click(screen.getByRole("button", { name: "Archive…" }));
+		for (const selector of [
+			...(step.contrast ?? []),
+			...(step.staticContrast ?? []),
+		])
+			await waitForDom({ selector }, step.name);
+	}
 });
 
 it("fake bridge answers bodies with the served content hash", async () => {

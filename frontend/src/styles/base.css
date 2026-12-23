@@ -2,6 +2,10 @@
 @import "@fontsource/inter/500.css";
 @import "@fontsource/inter/600.css";
 
+:root {
+	color-scheme: dark;
+}
+
 * {
 	box-sizing: border-box;
 }
@@ -18,19 +22,34 @@ body {
 button {
 	border: 0;
 	border-radius: var(--radius-prominent);
-	background: var(--accent-primary);
-	color: var(--text-primary);
+	background: transparent;
+	color: var(--text-secondary);
 	font: inherit;
 	font-weight: var(--weight-medium);
 	padding: var(--space-compact) var(--space-control);
 	cursor: pointer;
 }
-button:hover {
+:where(.run-primary, .modal-actions button[type="submit"]):enabled {
+	background: var(--accent-primary);
+	color: var(--text-on-accent);
+}
+:where(.run-primary, .modal-actions button[type="submit"]):enabled:is(
+	:hover,
+	:active
+) {
 	background: var(--accent-hover);
 }
-button:focus-visible {
-	outline: none;
-	box-shadow: var(--ring-focus-shadow);
+button:disabled {
+	background: var(--surface-overlay);
+	color: var(--text-disabled);
+	cursor: not-allowed;
+}
+button:disabled[data-pending] {
+	color: var(--text-secondary);
+}
+:focus-visible {
+	outline: 2px solid var(--ring-focus);
+	outline-offset: 2px;
 }
 main {
 	display: flex;
@@ -69,4 +88,10 @@ p {
 	display: grid;
 	place-content: center;
 	background: var(--surface-raised);
+}
+
+@media (forced-colors: active) {
+	:focus-visible {
+		outline-color: Highlight;
+	}
 }

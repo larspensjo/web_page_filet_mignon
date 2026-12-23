@@ -24,6 +24,7 @@ export function jobTitle(job: {
 }
 
 export function priorityClass(priority: number): string {
+	if (priority >= 5) return "priority-top";
 	return priority >= 4 ? "priority-high" : "priority-normal";
 }
 

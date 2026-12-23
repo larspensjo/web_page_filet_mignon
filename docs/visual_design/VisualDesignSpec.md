@@ -44,6 +44,8 @@ All neutrals carry warm yellow-brown undertones. No cool blue-grays anywhere in 
 | Surface | `#1e1e1c` | Panel backgrounds |
 | Surface Raised | `#30302e` | Reading pane, elevated containers |
 | Surface Overlay | `#3d3d3a` | Tooltips, dropdowns, popovers |
+| Selection Fill | `#402c24` | Selected article rows, including hover |
+| Priority Top Fill | `#5a372a` | P5 badge |
 
 Adjacent surfaces should differ subtly but clearly. Use tonal steps to separate header, list pane, and reading pane without relying on heavy borders.
 
@@ -53,17 +55,24 @@ Adjacent surfaces should differ subtly but clearly. Use tonal steps to separate 
 |-------|-----|------|
 | Text Primary | `#faf9f5` | Headings, row titles, primary content |
 | Text Secondary | `#b0aea5` | Body text, descriptions |
-| Text Tertiary | `#87867f` | Metadata, timestamps, muted labels |
-| Text Disabled | `#5e5d59` | Disabled controls, placeholder text |
+| Text Tertiary | `#87867f` | Metadata, timestamps, muted labels and placeholders on Base Dark and Surface |
+| Text Disabled | `#5e5d59` | Disabled controls only |
 | Text Success | `#a9c995` | Confirmation that the archive was written |
+| Text Warning | `#f29488` | Warning text and the invalid filename outline |
+| Text on Accent | `#141413` | Primary button text |
+
+Use Text Secondary for muted information on Surface Raised and Surface Overlay, including
+reader markers, dialog notes and badge labels.
 
 ### Accent
 
 | Token | Hex | Role |
 |-------|-----|------|
-| Accent Primary | `#c96442` | Active tabs, selection, primary buttons, progress |
-| Accent Hover | `#d97757` | Hover state for accent elements |
-| Accent Warning | `#b53333` | Destructive actions, stop, high-risk states |
+| Accent Primary | `#c96442` | Selection edge, primary button fill, progress |
+| Accent Hover | `#d97757` | Primary button hover fill |
+| Accent Warning | `#b53333` | Stop and failure fills, progress and notice borders |
+| Accent Text | `#e08a6c` | Links, active scope, working archive status and advisory notes |
+| Accent Text Hover | `#ec9f82` | Link hover, focus and press |
 
 Routine headers should not use warning colors. Status indicators should become vivid only when they require attention. Secondary semantic colors are allowed sparingly where they materially improve scan speed, such as priority levels in triage.
 
@@ -73,8 +82,66 @@ Routine headers should not use warning colors. Status indicators should become v
 |-------|-----|------|
 | Border Default | `#30302e` | Standard panel and card borders |
 | Border Subtle | `#2a2a28` | Faint separators where needed |
-| Ring Focus | `#c96442` | Focus ring on interactive elements |
+| Border Control | `#807f79` | Search, dialog input and Archive button borders |
+| Priority High Ring | `#69564d` | Decorative 1 px inset ring on the neutral P4 badge |
+| Ring Focus | `#e08a6c` | Keyboard focus outline |
 | Ring Subtle | `#3d3d3a` | Hover ring on secondary controls |
+
+Use a 2 px outline with space between the ring and the control fill. Use an inset outline on
+article rows so the list frame leaves the ring visible. Use the native dark scrollbar through
+`color-scheme: dark`. In forced colors, keep the focus outline and the selection edge in
+`Highlight`, blend unselected row edges into `Canvas`, and underline the active scope in
+`ButtonText`.
+
+### Contrast pairs
+
+The minimums follow WCAG 2.2 AA. Ratios are shown rounded to two decimals. The test compares
+unrounded values, and the browser check measures composited colors in the rendered states.
+
+| Foreground | Background | Minimum | Ratio | Where |
+|---|---|---:|---:|---|
+| `--text-primary` | `--base-dark` | 4.5 | 17.50:1 | Application title and input values |
+| `--text-primary` | `--surface` | 4.5 | 15.85:1 | Run and list headings, completion notice, unselected row titles |
+| `--text-primary` | `--surface-raised` | 4.5 | 12.55:1 | Blocking and bootstrap text, dialog and reader headings, summary headings |
+| `--text-primary` | `--surface-overlay` | 4.5 | 10.34:1 | Hovered or pressed row titles, neutral score and priority badges |
+| `--text-primary` | `--selection-fill` | 4.5 | 12.43:1 | Selected row titles, tier, date and retry labels, including hover |
+| `--text-primary` | `--priority-top-fill` | 4.5 | 9.89:1 | P5 badge in the list and reader |
+| `--text-primary` | `--accent-warning` | 4.5 | 5.72:1 | Stop button and failed pills, including selected rows |
+| `--text-secondary` | `--base-dark` | 4.5 | 8.29:1 | Header secondary and ghost actions, quota attention label |
+| `--text-secondary` | `--surface` | 4.5 | 7.51:1 | Disclosure, Resume, Dismiss, inactive scope, Clear, stage and activity text, unselected row labels |
+| `--text-secondary` | `--surface-raised` | 4.5 | 5.95:1 | Hovered or pressed Archive and disclosure, dialog facts and notes, dialog labels and ghost actions, reader text, visibility, empty state, markers and exclusion toggle |
+| `--text-secondary` | `--surface-overlay` | 4.5 | 4.90:1 | Hovered or pressed ghost actions, Resume and exclusion toggle, hovered or pressed row labels and dates, neutral pills, Opening… and Stopping… |
+| `--text-tertiary` | `--base-dark` | 4.5 | 5.04:1 | Key and checkpoint status, meter labels and detail, input placeholders |
+| `--text-tertiary` | `--surface` | 4.5 | 4.57:1 | Run state, list hints, empty list, stage and activity metadata, normal row dates, reprocess notices |
+| `--text-success` | `--base-dark` | 4.5 | 10.07:1 | Completed archive notice |
+| `--text-warning` | `--base-dark` | 4.5 | 8.22:1 | Key warning, quota warning and failed archive notice |
+| `--text-warning` | `--surface` | 4.5 | 7.45:1 | Stage failure counts, run notices and runtime warnings |
+| `--text-on-accent` | `--accent-primary` | 4.5 | 4.73:1 | Run and dialog submit in normal and keyboard focus states |
+| `--text-on-accent` | `--accent-hover` | 4.5 | 5.90:1 | Run and dialog submit on hover and mouse press |
+| `--accent-text` | `--base-dark` | 4.5 | 7.04:1 | Working archive notice |
+| `--accent-text` | `--surface` | 4.5 | 6.38:1 | Underlined active scope |
+| `--accent-text` | `--surface-raised` | 4.5 | 5.05:1 | Source and summary links, archive advisory notes |
+| `--accent-text-hover` | `--surface-raised` | 4.5 | 6.20:1 | Hovered or keyboard-focused source and summary links |
+| `--text-disabled` | `--surface-overlay` | Exempt | 1.65:1 | Disabled buttons |
+| `--text-disabled` | `--surface-raised` | Exempt | 2.01:1 | Disabled dialog checkbox labels |
+| `--ring-focus` | `--base-dark` | 3 | 7.04:1 | Header focus outlines |
+| `--ring-focus` | `--surface` | 3 | 6.38:1 | Run and list controls and Run details focus outlines |
+| `--ring-focus` | `--surface-raised` | 3 | 5.05:1 | Reader and dialog focus outlines |
+| `--ring-focus` | `--surface-overlay` | 3 | 4.16:1 | Inset focus outline on hovered rows |
+| `--ring-focus` | `--selection-fill` | 3 | 5.00:1 | Inset focus outline on selected rows, including hover |
+| `--accent-primary` | `--surface` | 3 | 4.28:1 | Selection edge against the list surface |
+| `--accent-primary` | `--selection-fill` | 3 | 3.36:1 | Selection edge against the selected row fill |
+| `--accent-primary` | `--surface-raised` | 3 | 3.39:1 | Native checked checkbox accent against dialog |
+| `--priority-high-ring` | `--surface-overlay` | Decorative | 1.58:1 | Decorative P4 ring against the neutral badge fill |
+| `--border-control` | `--base-dark` | 3 | 4.59:1 | Search and dialog input borders against their fill, Archive outline against the header |
+| `--border-control` | `--surface` | 3 | 4.16:1 | Search input border against list pane |
+| `--border-control` | `--surface-raised` | 3 | 3.29:1 | Dialog input and textarea borders against dialog, Archive outline against its hover fill |
+| `--text-warning` | `--base-dark` | 3 | 8.22:1 | Invalid filename border against field fill |
+| `--text-warning` | `--surface-raised` | 3 | 5.90:1 | Invalid filename border against dialog |
+
+The render-only Run comparison also shows Text Primary `#faf9f5` on `#a9502f`
+(5.14:1) and its hover fill `#b05837` (4.64:1). Option B uses the same focus and
+disabled treatments as option A.
 
 ## Depth and Elevation
 
@@ -84,7 +151,7 @@ Depth comes from tonal differences and ring shadows, not drop shadows or skeuomo
 |-------|-----------|-----|
 | Flat | No border or shadow | Base Dark background areas |
 | Contained | `1px solid` Border Default | Standard panels, cards |
-| Ring | `0px 0px 0px 1px` ring shadow | Interactive hover and focus states |
+| Focus | `2px solid` Ring Focus outline | Keyboard focus |
 | Whisper | `rgba(0,0,0,0.15) 0px 4px 16px` | Elevated overlays, dropdowns |
 
 Do not use inset shadows, glow effects, or heavy drop shadows.
@@ -106,7 +173,7 @@ Typography should carry a large share of the visual hierarchy.
 | Section Title | 18px | 600 | 1.30 | Text Primary |
 | Row Title | 14px | 500 | 1.25 | Text Primary |
 | Body | 14px | 400 | 1.50 | Text Secondary |
-| Metadata | 12px | 400 | 1.40 | Text Tertiary |
+| Metadata | 12px | 400 | 1.40 | Text Tertiary on Base Dark or Surface, Text Secondary on lighter surfaces |
 | Label / Badge | 11px | 500 | 1.25 | varies |
 
 ### Guidance
@@ -139,8 +206,8 @@ Tabs should be visually light and immediately legible.
 Use:
 
 - Flat tab styling.
-- Active-state emphasis through underline, accent tint, or stronger text weight.
-- Lower-contrast inactive tabs using Text Tertiary.
+- Underline the active scope and use Accent Text.
+- Use Text Secondary for inactive scopes.
 
 Avoid:
 
@@ -156,14 +223,19 @@ Buttons should clearly express priority and intent.
 
 | Variant | Background | Text | Border | Radius |
 |---------|-----------|------|--------|--------|
-| Primary | Accent Primary | Text Primary | none | 6px |
-| Secondary | transparent | Text Secondary | `1px solid` Border Default | 6px |
-| Ghost | transparent | Text Secondary | none | 6px |
+| Primary | Accent Primary | Text on Accent | none | 6px |
+| Secondary | transparent | Text Secondary | `1px solid` Border Control for Archive, Border Default for Resume | 6px |
+| Ghost | transparent, Surface Overlay on hover or press | Text Secondary | none | 6px |
 | Destructive | Accent Warning | Text Primary | none | 6px |
 
 ### Guidance
 
 - Establish one clear primary action per context and visually demote the rest.
+- Run is the primary action in the workspace. Archive is outlined and uses Text Disabled
+  and Surface Overlay when disabled. Its title carries the reason supplied by the view.
+- The disabled “Opening…” and “Stopping…” buttons describe work in progress in Text Secondary
+  on Surface Overlay.
+- The submit button is the primary action inside each dialog.
 - Add spacing between bottom-bar actions and visually separate destructive actions from constructive ones.
 - Support clear visual treatment for default, hover, focus, active, selected, and disabled states.
 - State changes should be visible through tone, accent, or fill changes rather than through heavy animation or dramatic shadow shifts.
@@ -208,8 +280,8 @@ Buttons should clearly express priority and intent.
   detail line summarizing them; the headline stays "Run finished".
 - When the download limit holds URLs for the next Full run, the notice adds a secondary-text
   detail line with the count and keeps its usual headline and border treatment.
-- The existing `ai_unavailable_message` is visible below the Run controls. API-key and ordinary AI-unavailable notices use muted status text. A saved-result store refusal uses the reserved warning red, names its file, explains the reason and recovery action, and leaves intake available.
-- A session with runtime saving withheld shows a reserved warning-red line below the Run
+- The existing `ai_unavailable_message` is visible below the Run controls. API-key and ordinary AI-unavailable notices use muted status text. A saved-result store refusal uses Text Warning, names its file, explains the reason and recovery action, and leaves intake available.
+- A session with runtime saving withheld shows a Text Warning line below the Run
   controls. The notice names the saved history file and gives the reason and recovery action.
   Run, Resume, Add URLs and Archive are disabled and their titles give the reason. Ctrl+L
   also respects the intake restriction. An active run can finish if saving is withheld
@@ -252,18 +324,19 @@ Links should feel clearly interactive without introducing a second accent system
 
 | State | Color | Decoration | Notes |
 |-------|-------|------------|-------|
-| Default | `#c96442` | none | Use Accent Primary for standalone links and key metadata links |
-| Hover | `#d97757` | underline | Hover should strengthen affordance without changing layout |
-| Focus | `#d97757` | underline + focus ring | Use Ring Focus for keyboard focus |
-| Active | `#d97757` | underline | Keep the pressed state subtle and flat |
-| Disabled / Unavailable | `#5e5d59` | none | Use only when a link-shaped control cannot currently be activated |
+| Default, standalone and metadata | Accent Text | none | Source link beside the headline |
+| Default, in summary prose | Accent Text | solid underline | Identifies the action independently of color |
+| Hover | Accent Text Hover | underline | Keep the layout steady |
+| Focus | Accent Text Hover | underline + focus ring | Ring Focus for keyboard focus |
+| Active | Accent Text Hover | underline | Keep the pressed state subtle and flat |
+| Unavailable marker | Text Secondary | none | Plain text with “(link unavailable)” or “(image unavailable)”. An image with no alt text reads “Image unavailable” |
 
 ### Guidance
 
 - Use links for lightweight navigation actions embedded in content or metadata, not for primary workflow actions.
 - Prefer link-styled controls near the content they act on, such as an article source line at the top of the reading pane.
-- In reading surfaces, avoid persistent underlines by default; reserve underlines for hover and focus so text remains calm and scannable.
-- In metadata-heavy areas, pair Text Tertiary labels with an Accent Primary link target rather than coloring the whole line.
+- In reading surfaces, reserve underlines for hover and focus on standalone actions. Keep links in summary prose underlined so color alone never identifies them.
+- In the reader, pair Text Secondary labels with an Accent Text link target.
 - Do not introduce a separate visited-link color unless the screen materially benefits from browsing history; the default system should preserve one accent language.
 
 Avoid:
@@ -282,15 +355,16 @@ Use:
 - Compact row padding using `--space-compact` to keep the review list dense.
 - Clear separation between row title and supporting metadata.
 - Distinct visual treatment for priority and failure markers.
-- Strong selected-state styling using Accent Primary.
+- Selection Fill and a 3 px Accent Primary leading edge for the selected row.
 
 Recommended row structure:
 
-- Priority badge with semantic color, followed by the title in the common title
-  column.
+- Priority badge followed by the title in the common title column. P1 through P3 use the
+  neutral fill, P4 adds a quiet 1 px Priority High Ring to that fill, and P5 uses Priority Top
+  Fill. The text on each badge states the priority.
 - Title on its own line, wrapping to at most two lines.
-- Fetched time on one quiet, muted line beneath the title, with a warning pill
-  for failures.
+- Fetched time on one muted line beneath the title. Failure pills use Text Primary on
+  Accent Warning. Exclusion pills and the Put back button use the neutral palette.
 - Show Stopped for cancelled downloads and Held for deferred downloads in Text Secondary on job rows and in selected job details.
 - Secondary metadata or tags only if they do not overwhelm scanning.
 - The “Articles” heading gives the count for the current list. Use “articles” in desktop text and
@@ -342,7 +416,7 @@ Use:
 
 - The header shows the archive picked count and the LLM-call budget.
 - Muted default presentation using Text Tertiary.
-- Show stored-key status on one header line in Text Tertiary, with Accent Warning for missing or unreadable entries only. The line appears only when a launcher asked for stored keys.
+- Show stored-key status on one header line in Text Tertiary, with Text Warning for missing or unreadable entries only. The line appears only when a launcher asked for stored keys.
 - The archive meter reads “42 picked for the next brief” with no target or bar. Its hints are
   “Loading saved results…”, “Saved results unavailable”, “No scored articles yet”
   and “None picked yet”. A non-empty selection shows its estimated tokens. A positive backlog
@@ -350,9 +424,10 @@ Use:
   loading or unavailability. During either, the meter reads “Picked for the next brief: –”.
   The Run idle line shows the recorded successful downloads, using “1 downloaded article”
   in the singular, and adds the picked count when saved results are available.
-- The LLM-call budget keeps its existing escalation to Accent Primary and Accent Warning.
-- The archive notice uses the accent color and a spinner while Working, Text Success for
-  Done, and Accent Warning for Failed. Done and Failed stay visible until the next Archive press.
+- The LLM-call budget uses Text Secondary for attention and Text Warning for danger and
+  exhaustion. The corresponding fills use Accent Primary and Accent Warning.
+- The archive notice uses Accent Text and a spinner while Working, Text Success for
+  Done, and Text Warning for Failed. Done and Failed stay visible until the next Archive press.
 - The compact run glance follows the same restraint: state shows as tinted tracks, with no
   glow and no animation.
 

@@ -48,7 +48,7 @@ const checkGroups = {
 	runArea: { name: "run area keeps the workspace visible", enforced: true },
 	metadata: { name: "reader metadata wraps between items", enforced: false },
 	scopeControls: { name: "scope controls stay in reach", enforced: false },
-	textContrast: { name: "text contrast", enforced: false },
+	textContrast: { name: "text contrast", enforced: true },
 	dialogFocus: { name: "dialog focus stays inside", enforced: false },
 };
 
@@ -463,6 +463,8 @@ async function contrastStates(page) {
 		for (const [state, forcedPseudoClasses] of [
 			["hover", ["hover"]],
 			["focus", ["focus", "focus-visible"]],
+			["active", ["active"]],
+			["hover-focus", ["hover", "focus", "focus-visible"]],
 		]) {
 			await Promise.all(
 				nodes.map((nodeId) =>
@@ -484,6 +486,139 @@ async function contrastStates(page) {
 				"function () { this.focus({ preventScroll: true }); }",
 		});
 		await page.send("Runtime.releaseObjectGroup", { objectGroup: "render" });
+	}
+}
+
+async function forceStates(page, states) {
+	const { root } = await page.send("DOM.getDocument");
+	const targets = await Promise.all(
+		states.map(async ([selector, forcedPseudoClasses]) => {
+			const { nodeId } = await page.send("DOM.querySelector", {
+				nodeId: root.nodeId,
+				selector,
+			});
+			if (!nodeId) throw new Error(`Missing render target: ${selector}`);
+			return { nodeId, forcedPseudoClasses };
+		}),
+	);
+	const clear = () =>
+		Promise.all(
+			targets.map(({ nodeId }) =>
+				page.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] }),
+			),
+		);
+	try {
+		await Promise.all(
+			targets.map((target) => page.send("CSS.forcePseudoState", target)),
+		);
+		return clear;
+	} catch (error) {
+		await clear();
+		throw error;
+	}
+}
+
+async function captureRunStates(page, output, entry, stem) {
+	await capture(page, output, entry, `${stem}-normal.png`);
+	const clearHover = await forceStates(page, [
+		[".run-primary:enabled", ["hover"]],
+	]);
+	try {
+		await capture(page, output, entry, `${stem}-hover.png`);
+	} finally {
+		await clearHover();
+	}
+	await page.evaluate("document.activeElement?.blur()");
+	for (let press = 0; press < 12; press++) {
+		await page.key("Tab");
+		if (
+			await page.evaluate(
+				'document.activeElement?.matches(".run-primary:focus-visible")',
+			)
+		) {
+			await capture(page, output, entry, `${stem}-keyboard-focus.png`);
+			return;
+		}
+	}
+	throw new Error("Keyboard focus did not reach Run");
+}
+
+async function setFieldText(page, selector, text) {
+	await page.evaluate(`(() => {
+		const field = document.querySelector(${JSON.stringify(selector)});
+		field.focus();
+		field.select();
+	})()`);
+	await page.send("Input.insertText", { text });
+	await page.evaluate(
+		"new Promise(resolve => requestAnimationFrame(() => resolve()))",
+	);
+}
+
+async function captureRunAlternatives(
+	page,
+	url,
+	output,
+	report,
+	width,
+	height,
+) {
+	const entry = (scenario) => {
+		const result = {
+			scenario,
+			step: scenario,
+			width,
+			height,
+			screenshots: [],
+			checks: [],
+		};
+		report.renders.push(result);
+		return result;
+	};
+	const size = `${width}x${height}`;
+	const ready = () => page.evaluate("window.__renderScenario.ready()");
+	for (const [scenario, name] of [
+		["idle-scored-undated", "run-option-b"],
+		["archive-one-of-two-excluded", "archive-option-b"],
+	]) {
+		const result = entry(name);
+		await page.navigate(`${url}?scenario=${scenario}&run-palette=b`);
+		await ready();
+		if (scenario === "idle-scored-undated")
+			await captureRunStates(page, output, result, `${name}-${size}`);
+		else await capture(page, output, result, `${name}-${size}.png`);
+		result.checks.push(
+			checkRecord(checkGroups.textContrast, await contrastStates(page)),
+		);
+	}
+	const comparison = entry("run-button-comparison");
+	await page.navigate(`${url}?compare-run`);
+	await ready();
+	const clear = await forceStates(
+		page,
+		["a", "b"].flatMap((palette) => [
+			[`[data-run-palette="${palette}"] [data-state="Hover"]`, ["hover"]],
+			[
+				`[data-run-palette="${palette}"] [data-state="Keyboard focus"]`,
+				["focus", "focus-visible"],
+			],
+		]),
+	);
+	try {
+		comparison.checks.push(
+			checkRecord(
+				checkGroups.textContrast,
+				await page.evaluate("window.__renderChecks.runComparisonStates()"),
+			),
+		);
+		await capture(
+			page,
+			output,
+			comparison,
+			`run-button-comparison-${size}.png`,
+		);
+	} finally {
+		await clear();
 	}
 }
 
@@ -635,25 +770,84 @@ async function render(page, url, output, report, deadline) {
 						),
 					);
 				await reportCheck("textContrast", () => contrastStates(page));
-				if (scenario === "long-article") {
+				if (scenario === "idle-scored-undated")
+					await captureRunStates(
+						page,
+						output,
+						entry,
+						`run-option-a-${width}x${height}`,
+					);
+				if (scenario === "long-article" || scenario === "combined-workspace") {
 					await page.send("Emulation.setEmulatedMedia", {
 						features: [{ name: "forced-colors", value: "active" }],
 					});
 					try {
 						await reportCheck("textContrast", () => call("forcedColors"));
-						await capture(page, output, entry, `${stem}-forced-colors.png`);
+						const clearFocus = await forceStates(page, [
+							[".job-row[aria-pressed=true]", ["focus", "focus-visible"]],
+						]);
+						try {
+							await reportCheck("textContrast", () =>
+								call("forcedColorsFocus"),
+							);
+							await capture(page, output, entry, `${stem}-forced-colors.png`);
+						} finally {
+							await clearFocus();
+						}
 					} finally {
 						await page.send("Emulation.setEmulatedMedia", { features: [] });
 					}
 				}
 				if (scenario === "archive-one-of-two-excluded") {
+					await capture(
+						page,
+						output,
+						entry,
+						`archive-option-a-${width}x${height}.png`,
+					);
 					await call("showFullArchive");
+					await reportCheck("textContrast", () => contrastStates(page));
 					await capture(page, output, entry, `${stem}-full-export.png`);
+					const field = ".modal-field input";
+					const previousName = await page.evaluate(
+						`document.querySelector(${JSON.stringify(field)}).value`,
+					);
+					await setFieldText(page, field, "invalid/name");
+					await reportCheck("textContrast", async () => {
+						if (
+							!(await page.evaluate(
+								'!!document.querySelector(".modal-field input[aria-invalid=true]")',
+							))
+						)
+							throw new Error("Invalid Archive filename state did not render");
+						return contrastStates(page);
+					});
+					await setFieldText(page, field, previousName);
 				}
 				if (dialog)
 					await reportCheck("dialogFocus", () => dialogFocus(page, dialog));
+				if (scenario === "add-urls") {
+					await page.navigate(`${url}?scenario=add-urls`);
+					await page.evaluate("window.__renderScenario.ready()");
+					await setFieldText(
+						page,
+						".modal-field textarea",
+						"https://review.invalid/article",
+					);
+					await reportCheck("textContrast", async () => {
+						if (
+							!(await page.evaluate(
+								'!!document.querySelector(".modal-actions button[type=submit]:enabled")',
+							))
+						)
+							throw new Error("Enabled Add button state did not render");
+						return contrastStates(page);
+					});
+				}
 			}
 		}
+		if (!extra)
+			await captureRunAlternatives(page, url, output, report, width, height);
 	}
 }
 

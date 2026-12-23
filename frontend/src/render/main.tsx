@@ -2,11 +2,14 @@ import { createRoot } from "react-dom/client";
 import { App } from "../App";
 import { checks } from "./checks";
 import { installBridge } from "./fakeTauri";
+import { RunButtonComparison } from "./RunButtonComparison";
 import { chooseScenario, scenarios, verifyStep, waitForDom } from "./scenarios";
+import "./run-button-comparison.css";
 
-const scenario = chooseScenario(
-	new URLSearchParams(location.search).get("scenario"),
-);
+const params = new URLSearchParams(location.search);
+const scenario = chooseScenario(params.get("scenario"));
+if (params.get("run-palette") === "b")
+	document.documentElement.dataset.runPalette = "b";
 // The reducer fixtures use 22:13:20 UTC. Keep elapsed time and ETA repeatable.
 Date.now = () => Date.parse("2023-11-14T22:13:25Z");
 
@@ -41,13 +44,14 @@ Object.assign(window, {
 			const step = scenario.steps[index];
 			if (scenario.dialog === "archive")
 				return [
+					{ selector: ".modal-field input" },
 					{
 						selector: "input[type=checkbox]",
 						count:
-							scenario.command?.ShowArchiveDialog.signal_candidate_default ===
-							"OffEmpty"
-								? 2
-								: 3,
+							(scenario.command?.ShowArchiveDialog.signal_candidate_count ??
+								0) > 0
+								? 3
+								: 2,
 					},
 					{ selector: ".modal-actions button", text: true },
 				];
@@ -57,13 +61,41 @@ Object.assign(window, {
 					{ selector: ".modal-actions button", text: true },
 				];
 			return [
-				...(step.contrast ?? []),
+				...(step.contrast ?? []).map((selector) => ({ selector, text: true })),
+				...(step.staticContrast ?? []).map((selector) => ({
+					selector,
+					staticText: true,
+				})),
 				...(step.snapshot.view.desktop_job_list.selected_job?.links.length
-					? [".markdown-link"]
+					? [{ selector: ".markdown-link", text: true }]
 					: []),
-			].map((selector) => ({ selector, text: true }));
+				...(scenario === scenarios["long-article"]
+					? [".unavailable-link", ".unavailable-image"].map((selector) => ({
+							selector,
+							staticText: true,
+						}))
+					: []),
+				...(scenario === scenarios["full-activity"]
+					? ["name", "status", "count"].map((part) => ({
+							selector: `.stage-row--muted .stage-${part}`,
+							staticText: true,
+						}))
+					: []),
+				...(step.snapshot.view.desktop_job_list.mode === "Results"
+					? []
+					: [{ selector: ".search-control input" }]),
+			];
 		},
 		async ready() {
+			if (params.has("compare-run")) {
+				await waitForDom(
+					{ selector: ".run-comparison .run-primary" },
+					"Run comparison",
+				);
+				await document.fonts.ready;
+				await nextFrame();
+				return;
+			}
 			await verifyStep(scenario.steps[index], false);
 			await waitForArticle();
 			if (scenario.steps[index].expanded) {
@@ -72,6 +104,20 @@ Object.assign(window, {
 				if (!disclosure) throw new Error("Missing run details control");
 				disclosure.click();
 				await verifyStep(scenario.steps[index], true);
+			}
+			if (scenario.steps[index].openArchive) {
+				const button = document.querySelector<HTMLButtonElement>(
+					".archive-action:enabled",
+				);
+				if (!button) throw new Error("Archive opener is unavailable");
+				button.click();
+				await waitForDom(
+					{
+						selector: ".archive-action:disabled[data-pending]",
+						text: "Opening…",
+					},
+					"pending Archive opener",
+				);
 			}
 			if (scenario.dialog) {
 				const button = opener();
@@ -120,4 +166,6 @@ Object.assign(window, {
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing render root");
-createRoot(root).render(<App />);
+createRoot(root).render(
+	params.has("compare-run") ? <RunButtonComparison /> : <App />,
+);

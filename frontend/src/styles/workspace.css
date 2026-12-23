@@ -57,7 +57,7 @@
 }
 
 .run-body:focus-visible {
-	outline: 2px solid var(--ring-focus);
+	outline-offset: 0;
 }
 
 .run-surface-header,
@@ -107,7 +107,7 @@
 	color: var(--text-secondary);
 }
 
-.run-glance-toggle:hover {
+.run-glance-toggle:is(:hover, :active) {
 	background: var(--surface-raised);
 }
 
@@ -165,7 +165,7 @@
 }
 
 .run-glance-bar--muted::before {
-	background: var(--text-disabled);
+	background: var(--text-tertiary);
 }
 
 .run-glance-chevron {
@@ -181,34 +181,23 @@
 	justify-content: flex-end;
 }
 
-.run-actions button:disabled {
-	background: var(--surface-overlay);
-	color: var(--text-disabled);
-	cursor: not-allowed;
-}
-
-.run-actions .run-resume {
+.run-resume {
 	border: var(--border-contained);
 	background: transparent;
 	color: var(--text-secondary);
 }
 
-.run-actions .run-resume:hover {
+.run-resume:enabled:is(:hover, :active) {
 	background: var(--surface-overlay);
 }
 
-.run-actions .run-resume:disabled {
-	background: var(--surface-overlay);
-	color: var(--text-disabled);
-}
-
-.run-actions .run-stop {
+.run-stop {
 	margin-left: var(--space-major);
-	background: var(--accent-warning);
 }
 
-.run-actions .run-stop:disabled {
-	background: var(--surface-overlay);
+.run-stop:enabled {
+	background: var(--accent-warning);
+	color: var(--text-primary);
 }
 
 .run-notice {
@@ -242,7 +231,7 @@
 }
 
 .run-notice-detail--warning {
-	color: var(--accent-warning);
+	color: var(--text-warning);
 }
 
 .run-reprocess-notice {
@@ -254,7 +243,7 @@
 }
 
 .run-reprocess-notice--warning {
-	color: var(--accent-warning);
+	color: var(--text-warning);
 }
 
 .run-details[hidden] {
@@ -328,11 +317,11 @@
 .stage-row--muted .stage-name,
 .stage-row--muted .stage-status,
 .stage-row--muted .stage-count {
-	color: var(--text-disabled);
+	color: var(--text-tertiary);
 }
 
 .stage-row--warning .stage-count {
-	color: var(--accent-warning);
+	color: var(--text-warning);
 }
 
 .stage-bar {
@@ -354,7 +343,7 @@
 }
 
 .stage-row--muted .stage-bar::before {
-	background: var(--text-disabled);
+	background: var(--text-tertiary);
 }
 
 .stage-row--warning .stage-bar::before {
@@ -442,9 +431,15 @@
 	color: var(--text-secondary);
 }
 
+.ghost-button:enabled:is(:hover, :active) {
+	background: var(--surface-overlay);
+}
+
 .mode-selector button[aria-pressed="true"] {
-	background: var(--accent-primary);
-	color: var(--text-primary);
+	color: var(--accent-text);
+	text-decoration: underline;
+	text-decoration-thickness: 2px;
+	text-underline-offset: 4px;
 }
 
 .search-control {
@@ -454,6 +449,7 @@
 .search-control input {
 	width: 100%;
 	border: var(--border-contained);
+	border-color: var(--border-control);
 	border-radius: var(--radius-standard);
 	background: var(--base-dark);
 	color: var(--text-primary);
@@ -462,12 +458,8 @@
 }
 
 .search-control input::placeholder {
-	color: var(--text-disabled);
-}
-
-.search-control input:focus-visible {
-	outline: none;
-	box-shadow: var(--ring-focus-shadow);
+	color: var(--text-tertiary);
+	opacity: 1;
 }
 
 .list-hint,
@@ -502,18 +494,26 @@
 	align-items: start;
 	width: 100%;
 	gap: var(--space-compact);
+	border-inline-start: 3px solid transparent;
 	border-radius: 0;
 	background: transparent;
 	padding: var(--space-compact);
+	padding-inline-start: calc(var(--space-compact) - 3px);
 	text-align: left;
 }
 
-.job-row:hover {
+.job-row:is(:hover, :active) {
 	background: var(--surface-overlay);
 }
 
 .job-row[aria-pressed="true"] {
-	background: var(--accent-primary);
+	border-inline-start-color: var(--accent-primary);
+	background: var(--selection-fill);
+}
+
+.job-row:focus-visible {
+	/* Keep the outline inside the row so the list's rounded frame cannot clip it. */
+	outline-offset: -5px;
 }
 
 .priority-badge,
@@ -542,11 +542,12 @@
 }
 
 .priority-high {
-	background: var(--accent-warning);
+	outline: 1px solid var(--priority-high-ring);
+	outline-offset: -1px;
 }
 
-.priority-normal {
-	background: var(--surface-overlay);
+.priority-top {
+	background: var(--priority-top-fill);
 }
 
 .priority-placeholder {
@@ -591,7 +592,7 @@
 
 .pill {
 	background: var(--surface-overlay);
-	color: var(--text-tertiary);
+	color: var(--text-secondary);
 	padding: var(--space-tight) var(--space-compact);
 }
 
@@ -624,18 +625,18 @@
 }
 
 .failure-marker {
-	color: var(--accent-warning);
+	background: var(--accent-warning);
+	color: var(--text-primary);
+}
+
+.job-row:is(:hover, :active) .fetched-time {
+	color: var(--text-secondary);
 }
 
 .job-row[aria-pressed="true"] .category-label,
 .job-row[aria-pressed="true"] .fetched-time,
-.job-row[aria-pressed="true"] .retry-marker,
-.job-row[aria-pressed="true"] .pill {
+.job-row[aria-pressed="true"] .retry-marker {
 	color: var(--text-primary);
-}
-
-.job-row[aria-pressed="true"] .failure-marker {
-	color: var(--accent-warning);
 }
 
 .visually-hidden {
@@ -654,15 +655,16 @@
 
 .source-link {
 	padding: var(--space-tight) 0;
-	color: var(--accent-primary);
+	color: var(--accent-text);
 	font-size: var(--metadata-size);
 	line-height: var(--metadata-line-height);
 }
 
 .source-link:hover,
-.source-link:focus-visible {
+.source-link:focus-visible,
+.source-link:active {
 	background: transparent;
-	color: var(--accent-hover);
+	color: var(--accent-text-hover);
 	text-decoration: underline;
 }
 
@@ -670,9 +672,13 @@
 	padding: var(--space-tight) var(--space-compact);
 }
 
+.selection-visibility,
+.reading-pane .empty-state {
+	color: var(--text-secondary);
+}
+
 .selection-visibility {
 	margin: var(--space-tight) 0 0;
-	color: var(--text-tertiary);
 	font-size: var(--metadata-size);
 	line-height: var(--metadata-line-height);
 }
@@ -713,21 +719,37 @@
 .markdown-link {
 	border-radius: var(--radius-inline);
 	background: transparent;
-	color: var(--accent-primary);
+	color: var(--accent-text);
 	padding: 0;
-	text-decoration: none;
+	text-decoration: underline;
+	text-underline-offset: 0.15em;
 }
 
 .markdown-link:hover,
-.markdown-link:focus-visible {
+.markdown-link:focus-visible,
+.markdown-link:active {
 	background: transparent;
-	color: var(--accent-hover);
+	color: var(--accent-text-hover);
 	text-decoration: underline;
 }
 
 .unavailable-link,
 .unavailable-image {
-	color: var(--text-disabled);
+	color: var(--text-secondary);
+}
+
+@media (forced-colors: active) {
+	.job-row[aria-pressed="false"] {
+		border-inline-start-color: Canvas;
+	}
+
+	.job-row[aria-pressed="true"] {
+		border-inline-start-color: Highlight;
+	}
+
+	.mode-selector button[aria-pressed="true"] {
+		text-decoration-color: ButtonText;
+	}
 }
 
 @media (max-width: 50rem) {

@@ -629,3 +629,8 @@ Consequences: Refines 2026-10-18 "Desktop run progress is a compact glance by de
 ## 2026-12-23 - Theme searches use general industry terms only
 Decision: A search by theme shall use general industry terms, and Lars approves its exact phrase before use. Never send the thesis's assumptions, conditions, positions or views to a search provider.
 Context: Most searches name companies, so thesis evidence from elsewhere was missed. Lars allowed theme searches within this limit on 2026-12-22.
+
+## 2026-12-23 - Desktop text is always readable against its background
+Decision: Enabled desktop text reaches a contrast of at least 4.5:1 against its background in normal, hover, focus and selected states; focus rings, selection edges and input borders reach at least 3:1. Never use the disabled text colour for information, and never change an identity colour to reach these ratios.
+Context: Selected rows, links, tags, failure marks and hints were at 1.8:1 to 3.7:1. The limits are those of the accessibility standard WCAG 2.2 AA.
+Consequences: The identity colours of 2026-09-15 stay as they are.

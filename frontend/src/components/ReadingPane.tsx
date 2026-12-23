@@ -65,7 +65,11 @@ function MarkdownBody({
 							(candidate) => candidate.url === href,
 						);
 						if (!link)
-							return <span className="unavailable-link">{children}</span>;
+							return (
+								<span className="unavailable-link">
+									{children} (link unavailable)
+								</span>
+							);
 						return (
 							<button
 								className="markdown-link"
@@ -84,11 +88,16 @@ function MarkdownBody({
 							</button>
 						);
 					},
-					img: ({ alt }) => (
-						<span className="unavailable-image">
-							{alt ?? "Image unavailable"}
-						</span>
-					),
+					img: ({ alt }) => {
+						const label = alt?.trim() || "Image unavailable";
+						return (
+							<span className="unavailable-image">
+								{label}
+								{label.toLowerCase() !== "image unavailable" &&
+									" (image unavailable)"}
+							</span>
+						);
+					},
 				}}
 				remarkPlugins={[remarkGfm]}
 				skipHtml

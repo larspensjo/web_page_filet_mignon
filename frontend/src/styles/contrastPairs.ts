@@ -1,0 +1,191 @@
+import type { designHex } from "./tokenValues";
+
+type ColorToken = keyof typeof designHex;
+type Pair = readonly [ColorToken, ColorToken, number | null, string];
+
+/** The production combinations listed in the Visual Design Spec. */
+export const contrastPairs: readonly Pair[] = [
+	["--text-primary", "--base-dark", 4.5, "Application title and input values"],
+	[
+		"--text-primary",
+		"--surface",
+		4.5,
+		"Run and list headings, completion notice, unselected row titles",
+	],
+	[
+		"--text-primary",
+		"--surface-raised",
+		4.5,
+		"Blocking and bootstrap text, dialog and reader headings, summary headings",
+	],
+	[
+		"--text-primary",
+		"--surface-overlay",
+		4.5,
+		"Hovered or pressed row titles, neutral score and priority badges",
+	],
+	[
+		"--text-primary",
+		"--selection-fill",
+		4.5,
+		"Selected row titles, tier, date and retry labels, including hover",
+	],
+	[
+		"--text-primary",
+		"--priority-top-fill",
+		4.5,
+		"P5 badge in the list and reader",
+	],
+	[
+		"--text-primary",
+		"--accent-warning",
+		4.5,
+		"Stop button and failed pills, including selected rows",
+	],
+	[
+		"--text-secondary",
+		"--base-dark",
+		4.5,
+		"Header secondary and ghost actions, quota attention label",
+	],
+	[
+		"--text-secondary",
+		"--surface",
+		4.5,
+		"Disclosure, Resume, Dismiss, inactive scope, Clear, stage and activity text, unselected row labels",
+	],
+	[
+		"--text-secondary",
+		"--surface-raised",
+		4.5,
+		"Hovered or pressed Archive and disclosure, dialog facts and notes, dialog labels and ghost actions, reader text, visibility, empty state, markers and exclusion toggle",
+	],
+	[
+		"--text-secondary",
+		"--surface-overlay",
+		4.5,
+		"Hovered or pressed ghost actions, Resume and exclusion toggle, hovered or pressed row labels and dates, neutral pills, Opening… and Stopping…",
+	],
+	[
+		"--text-tertiary",
+		"--base-dark",
+		4.5,
+		"Key and checkpoint status, meter labels and detail, input placeholders",
+	],
+	[
+		"--text-tertiary",
+		"--surface",
+		4.5,
+		"Run state, list hints, empty list, stage and activity metadata, normal row dates, reprocess notices",
+	],
+	["--text-success", "--base-dark", 4.5, "Completed archive notice"],
+	[
+		"--text-warning",
+		"--base-dark",
+		4.5,
+		"Key warning, quota warning and failed archive notice",
+	],
+	[
+		"--text-warning",
+		"--surface",
+		4.5,
+		"Stage failure counts, run notices and runtime warnings",
+	],
+	[
+		"--text-on-accent",
+		"--accent-primary",
+		4.5,
+		"Run and dialog submit in normal and keyboard focus states",
+	],
+	[
+		"--text-on-accent",
+		"--accent-hover",
+		4.5,
+		"Run and dialog submit on hover and mouse press",
+	],
+	["--accent-text", "--base-dark", 4.5, "Working archive notice"],
+	["--accent-text", "--surface", 4.5, "Underlined active scope"],
+	[
+		"--accent-text",
+		"--surface-raised",
+		4.5,
+		"Source and summary links, archive advisory notes",
+	],
+	[
+		"--accent-text-hover",
+		"--surface-raised",
+		4.5,
+		"Hovered or keyboard-focused source and summary links",
+	],
+	["--text-disabled", "--surface-overlay", 0, "Disabled buttons"],
+	["--text-disabled", "--surface-raised", 0, "Disabled dialog checkbox labels"],
+	["--ring-focus", "--base-dark", 3, "Header focus outlines"],
+	[
+		"--ring-focus",
+		"--surface",
+		3,
+		"Run and list controls and Run details focus outlines",
+	],
+	["--ring-focus", "--surface-raised", 3, "Reader and dialog focus outlines"],
+	[
+		"--ring-focus",
+		"--surface-overlay",
+		3,
+		"Inset focus outline on hovered rows",
+	],
+	[
+		"--ring-focus",
+		"--selection-fill",
+		3,
+		"Inset focus outline on selected rows, including hover",
+	],
+	[
+		"--accent-primary",
+		"--surface",
+		3,
+		"Selection edge against the list surface",
+	],
+	[
+		"--accent-primary",
+		"--selection-fill",
+		3,
+		"Selection edge against the selected row fill",
+	],
+	[
+		"--accent-primary",
+		"--surface-raised",
+		3,
+		"Native checked checkbox accent against dialog",
+	],
+	[
+		"--priority-high-ring",
+		"--surface-overlay",
+		null,
+		"Decorative P4 ring against the neutral badge fill",
+	],
+	[
+		"--border-control",
+		"--base-dark",
+		3,
+		"Search and dialog input borders against their fill, Archive outline against the header",
+	],
+	["--border-control", "--surface", 3, "Search input border against list pane"],
+	[
+		"--border-control",
+		"--surface-raised",
+		3,
+		"Dialog input and textarea borders against dialog, Archive outline against its hover fill",
+	],
+	[
+		"--text-warning",
+		"--base-dark",
+		3,
+		"Invalid filename border against field fill",
+	],
+	[
+		"--text-warning",
+		"--surface-raised",
+		3,
+		"Invalid filename border against dialog",
+	],
+];

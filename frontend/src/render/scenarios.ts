@@ -1,6 +1,11 @@
+import aiUnavailable from "@fixtures/snapshots/ai_unavailable.json";
 import allFailed from "@fixtures/snapshots/archive_every_score_failed.json";
+import archiveDone from "@fixtures/snapshots/archive_export_done.json";
+import archiveFailed from "@fixtures/snapshots/archive_export_failed.json";
+import archiveWorking from "@fixtures/snapshots/archive_export_working.json";
 import excludedPair from "@fixtures/snapshots/archive_one_of_two_candidates_excluded.json";
 import excludedOnly from "@fixtures/snapshots/archive_only_candidate_excluded.json";
+import reprocessNotice from "@fixtures/snapshots/reprocess_notice.json";
 import pendingStages from "@fixtures/snapshots/review_active_run_pending_stages.json";
 import betweenRuns from "@fixtures/snapshots/review_between_runs_idle.json";
 import combined from "@fixtures/snapshots/review_combined_workspace.json";
@@ -13,6 +18,9 @@ import shortFeed from "@fixtures/snapshots/review_run_two_activity_entries.json"
 import runTwo from "@fixtures/snapshots/review_run_two_full_activity.json";
 import waitingReader from "@fixtures/snapshots/review_waiting_reader.json";
 import notice from "@fixtures/snapshots/run_finished_with_notice.json";
+import sourceFailures from "@fixtures/snapshots/run_finished_with_source_failures.json";
+import stoppedEarly from "@fixtures/snapshots/run_stopped_by_ai_budget.json";
+import stopping from "@fixtures/snapshots/stopping_with_in_flight_work.json";
 import allFailedCommand from "@fixtures/ui_commands/archive_every_score_failed.json";
 import excludedPairCommand from "@fixtures/ui_commands/archive_one_of_two_candidates_excluded.json";
 import excludedOnlyCommand from "@fixtures/ui_commands/archive_only_candidate_excluded.json";
@@ -25,6 +33,8 @@ export type Step = {
 	expected: Expectation;
 	expanded?: Expectation;
 	contrast?: readonly string[];
+	staticContrast?: readonly string[];
+	openArchive?: boolean;
 };
 export type Scenario = {
 	steps: readonly Step[];
@@ -76,6 +86,126 @@ const reader = step("long-article", longArticle, {
 	selector: "#reading-title",
 });
 const combinedRun = combined as unknown as SnapshotEnvelope;
+const scoredView = scoredCorpus.view as unknown as SnapshotEnvelope["view"];
+const priorities: SnapshotEnvelope = {
+	...scoredCorpus,
+	view: {
+		...scoredView,
+		desktop_job_list: {
+			...scoredView.desktop_job_list,
+			rows: scoredView.desktop_job_list.rows.map((row, index, rows) =>
+				(index === 1 || index === 2) && rows[0].triage_annotation
+					? {
+							...row,
+							triage_annotation: {
+								...rows[0].triage_annotation,
+								priority: 5 - index,
+							},
+						}
+					: row,
+			),
+		},
+	},
+};
+
+const budgetView = stoppedEarly.view as unknown as SnapshotEnvelope["view"];
+const failedSourcesView =
+	sourceFailures.view as unknown as SnapshotEnvelope["view"];
+const reprocessView =
+	reprocessNotice.view as unknown as SnapshotEnvelope["view"];
+const noticeLine = ".run-notice-detail--warning";
+const quotaLabel = (tone: string) =>
+	`[data-meter="llm-quota"].meter--${tone} .meter-label`;
+
+const runAndStatus: Scenario = {
+	steps: [
+		{
+			...step(
+				"stopped-early",
+				{
+					...stoppedEarly,
+					view: {
+						...budgetView,
+						checkpoint_status_message: "Saving checkpoint…",
+						desktop_job_list: {
+							...budgetView.desktop_job_list,
+							query: "fixture",
+						},
+						llm_quota: {
+							label: "LLM calls 80 / 100",
+							severity: "Warning",
+							percent: 80,
+							limit: 100,
+							used: 80,
+						},
+					},
+				},
+				{ selector: noticeLine, text: "AI budget for this run used up" },
+			),
+			openArchive: true,
+			contrast: [".search-control .ghost-button"],
+			staticContrast: [
+				noticeLine,
+				".checkpoint-status",
+				quotaLabel("attention"),
+				".archive-action:disabled[data-pending]",
+			],
+		},
+		{
+			...step(
+				"source-failures",
+				{
+					...sourceFailures,
+					view: {
+						...failedSourcesView,
+						ai_unavailable_message: aiUnavailable.view.ai_unavailable_message,
+						llm_quota: {
+							label: "LLM calls 95 / 100",
+							severity: "Danger",
+							percent: 95,
+							limit: 100,
+							used: 95,
+						},
+					},
+				},
+				{ selector: noticeLine, text: "1 of 2 sources failed" },
+			),
+			staticContrast: [
+				noticeLine,
+				quotaLabel("warning"),
+				".run-reprocess-notice:not(.run-reprocess-notice--warning)",
+			],
+		},
+		{
+			...step("stopping", stopping as unknown as SnapshotEnvelope, {
+				selector: ".run-stop:disabled[data-pending]",
+				text: "Stopping…",
+			}),
+			staticContrast: [".run-stop:disabled[data-pending]"],
+		},
+		{
+			...step(
+				"runtime-and-reprocess",
+				{
+					...reprocessNotice,
+					view: {
+						...reprocessView,
+						runtime_state_unavailable_message:
+							"Saved history could not be opened. Restore it from backup and restart.",
+						ai_unavailable_message:
+							"AI features unavailable: saved results could not be opened: .summary_cache.ron.",
+					},
+				},
+				{ selector: ".run-reprocess-notice", text: "This run is reprocessing" },
+			),
+			staticContrast: [
+				".run-reprocess-notice--warning:nth-of-type(1)",
+				".run-reprocess-notice--warning:nth-of-type(2)",
+				".run-reprocess-notice:not(.run-reprocess-notice--warning)",
+			],
+		},
+	],
+};
 const resultsView = (results as unknown as SnapshotEnvelope).view;
 const expandedResults: SnapshotEnvelope = {
 	...combinedRun,
@@ -100,6 +230,20 @@ const expandedResults: SnapshotEnvelope = {
 };
 
 export const scenarios: Record<string, Scenario> = {
+	"run-and-status": runAndStatus,
+	"archive-status": {
+		steps: [
+			step("working", archiveWorking as unknown as SnapshotEnvelope, {
+				selector: ".archive-export-notice--working",
+			}),
+			step("done", archiveDone as unknown as SnapshotEnvelope, {
+				selector: ".archive-export-notice--done",
+			}),
+			step("failed", archiveFailed as unknown as SnapshotEnvelope, {
+				selector: ".archive-export-notice--failed",
+			}),
+		],
+	},
 	results: {
 		steps: [
 			step("results", results, { selector: ".job-row .excluded-marker" }),
@@ -180,7 +324,16 @@ export const scenarios: Record<string, Scenario> = {
 		],
 	},
 	"idle-scored-undated": {
-		steps: [step("idle-scored-undated", scoredCorpus, idle)],
+		steps: [
+			{
+				...step("idle-scored-undated", priorities, idle),
+				staticContrast: [
+					".job-list-item:nth-child(1) .priority-top",
+					".job-list-item:nth-child(2) .priority-high",
+					".job-list-item:nth-child(3) .priority-normal",
+				],
+			},
+		],
 	},
 	"archive-only-excluded": {
 		steps: [step("archive-only-excluded", excludedOnly, idle)],

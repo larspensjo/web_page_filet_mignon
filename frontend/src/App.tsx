@@ -205,6 +205,8 @@ export function App() {
 							Add URLs
 						</button>
 						<button
+							className="archive-action"
+							data-pending={openingArchive || undefined}
 							type="button"
 							disabled={
 								!snapshot?.view.archive_enabled ||

@@ -3288,3 +3288,19 @@ Change: Run controls stay above one keyboard-scrollable region for notices, stag
 Lessons Learned: Both list hints and long Results themes can consume the space needed for a row. A disappearing focused control must move focus to the Run heading so residual Enter or Space input cannot activate a paid run.
 Prevention: Unit tests check focus recovery, warning scroll behavior and Results theme counts. The render gate checks headline and row visibility, expanded height and the short-window completion notice across the affected layouts.
 Refs: frontend/src/components/RunSurface.tsx, frontend/src/render/checks.ts, docs/plans/Plan.UIReview.md
+
+## 2026-12-23 - Desktop contrast accounts for the surface behind each state
+Type: Bug Fix
+Context: The review missed eight failing text uses and low-contrast input borders. Changing the link and primary button text alone would leave pending stages, warning lines and nested pills hard to read.
+Change: Added distinct tokens for text, fills and control borders. Run keeps the terracotta fill, Archive is outlined, and selection, scope and focus have visible indicators.
+Lessons Learned: Measure the background under the glyph, including a pill's own fill inside a selected row. Measure input borders against both neighboring colors and focus outlines against the surface where the stroke is painted.
+Prevention: The token test checks the documented pairs and the rendered checks enforce text, input border and focus contrast, including composited colors and forced-color selection cues.
+Refs: frontend/src/styles/tokens.test.ts, frontend/src/render/checks.ts, docs/visual_design/VisualDesignSpec.md
+
+## 2026-12-23 - Enabled ghost buttons keep neutral interaction colors
+Type: Bug Fix
+Context: The Edge contrast check caught an accent hover fill behind secondary text on ghost buttons. A one-row list also exposed the forced-colors check's dependency on a second row.
+Change: Run and dialog submit opt into the primary fill. Ghost buttons use Surface Overlay on hover and press. Summary links stay underlined and unavailable links and images are labeled in words.
+Lessons Learned: Measure the computed interaction style, including rules with higher specificity. In forced colors, verify the system Highlight edge on the selected row and verify that unselected edges blend into the list. A different edge color alone can leave every row visibly edged.
+Prevention: The render check verifies each Run comparison hover and focus state before capture. Tests exercise a missing Highlight edge and missing comparison states.
+Refs: frontend/src/styles/base.css, frontend/src/render/checks.test.ts, frontend/scripts/render-ui.mjs

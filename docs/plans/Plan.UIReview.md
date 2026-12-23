@@ -1,6 +1,6 @@
 # Plan: act on the desktop UI review (docs/UIReview.md)
 
-**Status: revision 3 (2026-12-23). Phase 0 done. Phase 1 done (wording approved by Lars and connection check passed 2026-12-23). Phase 2 done (look approved by Lars 2026-12-23).**
+**Status: revision 3 (2026-12-23). Phase 0 done. Phase 1 done (wording approved by Lars and connection check passed 2026-12-23). Phase 2 done (look approved by Lars 2026-12-23). Phase 3 done (look approved and Run button A chosen by Lars 2026-12-23).**
 Revision 2 was written from `main` at `34cb7fc`. Revision 1 was written at `900d737`; three
 Plan.NewsCoverage commits came in between
 (its planning documents; a private per-source link record, with a new activity-record effect in
@@ -809,12 +809,12 @@ tests cover the component logic, the harness's dialog-focus group covers the bro
 > Context: With a full activity feed, no part of the article list or the article was visible at the default window size.
 > Consequences: Refines 2026-10-18 "Desktop run progress is a compact glance by default"; the details still start collapsed.
 
-### Entry for Phase 3 (wanted, settled 2026-12-22; exact text approved by Lars when Phase 3 starts)
+### Entry for Phase 3 (approved)
 
-> **2026-12-2x - Desktop text meets WCAG 2.2 AA contrast**
-> Decision: Enabled desktop text shall reach 4.5:1 against its background in normal, hover, focus and selected states, and focus rings, selection edges and input borders 3:1. Never ship a documented token pair below these ratios, never use the disabled text colour for information, and never change an identity colour to reach them.
-> Context: Selected rows, links, chips, failure marks and placeholders read at 1.8:1 to 3.7:1.
-> Consequences: The token test checks every documented pair; the identity colours of 2026-09-15 stay as they are.
+> ## 2026-12-23 - Desktop text is always readable against its background
+> Decision: Enabled desktop text reaches a contrast of at least 4.5:1 against its background in normal, hover, focus and selected states; focus rings, selection edges and input borders reach at least 3:1. Never use the disabled text colour for information, and never change an identity colour to reach these ratios.
+> Context: Selected rows, links, tags, failure marks and hints were at 1.8:1 to 3.7:1. The limits are those of the accessibility standard WCAG 2.2 AA.
+> Consequences: The identity colours of 2026-09-15 stay as they are.
 
 ## Phases
 
