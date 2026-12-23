@@ -36,7 +36,7 @@ meant 39 of 67 (58%).
 - After Phase 7: more articles, at most about a third more, and more news on themes instead of
   company names.
 - After Phase 8: a short report saying which new sources earned their place. The rest are removed.
-- After Phase 9, roughly from February: articles found through Techmeme, if Phase 8 shows that it
+- After Phase 9, from about mid-February: articles found through Techmeme, if Phase 8 shows that it
   would have added must-see events.
 - After Phase 10: summaries that no longer stop mid-sentence and that keep more figures from long
   articles.
@@ -60,6 +60,7 @@ prepare files.
 |---|---|---|---|
 | 1 | Harvester records where every link came from and what became of it | code | merge to `main` |
 | 2 | Every morning archive is kept, and a report shows what each source delivered | code, script | merge to `main` |
+| 2b | The report counts desktop sessions as well as morning runs | script | merge to `main` |
 | 3 | A feed can no longer pass old news off as new; searches have a monthly ceiling | code | merge to `main` |
 | 3b | Only if days are skipped: searches look back over the gap | code | merge to `main` |
 | 4 | A paid summary is no longer thrown away over a trivial flaw | code | merge to `main` |
@@ -74,19 +75,39 @@ prepare files.
 
 Order rules:
 
-- Before Phase 7 there must be **at least seven complete baseline days** with both Phase 1 and Phase 2
-  live ("complete day" is defined in Phase 2). Trial sources do not disturb the baseline, because
-  they pass nothing on.
-- **No new feed enters the live list, not even on trial, until Phase 3 is live.**
+- Before Phase 7 there must be a baseline of **at least seven covered days and two complete archive
+  windows** (both defined in Phase 2b). Desktop sessions count for the days, but only morning runs
+  give archives. Trial sources do not disturb the baseline, because they pass nothing on.
+- A phase is **live** when both the desktop app and the morning run are built from code that has it.
+- **No new feed enters the live list, not even on trial, until Phase 3 is live in both
+  kinds of run.**
 - Phases 1-4, 3b and 6b go live before the measured weeks, Phases 9 and 10 after them.
 - **Techmeme comes before the summaries.** Finding missed events has priority. The summary comparison
   then has Techmeme running both before and after, so the two changes cannot be confused.
 - Phase 5's reading work can run at any time. Phase 6's keyless trial needs Phase 1's code, but not
   Phase 1 live.
 
-**Calendar.** The measured weeks start on Monday 11 January 2027 at the earliest. That needs Phases 1
-and 2 live by about 31 December, which now means that the morning run builds from `main` by then.
-If they are later, the start moves in whole weeks and Techmeme moves with it.
+**Calendar.** Lars starts the desktop app about two days out of three and a morning run about every
+third day. The dates below follow from that. **S** is the first morning run built from code with
+Phases 1-4.
+
+| Step | When |
+|---|---|
+| Baseline days are recorded | since 23 December, when the first desktop session with Phases 1 and 2 ran |
+| First kept archive | S. Its window starts on 20 December, before the record, so it is not complete |
+| Two complete archive windows, which ends the baseline | about S + 6 days |
+| Trials (Phases 5 and 6) | alongside the baseline, from S |
+| New list and three settling runs, one of them a morning run | about 4 days more |
+| Measured weeks | the next Monday |
+
+| S | Measured weeks | Freeze ends |
+|---|---|---|
+| by 29 December | 11-24 January 2027, with little room for delay | 26-30 January |
+| 30 December - 5 January | 18-31 January | 2-6 February |
+| later | one week later for each week | the same |
+
+**11 January is the earliest start; 18 January is the one to expect**, because the morning launcher is
+being changed and S has no date yet. Techmeme follows the end of the freeze.
 
 ## Facts this plan rests on
 
@@ -121,6 +142,19 @@ Facts about Techmeme were checked on its site on 22 December.
 - Its robots file closes these paths to all programs: `/r2/`, `/r/`, `/goto/`, `/gotos/`, `/igoto/`,
   `/igotos/`, `/do/`, `/search/`, `/timeline/`, `/track/` and `/*.jpg`. The feed is allowed.
 - No terms of use were found, so nothing clearly permits or forbids automated reading.
+
+**How often Harvester runs** (saved AI answers and articles, 20 November - 23 December)
+
+- 33 of 34 days had a run. The exception was Sunday 13 December. An ordinary day's run saved 108-162
+  articles, whichever kind it was.
+- Since the first ordinary morning run on 29 November, morning runs came 2-5 days apart. All other days
+  with a run were desktop sessions.
+- Both kinds poll the same sources, share the same memory of seen links and 20-hour search clock, and
+  download, rate, summarise and score in the same way. A morning archive also contains what the
+  desktop sessions since the last confirmed archive brought in.
+- Only a morning run publishes the archive that AI_portfolio reads and that Phase 2 keeps.
+- The first desktop session with the record (23 December) agreed with its log for all 25 sources, and
+  every link could be followed to its result.
 
 **What the code does today**
 
@@ -159,9 +193,15 @@ Facts about Techmeme were checked on its site on 22 December.
 
 **What goes live when**
 
-- The morning run will soon build the latest `main` directly (Lars, 2026-12-23). **Merging code to
-  `main` therefore puts it live at the next morning run.** Until that switch, merged code is not live.
-  The commit in the morning run's `run_start` line shows which code really ran.
+- **The desktop app is built from the main checkout every time Lars starts it**
+  (`scripts/lib/HarvesterLaunch.psm1:75`), so a merge to `main` is live there at once, and so are edits
+  left uncommitted in that checkout. Its `run_start` line has no commit.
+- The morning run will soon build the latest `main` directly (Lars, 2026-12-23). Until that switch it
+  runs older code without the record. From then on a merge is live at the next morning run, and the
+  commit in its `run_start` line shows which code ran.
+- **An older morning build also forgets things.** When it saves, it drops the starting points of feeds
+  and the month's search count. Therefore no trials and no new feeds before both kinds of run have
+  Phase 3. An article it fetched has no recorded origin.
 - The run reads `output\.sources.ron`, `contexts\`
   and `prompts\` from the main checkout (`scripts/lib/HarvesterLaunch.psm1:445-451`). Those files
   take effect at the next run. **No phase here edits `contexts\`.**
@@ -173,7 +213,7 @@ Facts about Techmeme were checked on its site on 22 December.
   sources bring in the same days. This holds for saved articles and for the archive, in documents and
   in words. Comparing the same days keeps the quiet holidays from distorting the result. The change
   against the baseline days (audit level about 135 saved articles a day, so about 180) is reported
-  beside it. Measured as a seven-day average, as defined in Phase 2.
+  beside it. Measured as defined in Phase 2b.
 - **Searches.** At most 28 enabled Brave searches in normal use, and up to 33 during the trial days.
   With one run a day that is about 868 requests in a 31-day month, against about 1,000 included. This
   is an estimate. The ceiling is the stopping rule from Phase 3: trials stop at 850 accepted
@@ -193,8 +233,8 @@ Facts about Techmeme were checked on its site on 22 December.
 1. The agent prepares the full new file and a plain list of differences in the private folder.
 2. The agent checks that **exact file** with `cargo run -p harvester_io --example check_sources -- <file>`
    (added in Phase 1; it reads the list, polls nothing and prints every source and setting it
-   understood). It is run on two builds, each in its own scratch worktree: the commit the morning run
-   uses now, and the commit it would be rolled back to. A setting the older build ignores is named.
+   understood). It is run on two builds, each in its own scratch worktree: the commit in use
+   now, and the commit it would be rolled back to. A setting the older build ignores is named.
 3. Lars makes a dated copy in the main checkout, for example
    `Copy-Item output\.sources.ron output\.sources.2026-12-28.ron`. Harvester never reads the copy.
 4. Lars puts the new file in place, with no Harvester run in progress.
@@ -340,15 +380,7 @@ reads.
 - **Searches:** requests Brave accepted and answers that could be read, separately, trials included,
   with the month's total.
 
-**How days are counted**
-
-- A **complete day** is a calendar day (Swedish time) with at least one morning run that has a
-  `run_end`, ended as `exported` or `nothing_new`, and has a kept copy if it published.
-- A skipped day is not complete, but it counts when an average is worked out, because its articles
-  arrive the day after.
-- An article counts once, in the first archive that contains it. Replays and extra runs on the same
-  day therefore add nothing.
-- Days with missing or damaged records are shown as `unknown`, never as zero.
+**How days are counted.** Replaced by Phase 2b. The script as built counts only days with a morning run.
 
 **Tests**
 
@@ -362,10 +394,57 @@ reads.
   summary of a long article, where archive size must follow the summary. Run with
   `pwsh -NoProfile -Command "Invoke-Pester scripts/tests"`.
 
-**Go-live.** Merge to `main`, with Phase 1 if both are ready. Phase 1 does not wait for this phase, but
-the seven baseline days count only from when both are live.
+**Go-live.** Merge to `main`, with Phase 1 if both are ready. Phase 1 does not wait for this phase.
 **Rollback.** Revert on `main`. The kept archives stay.
 **Docs.** ArchiveExportFormat (kept copy, private), CorpusFormat, Architecture, README, Diary.
+
+## Phase 2b: the report counts both kinds of run
+
+**Why.** With a morning run every third day, seven days that each have a morning run would take about
+three weeks. Two of three days would be shown as skipped although Harvester ran.
+
+**Can desktop sessions count? Yes, for everything except the archive.**
+
+| Question | Desktop session | Morning run |
+|---|---|---|
+| Which source offered a link, and was it blocked, held back, downloaded or usable? | counts | counts |
+| How many articles do new sources add? | counts | counts |
+| Was the day searched, or was it skipped? | counts | counts |
+| Trial results and settling runs | counts | counts |
+| Was the article in the archive, and how much did the archive grow? | no, but its articles appear in the next morning archive | counts |
+| Did AI_portfolio get the event in time? | no | counts |
+
+**Rules**
+
+- A **covered day** is a calendar day (Swedish time) with at least one finished run of any kind: `finished`
+  for a desktop session or plain batch, `exported` or `nothing_new` for a morning run. Its searches must
+  have been accepted, or skipped because a recorded run made them less than 20 hours before. Single
+  failed sources are named but do not disqualify the day. A run in which every search failed does.
+- A **day without a run** has no run of either kind. Days with missing or damaged records are `unknown`,
+  never zero.
+- An **archive window** runs from the start to the end of one kept archive. It is **complete** if the copy
+  exists, no day in it is `unknown`, and every article in the archive that was fetched in the window has a
+  recorded origin. A morning run on older code therefore makes its window incomplete.
+- An article counts once, in the first archive that contains it.
+- **Growth in saved articles** is taken over the last seven covered days.
+- **Growth in the archive** is taken over the latest complete windows that together span at least seven
+  days, usually two or three. What new sources added is divided by what unchanged sources brought in the
+  same windows. A single archive is never judged alone, because its size mostly shows how many days it
+  spans.
+- A window that starts before a change of the source list and ends after it is left out of growth.
+
+**Change.** `scripts\Show-SourceReport.ps1` only. The record already holds what is needed, so days recorded
+before this phase count too.
+
+**Tests** (Pester, made-up files): a week with five desktop days and two morning runs gives seven covered
+days and two windows; a stopped desktop session does not cover a day; a second run whose searches were
+skipped by the 20-hour rule does; a run where every search failed does not; a window containing an
+article without origin is incomplete; a three-day and a two-day archive give the same growth when new
+sources add the same share; a window across a list change is left out. Existing tests are updated where
+the rule changed, not dropped.
+
+**Go-live.** Merge to `main` before the baseline is read. It does not affect any run.
+**Rollback.** Revert on `main`. **Docs.** README (report), Diary.
 
 ## Phase 3: old news never enters as new, and searches have a ceiling
 
@@ -437,24 +516,26 @@ decision-log drafts for Lars's approval:
 > Context: The 20-hour rule limits each search, not the month, and more searches are being added.
 > Consequences: Refines 2026-10-30 "Brave sources are searched at most once per 20 hours"; that entry is not edited.
 
-## Phase 3b (only if the record shows a skipped day): searches look back over the gap
+## Phase 3b (only if the record shows a day without a run): searches look back over the gap
 
-**Decision rule.** If any day is skipped after Phase 1 went live, this phase is built and goes live
-before Phase 7. If none is, it is dropped.
+**Decision rule.** Decided when the baseline ends. If the record shows a day without a run of **either**
+kind, this phase is built and goes live before Phase 7. If it shows none, it is dropped. Days with only
+a desktop session are not skipped, because it makes the same searches. History suggests such gaps are
+rare: one day in 34.
 
 **Outcome.** After a skipped day, a past-day search also returns the day that was missed.
 
 **Design.** When a past-day search was last accepted more than 28 hours ago, the request asks for
 everything from that date until today, at most 7 days. It is still one request. The source settings
 already describe such a date range (`source_config.rs:111-112`), but no enabled search is known to use
-it, so Lars first runs one trial search with a range. The limit on passed-on links is multiplied by the number of days covered, at most
-three times; otherwise the older news would be found and then held back. A search without an earlier
-date looks back one day as now.
+it, so Lars first runs one trial search with a range. The limit on passed-on links is multiplied by the
+number of days covered, at most three times; otherwise the older news would be found and then held back.
+A search without an earlier date looks back one day as now.
 
 **Tests.** 24 hours: past day; 50 hours: a range and a larger limit; 20 days: 7 days; no earlier
 search: past day; week-long searches unchanged; limit 0 stays 0.
 
-**Go-live.** Merge to `main` after the seventh baseline day and before Phase 7, not earlier.
+**Go-live.** Merge to `main` after the baseline ends and before Phase 7, not earlier.
 **Rollback.** Revert on `main`; no source list setting depends on it.
 **Docs.** Architecture, README, Diary.
 
@@ -484,7 +565,8 @@ never-found events, note which remedy would have caught it: repaired search, hig
 search or feed. Also note whether it would then have passed rating, summary and scoring. Only the
 totals go into this plan. Names go no further than the private folder.
 
-**Step 2: find the cause.** Lars adds these to the live list **in trial mode** for three morning runs.
+**Step 2: find the cause.** Lars adds these to the live list **in trial mode** for three runs of
+either kind, on different days.
 The originals keep running.
 
 | Trial | What it tests |
@@ -506,7 +588,8 @@ in a second round to test the wording. Cost: 5 extra requests a day.
 alternatives per search. The space search also becomes two, after dropping spelling variants. That
 makes 23 searches, which leaves room for five theme searches within the limit of 28.
 
-**Step 4: theme searches in trial mode**, for at least five morning runs including three weekdays.
+**Step 4: theme searches in trial mode**, for at least five runs of either kind, on
+different days including three weekdays.
 **These phrases are a draft. None may be used before Lars has approved the exact wording.**
 
 | Id | Phrase |
@@ -525,11 +608,12 @@ for a search whose held-back headlines include events that would count as must-s
 source offered.
 
 **Verify.** The record's `poll` and `link` lines give the figures, so no special tool is needed.
-**Go-live.** Step 2 needs Phase 1 live. Step 4 also needs Phase 3 live, for the monthly stopping rule.
+**Go-live.** Both trials need Phases 1 and 3 live in both kinds of run, for the record and the monthly
+stopping rule.
 The repaired and approved searches go live in Phase 7, not here.
 **Rollback.** Remove the trial entries or restore the dated copy. Trials never affect the archive, but
 the requests they used stay used.
-**Human testing:** yes, all live searches are Lars's morning runs.
+**Human testing:** yes, all live searches are made by Lars's own runs.
 **Docs.** Diary (cause and rule for the number of alternatives), ThreatModel (what is sent to the
 search provider), and this decision-log draft for approval:
 
@@ -584,7 +668,8 @@ nothing and makes every run look like a warning. If the newest item in AI Busine
 disable that too.
 
 **Step 2: trial mode in the live list (Lars).** Only after Phase 3 is live. The feeds that
-passed step 1 run with limit 0 for at least five morning runs, together with Phase 5's trials.
+passed step 1 run with limit 0 for at least five runs of either kind on different days, together with
+Phase 5's trials.
 
 **Step 3: select.** From the record, count per feed the dated, relevant events that no current source
 offered. Drop feeds with none. Compare the number of fresh items a day with the limit: if a feed
@@ -613,8 +698,9 @@ first would let those feeds in unfiltered.
 
 ## Phase 7: the chosen sources go live, then nothing changes
 
-**Before.** Phases 1-4 (and 3b and 6b if built) are live; there are at least seven complete
-baseline days; Lars has approved the search phrases; at most 28 searches are enabled.
+**Before.** Phases 1-4 (and 3b and 6b if built) are live; the baseline has at least seven
+covered days and two complete archive windows; Lars has approved the search phrases; at most 28 searches
+are enabled.
 
 **Steps**
 
@@ -623,21 +709,24 @@ baseline days; Lars has approved the search phrases; at most 28 searches are ena
    so that an unchanged source that finds the same link always claims it first. The agent also
    writes the private classes file, and a **reserve list** with lower limits for the new sources.
 2. Lars switches the list as described under "Every change to the live source list".
-3. After each of the next three morning runs, an agent runs the source report and checks: saved
+3. **Three settling runs** follow, on different days, at least one of them a morning run. After each, an
+   agent runs the source report and checks: saved
    articles for **every** new feed, not just a working poll; no old items; growth within the limit;
    no new site on the block list because of a feed.
 4. Corrections are allowed during those three runs. After that, the list, code that affects
    selection, and contexts are **frozen** until Phase 8 lifts the freeze. Since every merge to `main`
    goes live, this covers **all** work in the repository, not just this plan: changes that affect
    polling, downloads, rating, summaries or archive selection wait on their own branches. Lars or the
-   Orchestrator tells the other agents when the freeze starts and ends. Twice a week an agent lists
-   the commits the morning runs used and checks what changed between them. If a change that affects
-   selection got in, the two weeks start again.
+   Orchestrator tells the other agents when the freeze starts and ends. Such changes may not lie
+   uncommitted in the main checkout either, because the desktop app would be built with them. After
+   each morning archive an agent checks what changed: by commit for morning runs, and by comparing
+   run times with the history of `main` for desktop sessions, whose record has no commit. If a change
+   that affects selection got in, the two weeks start again.
 
-**If growth passes the limit during the freeze.** The report is read twice a week. If the seven-day
-average is over a third, Lars switches to the reserve list, three new settling runs follow, and the
-two weeks start again from the next Monday. The weeks are not patched together from two different
-lists. A single high day is only noted.
+**If growth passes the limit during the freeze.** The report is read after each morning
+archive. If saved articles or the archive are over a third, measured as in Phase 2b, Lars switches to the
+reserve list, three new settling runs follow, and the two weeks start again from the next Monday. The
+weeks are not patched together from two different lists. A single high day or archive is only noted.
 
 **Rollback.** Restore the dated copy. The old sources are back at the next run, with the exceptions
 listed under "Every change to the live source list".
@@ -649,12 +738,17 @@ listed under "Every change to the live source list".
 **Outcome.** A report with one main number, a cleaned source list, and an answer about Techmeme.
 
 **The weeks.** Fourteen days starting on a Monday, after the three settling runs and not before
-11 January 2027, because the holiday weeks are unusual. An unavoidable fix during the weeks is
-recorded, and affected days are marked.
+11 January 2027, because the holiday weeks are unusual (see the calendar). They normally hold four to
+seven morning archives. Days without a run are listed, and their events still count as they fall. If
+there are more than two such days, the weeks are lengthened by the number above two. An unavoidable fix
+during the weeks is recorded, and affected days are marked.
 
 **The freeze lasts longer than the weeks.** An event counts as delivered if it is in the first archive
 that ends at least 24 hours after it became public. So the freeze holds until a morning archive ends
-at least 24 hours after the end of day fourteen, normally on the morning of day sixteen. The source
+at least 24 hours after the end of day fourteen: day sixteen at the earliest, and up to about day twenty
+with a morning run every third day. A morning run on day sixteen ends it soonest. The rule for "in
+time" is the same as in the audit, whose archives were also two to five days apart. The report also
+gives the delay in days for each delivered event. The source
 list changes only when the results below are settled.
 
 **The event list.** Built as in the audit brief (`docs/plans/Brief.PortfolioNewsCoverage.md`, sections
@@ -720,7 +814,7 @@ somewhat favourable to Techmeme, because its pages also helped to build the even
 - Losses per step (found, downloaded, rated, summarised, selected), to see whether the loss moved.
 - Which step held back events that a new source did find.
 - Articles, archive documents and archive words a day, accepted searches a month, Harvester cost and
-  AI_portfolio session cost, each against the baseline days.
+  AI_portfolio session cost, each against the baseline, and per covered day.
 - Whether headline-only notes for closed sites are worth proposing.
 
 **Tool and tests.** `Show-SourceReport.ps1` gains `-Events <file>`: a private file with the events, their
@@ -740,7 +834,7 @@ late on day fourteen.
 
 **Decision by Lars (2026-12-22): yardstick first, then a source.** If at least one missed must-see event
 was on Techmeme with a downloadable original, this phase goes ahead. If there was none, it is dropped
-and Lars gets the figures. Roughly from February; two weeks later if a small source needs extra time.
+and Lars gets the figures. From about mid-February; two weeks later if a small source needs extra time.
 The code may be written during the freeze, but stays on its own branch and is merged to `main` only after it.
 
 **Outcome.** Once a day Harvester reads Techmeme's overview and fetches the original articles behind its
@@ -790,10 +884,12 @@ with, never more than 12. If there is no room, a weaker new source is lowered fi
 **Go-live**
 
 1. Merge to `main` after the freeze.
-2. Lars adds Techmeme **last** in the list in trial mode for three morning runs. An agent compares the
+2. Lars adds Techmeme **last** in the list in trial mode for three runs of either kind, on
+   different days. An agent compares the
    recorded headlines with the page.
-3. Lars sets the real limit. Three settling runs follow, with the same checks as in Phase 7. Refused
-   downloads are expected; new block-list entries that hurt another source are not.
+3. Lars sets the real limit. Three settling runs follow, one of them a morning run, with the same checks
+   as in Phase 7. Refused downloads are expected; new block-list entries that hurt another source are
+   not.
 4. After fourteen days it stays if at least one must-see event reached the archive only through it. Two
    Claude raters judge its archived articles, mixed with others and without knowing the source. This
    is a weaker check than Phase 8, because the independent yardstick is gone.
@@ -851,9 +947,9 @@ Starting proposal: at most 10 points, a target of 240 characters and a hard limi
 | The run reaches its AI limit | The run fails as a whole and publishes nothing, as today. Paid results are kept, and the next run continues |
 
 Better summaries can also change scores and so the selection. To keep the extra work small, go live
-right after a morning archive has been confirmed, with no articles waiting if possible. An older
-desktop build on the same folder would summarise with the old prompt and pay for it separately, so
-the desktop build is updated the same day.
+right after a morning archive has been confirmed, with no articles waiting if possible. A desktop
+app that is still open would go on summarising with the old prompt and pay for it separately, so Lars
+closes it before the merge. Its next start builds the new code.
 
 **Limits.** Average archive words per document, as measured by the Phase 2 report, rise by at most 10%,
 and total growth including the new sources stays within a third. If step 1 shows more, use fewer or
@@ -887,12 +983,13 @@ decision-log entry.
 
 ## Phase 11: check the summaries and close
 
-**How quality is judged without paid calls by agents.** Lars's normal morning runs produce the
+**How quality is judged without paid calls by agents.** Lars's normal runs, of both kinds, produce the
 summaries. Claude compares two sets of 40 long or multi-story articles, picked at random: one from the
-week before go-live and one from the week after. No source changes in those two weeks.
+last complete archive windows before go-live and one from the first after it, each spanning at least
+seven days. No source changes in that time.
 
 1. A reader sees only the article text and writes down its three most important facts or figures. The
-   reader is not told which week it comes from.
+   reader is not told which period it comes from.
 2. A second reader checks which of those facts are in the saved summary.
 3. Compare: share of facts kept, points cut off, archive words per document, and share of articles
    selected.
@@ -914,6 +1011,8 @@ run and the checks say what improved and what it cost.
 - Techmeme: yardstick first, then a source if it would have added must-see events (2026-12-22).
 - The morning run will build the latest `main` directly, so the plan has no branch-advance steps
   (2026-12-23).
+- The baseline is seven days with any finished run plus two complete morning archives. Desktop sessions
+  count for everything except the archive itself (Phase 2b, 2026-12-23).
 
 ## Settled by Claude (open to challenge)
 
@@ -921,10 +1020,12 @@ run and the checks say what improved and what it cost.
 - **Overlapping sources:** the combination that keeps every gained event stays; between equals, the
   best-performing one.
 - **Small sources** (at most one saved article a day) get one extra two-week period before removal.
-- **The measured weeks** start no earlier than 11 January 2027, after the settling runs.
+- **The measured weeks** start no earlier than 11 January 2027, after the settling runs; 18 January is
+  expected.
 - **The headline word filter** is built only if the trial shows the need.
 - **BusinessKorea is a source; the Federal Register is a yardstick only.**
-- **Skipped days** are decided from the baseline record. If there are any, searches look further back.
+- **Days without any run** are decided from the baseline record. If there are any, searches look further
+  back.
 - **Growth of at most a third** is provisional. It is measured against what the unchanged sources bring in
   the same days. Passing it during the freeze restarts the weeks.
 - **A hard stop at 1,000 searches a month**, and trials stop first. The alternative is to pay a little
@@ -944,6 +1045,12 @@ run and the checks say what improved and what it cost.
 
 ## Risks and unknowns
 
+- **The date of the first morning run with the new code is not known.** It sets the whole calendar.
+- **Few archives.** Two baseline windows and four to seven measured ones are enough to watch growth, but
+  not to compare small differences in archive size.
+- **The desktop app must be closed before a morning run**, because both lock the output folder.
+- **An archive exported from the desktop app is not a morning archive** and is not kept. If one moves the
+  starting point of the next morning archive, that window does not count.
 - **Every merge to `main` goes live.** There is no longer a step between merged and live, so work outside
   this plan can change a baseline or measured day. The freeze rule in Phase 7 covers this.
 - **The cause of the silent searches is not proven.** If splitting does not help, Phase 5 has a second
@@ -978,7 +1085,7 @@ packing old articles (`docs/plans/Draft.ArticlePruning.md`).
 | `docs/Architecture.md` | 1, 2, 3, 3b, 6b, 9, 10 |
 | `docs/CorpusFormat.md`; manifest and its tests in Phase 2 | 1, 2, 9 if needed |
 | `docs/ArchiveExportFormat.md` | 2 |
-| `README.md` | 1, 2, 3, 3b, 6b, 9 |
+| `README.md` | 1, 2, 2b, 3, 3b, 6b, 9 |
 | `docs/ThreatModel.md` | 5, 9 |
 | `docs/PromptContextFiles.md` | 10 |
 | `docs/ApplicationDescription.md` | 9, 10 |
@@ -991,4 +1098,4 @@ Filled in as changes go live. General descriptions only; exact lists stay in the
 
 | Date and time | Phase | What went live | Commit or source-list copy |
 |---|---|---|---|
-| | | | |
+| 2026-12-23 06:47 | 1, 2 | Desktop app only: first session with the source record | `34cb7fc` |
