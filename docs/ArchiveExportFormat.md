@@ -343,7 +343,8 @@ because the date filter cannot prevent a repeat. Naming an article in
 **Do not downgrade.** A pre-Phase-5 build that saves the record drops
 `waiting`, `pending_waiting`, `pending_passed_over` and `confirmed_undated`.
 Waiting articles fetched before the window start are then lost without
-being named. The morning branch must never move back below Phase 5.
+being named. `main`, which the morning run builds, must never move back below
+Phase 5 of docs/plans/Plan.HonestOutcomes.md.
 Do not run a pre-Phase-5 desktop build on the same output folder while
 any article waits.
 
@@ -459,7 +460,7 @@ reason takes precedence.
 | 20 | `cycle_failed` | A run-level failure held back publication. The ordered gate checks `interrupted`, `runtime_state_unreadable`, `result_store_unavailable`, `saved_results_unavailable`, `source_registry_unreadable`, `ai_access_refused`, `ai_unavailable`, `quota_halted`, then `total_failure` of source polls. |
 | 21 | `export_failed` | The new archive was not published. A failed intent save reports `record_not_saved`. |
 | 22 | `locked` | Another host holds the output folder lock. |
-| 23 | `update_failed` | The morning launcher could not prepare the checkout. Reasons include `no_morning_branch`, `morning_not_on_main`, `clone_failed`, `checkout_foreign`, `checkout_dirty`, `checkout_diverged`, and `fast_forward_failed`. |
+| 23 | `update_failed` | The morning launcher refused the Harvester folder. Reasons are `not_on_main`, `uncommitted_code` (documentation does not count), `changed_during_build`, and `checkout_unreadable`. |
 | 24 | `build_failed` | The morning launcher could not build or start the executable. Reasons are `cargo_failed`, `binary_missing`, and `child_start_failed`. |
 | 2 | `usage_error` | The arguments, stored OpenAI key or initial window are unusable. The launcher uses `invalid_arguments` or `invalid_archive_out` for argument refusals. |
 

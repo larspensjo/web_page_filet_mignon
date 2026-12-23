@@ -610,3 +610,8 @@ Context: On quiet days a feed's limit was refilled with old items, which then lo
 Decision: Harvester shall make at most 1,000 accepted Brave requests in a calendar month, and trial searches shall stop at 850. Never let a trial use up the searches the morning brief depends on.
 Context: The 20-hour rule limits each search, not the month, and more searches are being added.
 Consequences: Refines 2026-10-30 "Brave sources are searched at most once per 20 hours"; that entry is not edited.
+
+## 2026-12-23 - The morning run builds the latest commit on main in the Harvester folder
+Decision: The morning run builds and runs the latest commit on local main in the normal Harvester folder. Before building, it stops with a clear message if that folder is not on main or has uncommitted changes outside the documentation (docs/ and the top-level Markdown files); uncommitted documentation never stops it. There is no separate morning copy and no release branch. The morning path still accepts only the archive target. Moving main back below a commit a morning run has used is a data downgrade and needs Lars. This supersedes 2026-11-27 "The morning run builds only the released morning branch".
+Context: Why: the release branch was moved by hand and fell 30 commits behind main, so finished fixes did not reach the morning brief. Approved by Lars 2026-12-23.
+Refs: docs/Architecture.md (launch policy); scripts/lib/HarvesterLaunch.psm1

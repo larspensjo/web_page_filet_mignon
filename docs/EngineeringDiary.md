@@ -3244,3 +3244,9 @@ Type: Implementation
 Context: A feed's per-run limit was filled in feed order, so on quiet days it was refilled with old items that then looked freshly published. The 20-hour rule bounds each search but not the month.
 Change: Feeds got an age limit (7 days by default), newest-first selection and a permanent starting point saved at the first real poll. An age limit alone only delays a new feed's backlog by a day, because everything inside the window is still unseen on the next poll. The Brave search log counts accepted requests per month and stops trials at 850 and all searches at 1,000.
 Refs: docs/plans/Plan.NewsCoverage.md Phase 3, crates/harvester_engine/src/rss_seen_set.rs, crates/harvester_engine/src/brave_search_log.rs
+
+## 2026-12-23 - The morning run builds main in place
+Type: Implementation
+Context: The hand-moved release branch fell 30 commits behind `main`, so finished fixes did not reach the morning brief.
+Change: The morning launcher checks that its own repository is on `main` with no uncommitted code, builds there, repeats the check after the build and runs the result. The separate clone, the release-branch checks and `Advance-MorningBranch.ps1` are gone. Status runs with `--no-renames`, so code moved into `docs/` still counts as a code change.
+Refs: scripts/lib/HarvesterLaunch.psm1, scripts/tests/HarvesterMorningLaunch.Tests.ps1, docs/Architecture.md

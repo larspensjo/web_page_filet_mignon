@@ -16,20 +16,20 @@ The fixed launch policies pass the hidden `--use-stored-keys` flag. With no
 arguments, both launchers build the working tree and run it. The batch launcher's
 only other accepted argument is one absolute `--archive-out` target (space or
 equals form; the drive-colon split that `pwsh -File` makes in the equals form is
-rejoined). That morning route never builds the working tree: it keeps its own
-clone at `C:\Users\larsp\src\harvester-morning` of the local `morning` branch, a
-release branch that only the Orchestrator advances, fast-forward only, to a fully
-checked commit on `main` (`scripts/Advance-MorningBranch.ps1`). The launcher
-refuses with an `update_failed` result line (exit 23) when `morning` is missing,
-is not an ancestor of `main`, or the clone is dirty, ahead, diverged or not left
-at the fetched commit; it never resets, cleans, checks out files, stashes or
-rebases. It builds `cargo build --locked -p harvester_batch --bin harvester_batch`
-in the clone with `CARGO_INCREMENTAL=0` (`build_failed`, exit 24, on failure or a
-failed child start), then runs the clone's binary from the main repository with
+rejoined). That morning route builds and runs the latest commit on local `main` in
+the repository that holds the script. It refuses with an `update_failed` result line
+(exit 23) when the folder is not on `main` or has uncommitted changes, staged,
+unstaged or untracked, outside `docs/` and the top-level Markdown files. It only
+reads Git state and never changes it. It builds
+`cargo build --locked -p harvester_batch --bin harvester_batch` in the repository's
+own `target` (`build_failed`, exit 24, on failure or a failed child start) and
+repeats the folder check. A changed commit, branch or code file gives `update_failed`
+with `changed_during_build`, and nothing runs. Otherwise it runs the binary with
 absolute output, sources, contexts and prompts paths and
 `HARVESTER_MORNING_COMMIT` set to the commit, which the batch reports as the last
 result-line field. The child's exit code passes through and its result line stays
-last; a newer `main` alone changes nothing.
+last. Each refusal also prints one plain sentence prefixed `[morning-archive] `,
+which AI_portfolio shows on screen.
 
 Limits (approved by the Orchestrator, 2026-11-27): the batch launcher forwards only
 `--archive-out`; it never forwards any other argument, `--force-unlock` or a
