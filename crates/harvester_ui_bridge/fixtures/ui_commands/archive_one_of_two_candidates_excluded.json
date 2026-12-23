@@ -1,0 +1,26 @@
+{
+  "ShowArchiveDialog": {
+    "request_id": 1,
+    "article_count": 2,
+    "since_utc": null,
+    "portfolio_start_utc": null,
+    "default_basename": "archive.md",
+    "default_file_exists": true,
+    "export_dir": "output",
+    "pending_pre_triage_count": 0,
+    "token_estimates": {
+      "full_tokens": 84,
+      "summary_tokens": 10,
+      "summary_coverage": 2
+    },
+    "signal_candidate_default": "OnAllSettled",
+    "signal_candidate_count": 1,
+    "signal_candidate_scoring_done": 2,
+    "signal_candidate_scoring_total": 2,
+    "signal_candidate_token_estimates": {
+      "full_tokens": 42,
+      "summary_tokens": 5,
+      "summary_coverage": 1
+    }
+  }
+}

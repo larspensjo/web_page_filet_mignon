@@ -1,0 +1,268 @@
+{
+  "generation": 1,
+  "schema_version": 22,
+  "view": {
+    "add_urls_enabled": true,
+    "ai_unavailable_message": null,
+    "archive_disabled_reason": null,
+    "archive_enabled": true,
+    "archive_export_notice": null,
+    "archive_meter": {
+      "selected_count": 1,
+      "status": "Scored",
+      "target": 150,
+      "token_estimate": 5,
+      "unsettled_count": 0
+    },
+    "archive_partial_coverage": null,
+    "checkpoint_status_message": null,
+    "desktop_job_list": {
+      "hidden_without_fetch_time": 2,
+      "mode": "Last24Hours",
+      "query": "",
+      "rows": [
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": true,
+          "has_summary": true,
+          "is_since_checkpoint": true,
+          "job_id": 1,
+          "link_count": 1,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": "Regional utilities prepare a shared power reserve as demand rises with new storage projects and transmission upgrades scheduled across three provinces",
+          "summary_tokens": 5,
+          "tokens": 42,
+          "triage_annotation": {
+            "category": "news",
+            "priority": 5,
+            "tags": [
+              "energy",
+              "infrastructure",
+              "regional policy",
+              "power reserve",
+              "grid storage",
+              "transmission",
+              "utilities",
+              "demand",
+              "regulation",
+              "investment",
+              "resilience",
+              "planning"
+            ]
+          },
+          "url": "https://review.invalid/regional-power-reserve"
+        }
+      ],
+      "scoped_count": 1,
+      "selected_job": {
+        "bytes": 1024,
+        "fetched_utc": "2023-11-14T22:13:20Z",
+        "filter_status": null,
+        "has_summary": true,
+        "job_id": 1,
+        "links": [
+          {
+            "index": 0,
+            "kind": "Hyperlink",
+            "label": "https://review.invalid/original-report",
+            "url": "https://review.invalid/original-report"
+          }
+        ],
+        "list_visibility": "Visible",
+        "origin": "Direct",
+        "outcome": "Success",
+        "stage": "Done",
+        "summary_title": "Regional utilities prepare a shared power reserve as demand rises with new storage projects and transmission upgrades scheduled across three provinces",
+        "summary_tokens": 5,
+        "tokens": 42,
+        "triage_annotation": {
+          "category": "news",
+          "priority": 5,
+          "tags": [
+            "energy",
+            "infrastructure",
+            "regional policy",
+            "power reserve",
+            "grid storage",
+            "transmission",
+            "utilities",
+            "demand",
+            "regulation",
+            "investment",
+            "resilience",
+            "planning"
+          ]
+        },
+        "url": "https://review.invalid/regional-power-reserve"
+      },
+      "truncated": false,
+      "visible_count": 1
+    },
+    "job_count": 3,
+    "key_status_line": null,
+    "last_paste_stats": null,
+    "llm_quota": {
+      "label": "LLM calls 0 / unlimited",
+      "limit": null,
+      "percent": null,
+      "severity": "Normal",
+      "used": 0
+    },
+    "reprocess_notice": null,
+    "resume_disabled_reason": "There is no unfinished work to process.",
+    "resume_enabled": false,
+    "right_pane": {
+      "summary_markdown": {
+        "byte_len": 123,
+        "content_hash": "b0a65e81b2181dd2e0634d25153da29bb65122b210969fb22e3e30fc0c838092",
+        "key": "SummaryMarkdown"
+      }
+    },
+    "run_completion_notice": {
+      "ai_stopped_message": null,
+      "completed_at_utc": "2023-11-14T22:13:24Z",
+      "deferred_message": null,
+      "new_result_count": 1,
+      "source_failure_message": null
+    },
+    "run_disabled_reason": null,
+    "run_enabled": true,
+    "run_progress": {
+      "activity": [
+        {
+          "outcome": "Succeeded",
+          "seq": 0,
+          "stage": "Triaging",
+          "title": "regional power reserve",
+          "url": "https://review.invalid/regional-power-reserve"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 1,
+          "stage": "Summarizing",
+          "title": "regional power reserve",
+          "url": "https://review.invalid/regional-power-reserve"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 2,
+          "stage": "ScoringSignals",
+          "title": "regional power reserve",
+          "url": "https://review.invalid/regional-power-reserve"
+        }
+      ],
+      "run_active": false,
+      "stages": [
+        {
+          "completed": 0,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "ScanningSources",
+          "started_at_utc": null,
+          "status": "Done",
+          "total": 0,
+          "total_is_final": true
+        },
+        {
+          "completed": 0,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "DownloadingArticles",
+          "started_at_utc": null,
+          "status": "Done",
+          "total": 0,
+          "total_is_final": true
+        },
+        {
+          "completed": 1,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "LoadingArticles",
+          "started_at_utc": "2023-11-14T22:13:24Z",
+          "status": "Done",
+          "total": 1,
+          "total_is_final": true
+        },
+        {
+          "completed": 1,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "Triaging",
+          "started_at_utc": "2023-11-14T22:13:24Z",
+          "status": "Done",
+          "total": 1,
+          "total_is_final": true
+        },
+        {
+          "completed": 1,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "Summarizing",
+          "started_at_utc": "2023-11-14T22:13:24Z",
+          "status": "Done",
+          "total": 1,
+          "total_is_final": true
+        },
+        {
+          "completed": 1,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "ScoringSignals",
+          "started_at_utc": "2023-11-14T22:13:24Z",
+          "status": "Done",
+          "total": 1,
+          "total_is_final": true
+        }
+      ]
+    },
+    "run_state": "Idle",
+    "runtime_state_unavailable_message": null,
+    "signal_candidate_rows": [
+      {
+        "dupes_count": 0,
+        "gist_truncated": "A local outlet reports new details about regional power reserve.",
+        "job_id": 1,
+        "outcome": "Selected",
+        "score": 84,
+        "score_band": "High",
+        "signal_key": "regional-power-reserve",
+        "source_tier": "Tier1",
+        "state_label": "Scored",
+        "themes": [
+          "local-development"
+        ],
+        "url": "https://review.invalid/regional-power-reserve"
+      }
+    ],
+    "stop_finish_button": "Disabled",
+    "unfinished_work": {
+      "Known": {
+        "articles_with_work": 0,
+        "complete": 1,
+        "estimated_calls": 0,
+        "in_progress": 0,
+        "needs_scoring": 0,
+        "needs_summary": 0,
+        "needs_triage": 0,
+        "not_eligible": 0
+      }
+    }
+  },
+  "fatal_message": null
+}

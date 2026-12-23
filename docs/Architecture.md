@@ -484,6 +484,18 @@ state (failures, active or pending with no work). The full table above is unchan
 core, the snapshot and activity-feed delivery are unchanged, and the IPC probe page
 starts expanded so its gate keeps measuring the full table and feed.
 
+The UI review render harness uses reducer-generated snapshot and channel-2 fixtures
+with the real React `App` and a fake Tauri bridge. Vite's separate `render` mode
+writes the harness to `.local/render/site`. The desktop serves only
+`frontend/dist`, which is built from the production entry, so the harness never
+ships in the Tauri bundle. The dependency-free `npm run render` command, run from
+`frontend/`, serves the harness over loopback and drives installed headless Edge
+over CDP to capture 960×720 and 1280×800 screenshots and write `report.json`.
+The harness pins the clock to the fixtures and delivers archive replies after the
+disabled opener has had time to lose focus. It samples enabled controls and
+requires the scenarios' expected contrast states to be present. The driver
+removes the run's isolated profile after Edge shuts down.
+
 `RunProgress` accumulates this run's admitted totals, including items later marked
 reused. Each model stage also carries a `reused` count for this run's items settled
 without a model request at admission; it is always less than or equal to completed. An item

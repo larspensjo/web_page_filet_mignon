@@ -2,5 +2,5 @@
 	"$schema": "https://biomejs.dev/schemas/2.5.13/schema.json",
 	"formatter": { "enabled": true },
 	"linter": { "enabled": true },
-	"files": { "includes": ["src/**", "*.json", "*.ts"] }
+	"files": { "includes": ["src/**", "scripts/**", "*.json", "*.ts"] }
 }

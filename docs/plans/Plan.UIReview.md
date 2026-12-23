@@ -1,7 +1,8 @@
 # Plan: act on the desktop UI review (docs/UIReview.md)
 
-**Status: revision 2, draft for review (2026-12-22). No phase started.** Written from `main` at
-`34cb7fc`. Revision 1 was written at `900d737`; three Plan.NewsCoverage commits came in between
+**Status: revision 3 (2026-12-23). Phase 0 done.**
+Revision 2 was written from `main` at `34cb7fc`. Revision 1 was written at `900d737`; three
+Plan.NewsCoverage commits came in between
 (its planning documents; a private per-source link record, with a new activity-record effect in
 core; kept morning archives with a report script). They do not touch `frontend/` or the desktop
 view model. In core they add to `effect.rs`, `lib.rs`, `update/pipeline_run.rs`,
@@ -237,7 +238,7 @@ so a focused Run button barely changes. Box-shadow rings disappear in forced-col
 borders are Border Default on Surface (1.26:1). Dialog inputs sit on Surface Raised (the dialog,
 `chrome.css:155-162`) with a Base Dark fill (`:219-223`); the search box sits on Surface with a
 Base Dark fill (`workspace.css:18-19`, `:421`). Revision 1's draft input border `#6b6a64` reached
-3.08:1 on Surface but only 2.43:1 on Surface Raised, so it would have failed in both dialogs;
+3.08:1 on Surface but only 2.44:1 on Surface Raised, so it would have failed in both dialogs;
 CT1 replaces it.
 
 The identity SVGs use only `#1e1e1c`, `#b0aea5`, `#faf9f5` and `#c96442`
@@ -285,16 +286,9 @@ hexes.
 
 ### Tests, counts and tooling
 
-- Rust: 1,955 passed, 0 failed, 1 ignored without the seven timing tests at `900d737`
-  (Plan.ExclusionsAndUrlCase verification note). Plan.NewsCoverage Phases 1 and 2 added Rust tests
-  since (source log, activity record, archive history) and recorded no workspace count, so the
-  baseline at `34cb7fc` is not known to this plan. Claude records it as **R0** with the full
-  workspace run (without the seven) before Phase 0 starts.
-- Frontend: 146 `it`/`test` declarations in 8 files, 12 of them parameterized with `.each` over 54
-  rows in all (the `reviewFixtures` table alone has 16), and no `skip`, `only` or `todo`. Expected
-  vitest run count: 146 − 12 + 54 = **188** (the NewsCoverage commits did not change `frontend/`).
-  This plan could not run vitest (no shell); Claude confirms the count with `npm run check` before
-  Phase 0 starts, and if it differs, the observed number becomes F0.
+- Rust baseline **R0** at `73bfcaa` was 1,994 passed, 0 failed, 1 ignored in the workspace
+  run without the seven timing tests.
+- Frontend baseline **F0** at `73bfcaa` was 195 passed with `npm run check`.
 - Snapshot and channel-2 fixtures are reducer-generated (`crates/harvester_ui_bridge/src/fixtures.rs`;
   DecisionLog 2026-09-11) and checked by `checked_in_snapshot_fixtures_match_core_projection` and
   `checked_in_ui_command_fixtures_match_core_effects` (`fixtures.rs:1092-1129`). The frontend
@@ -322,7 +316,9 @@ hexes.
   excluded row; a selected article with a 150-character title, 12 tags, a summary, tokens, a fetch
   date and a candidate; an active run with every stage (at least one still pending, so muted stage
   rows render) and a full activity feed (50 entries) and a key-status line, with an article
-  selected; a run sequence from one reducer state (run 1 active, then idle, then run 2 active, each
+  selected; an expanded run with exactly two activity entries; an excluded selection with an
+  extracted link and the dialog closed; a run notice with an enabled Dismiss button; a run
+  sequence from one reducer state (run 1 active, then idle, then run 2 active, each
   a separate fixture); the combined workspace scenario (the active run with the full feed, a
   time-scoped list with at least 401 jobs in scope so the list is truncated at 400 rows, recorded
   downloads without a fetch date so the undated note shows, and the 150-character title selected);
@@ -338,15 +334,17 @@ hexes.
   strictly increasing generation counter, never the fixture's own generation. It answers
   `fetch_body` with the `content_hash` of the body reference that carries the requested key in the
   snapshot currently served, so the reader shows the summary, not its "changed" message.
-  A scenario may be a replay sequence: an ordered list of fixtures, each with a DOM expectation
-  that proves the step rendered.
+  The page pins the clock shortly after the reducer fixture time and gives the disabled Archive
+  opener two animation frames before the channel-2 reply. A scenario may be a replay sequence,
+  an ordered list of fixtures, each with a DOM expectation that proves the step rendered.
 - **VH3** A dependency-free Node script (`frontend/scripts/render-ui.mjs`, `npm run render`) that
   builds the harness, serves it on `127.0.0.1` with `node:http`, starts the installed Edge headless
   with its own profile under `.local/render/edge-profile/` and background networking off, drives it
   over CDP with the built-in `WebSocket`, takes screenshots at 960×720 and 1280×800 CSS pixels
   (device scale 1), runs named check groups in the page, writes `report.json` and the PNGs to the
-  chosen folder under `.local/render/`, stops only the Edge process it started, and exits non-zero
-  when an enforced check fails. The browser path is found in the standard locations or
+  chosen folder under `.local/render/`, stops only the Edge process it started, removes its run
+  profile after shutdown, and exits non-zero when an enforced group fails or has no record.
+  A check with no findings fails its group record. The browser path is found in the standard locations or
   `HARVESTER_RENDER_BROWSER`. It never downloads a browser and never installs anything.
 - **VH4** Check groups, each named for the behaviour and marked enforced or report-only in one table
   in the script: run area keeps the workspace visible; reader metadata wraps between items; scope
@@ -460,7 +458,7 @@ hexes.
   12.4:1, Text Secondary 5.89:1), `--priority-top-fill: #5a372a` (Text Primary 9.9:1),
   `--border-control: #807f79` (3.29:1 on Surface Raised, where the dialog inputs sit; 4.16:1 on
   Surface, where the search box sits; 4.59:1 against the inputs' Base Dark fill). Revision 1's
-  `#6b6a64` failed on Surface Raised (2.43:1). `--ring-focus` changes value to `#e08a6c` and the
+  `#6b6a64` failed on Surface Raised (2.44:1). `--ring-focus` changes value to `#e08a6c` and the
   ring becomes a 2 px outline (3:1 or more on every surface it meets, and it survives forced
   colours). No accent, surface or identity hex changes.
 - **CT2** Usage rules: primary fills use Text on Accent; links and accent-coloured text use Accent
@@ -797,11 +795,12 @@ tests cover the component logic, the harness's dialog-focus group covers the bro
 
 ## Phases
 
-All Rust commands run from `C:\Users\larsp\src\web_page_filet_mignon`; all `npm` commands from
-`C:\Users\larsp\src\web_page_filet_mignon\frontend`. Codex works offline without git writes and
-without a GUI: Claude pre-warms the cargo cache and confirms `frontend/node_modules` is present,
-and Codex prompts never contain git commands, launcher commands, `--use-stored-keys`, Edge or the
-IPC probe.
+Lars decided on 2026-12-23 that UI phases use the `plan/ui-review` branch in
+`C:\Users\larsp\src\harvester-ui-wt`. Run Rust commands from that worktree and `npm` commands from
+its `frontend/` directory. The regular repository stays on `main` for the morning brief, which
+builds there and requires a clean code tree. Codex works offline, reads git state, and leaves
+changes uncommitted. Claude pre-warms the cargo cache, confirms `frontend/node_modules` is present,
+and handles Edge and any authorized IPC probe outside Codex's sandbox.
 
 **Rust checks** (phases that change Rust): `cargo build` (while a plain batch holds the executable:
 `cargo build --workspace --exclude harvester_batch`), the named tests, `cargo clippy --all-targets
@@ -826,10 +825,8 @@ the machine has been quiet for a minute (ask the Orchestrator for the window).
 1280×800 to Lars with `report.json`'s enforced and report-only results, and waits for his by-eye
 verdict before the commit.
 
-**Counts.** Rust baseline R0: recorded by Claude with the full workspace run without the seven at
-`34cb7fc` before Phase 0 (1,955 passed, 0 failed, 1 ignored at `900d737`, plus the NewsCoverage
-tests since). Frontend baseline F0: expected 188 passed (computed from the test files, unchanged
-since `900d737`), confirmed by Claude with `npm run check` before Phase 0. Each phase ends at no
+**Counts.** Before Phase 0, Claude recorded R0 (1,994 passed, 0 failed, 1 ignored without the
+seven timing tests) and F0 (195 passed with `npm run check`) at `73bfcaa`. Each phase ends at no
 less than the previous phase's final count plus its new tests, in both suites. A test is rewritten in place,
 never deleted, unless the behaviour it pins is removed by this plan; every removed or renamed test
 is listed in the phase's verification note and audited.
@@ -858,7 +855,7 @@ Tests:
   names.
 - `contrast ratio reproduces the review` (vitest): `#faf9f5`/`#c96442` 3.70, `#141413`/`#c96442`
   4.73, `#c96442`/`#30302e` 3.39, `#87867f`/`#3d3d3a` 2.98, `#b53333`/`#3d3d3a` 1.81,
-  `#5e5d59`/`#141413` 2.80, and the two found since: `#6b6a64`/`#30302e` 2.43, `#5e5d59`/`#1e1e1c`
+  `#5e5d59`/`#141413` 2.80, and the two found since: `#6b6a64`/`#30302e` 2.44, `#5e5d59`/`#1e1e1c`
   2.53 (two decimals).
 - `fake bridge serves the chosen scenario and records intents` (vitest).
 - `fake bridge stamps strictly increasing generations` (vitest): a replay of three fixtures that
@@ -874,8 +871,10 @@ Tests:
 Checks: Rust checks (bridge only; no view-building change), frontend checks. Claude outside the
 sandbox: the first render run into `.local\render\baseline` (Node 26.15.0 is installed, so no
 version gate is needed). Claude compares the baseline with
-`docs/visual_design/UIReview-960x720.png` and the review's measurements (68 px of pane left with
-two entries, none with twelve); the report-only groups should reproduce the review's failures.
+`docs/visual_design/UIReview-960x720.png` and the review's visible pane measurements, excluding
+workspace padding (about 68 px with two entries at 960×720, 0 px with a full feed at 960×720,
+96 px with a full feed at 1280×800). The report-only groups should reproduce the review's
+failures, including archive focus return in all three archive scenarios at both sizes.
 
 Timing tests: not needed (no view-building change). IPC probe: no (schema unchanged). By-eye
 verdict: not needed; Lars may look at the baseline.
@@ -1194,8 +1193,9 @@ that the background cannot be reached. A screen-reader pass is optional.
   display and GUI lock).
 - Every phase from 1 on: one render run per verdict round (Edge headless, about a minute, offline,
   its own profile under `.local/render/`).
-- No network, API keys, launchers, live model or GPU. No machine-wide install. Nothing touches
-  `C:\Users\larsp\src\harvester-morning`.
+- No network, API keys, launchers, live model or GPU. No machine-wide install. The morning run
+  builds `main` in the regular repository at `C:\Users\larsp\src\web_page_filet_mignon`. UI phase
+  work stays in the worktree.
 
 ## Unknowns (stated, not resolved here)
 
@@ -1206,7 +1206,6 @@ that the background cannot be reached. A screen-reader pass is optional.
   tests decide, with a reducer-maintained count as the fallback.
 - The final `--workspace-min-height`: 22rem is a starting draft; Phase 2 measures it from the
   combined workspace scenario and Phase 4 may raise it.
-- The Rust baseline R0 at `34cb7fc`, recorded before Phase 0.
 - The wait/content split shown on the desktop does not reach articles that waited or failed in a
   morning run (SS6).
 
@@ -1278,3 +1277,4 @@ exact text of each Decision Log entry remain Lars's.
 
   Folded in Claude's settlement of the four open questions and Node 26.15.0. Open Questions is now
   empty.
+- **Revision 3 (2026-12-23):** applied the Phase 0 review findings, recorded R0 and F0 at `73bfcaa`, and documented Lars's worktree decision and the current morning build location.

@@ -3258,3 +3258,10 @@ Type: Implementation
 Context: The hand-moved release branch fell 30 commits behind `main`, so finished fixes did not reach the morning brief.
 Change: The morning launcher checks that its own repository is on `main` with no uncommitted code, builds there, repeats the check after the build and runs the result. The separate clone, the release-branch checks and `Advance-MorningBranch.ps1` are gone. Status runs with `--no-renames`, so code moved into `docs/` still counts as a code change.
 Refs: scripts/lib/HarvesterLaunch.psm1, scripts/tests/HarvesterMorningLaunch.Tests.ps1, docs/Architecture.md
+
+## 2026-12-23 - UI review render harness
+Type: Implementation
+Context: The desktop review needs repeatable screenshots and browser checks at both window sizes before any UI fixes.
+Change: Reducer-generated scenarios cover score states, long metadata, expanded runs with short and full feeds, replay, corpus counts and archive defaults. A separate Vite entry renders the real app against a fake Tauri bridge and a fixed clock. A dependency-free Node driver uses CDP in installed headless Edge, with report-only layout, contrast and focus checks. It removes its isolated profile after shutdown.
+Lessons Learned: The body response needs the current content hash, and a clickable summary link needs a recorded job link. An archive reply delivered before the browser renders can mask lost opener focus. A check must confirm it reached the state it measures, such as a list that actually scrolled or an enabled control that the dialog prevents from taking focus.
+Refs: crates/harvester_ui_bridge/src/fixtures.rs, frontend/src/render/, frontend/scripts/render-ui.mjs, docs/plans/Plan.UIReview.md

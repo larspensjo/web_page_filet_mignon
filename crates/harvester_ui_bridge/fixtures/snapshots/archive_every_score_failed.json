@@ -1,0 +1,274 @@
+{
+  "generation": 1,
+  "schema_version": 22,
+  "view": {
+    "add_urls_enabled": true,
+    "ai_unavailable_message": null,
+    "archive_disabled_reason": null,
+    "archive_enabled": true,
+    "archive_export_notice": null,
+    "archive_meter": {
+      "selected_count": 0,
+      "status": "NotScoredYet",
+      "target": 150,
+      "token_estimate": 0,
+      "unsettled_count": 1
+    },
+    "archive_partial_coverage": null,
+    "checkpoint_status_message": null,
+    "desktop_job_list": {
+      "hidden_without_fetch_time": 2,
+      "mode": "Last24Hours",
+      "query": "",
+      "rows": [
+        {
+          "bytes": 1024,
+          "fetched_utc": "2023-11-14T22:13:20Z",
+          "filter_status": null,
+          "has_analysis": true,
+          "has_summary": true,
+          "is_since_checkpoint": true,
+          "job_id": 1,
+          "link_count": 1,
+          "origin": "Direct",
+          "outcome": "Success",
+          "stage": "Done",
+          "summary_title": "content scoring failure",
+          "summary_tokens": 5,
+          "tokens": 42,
+          "triage_annotation": {
+            "category": "news",
+            "priority": 5,
+            "tags": [
+              "energy",
+              "infrastructure",
+              "regional policy",
+              "power reserve",
+              "grid storage",
+              "transmission",
+              "utilities",
+              "demand",
+              "regulation",
+              "investment",
+              "resilience",
+              "planning"
+            ]
+          },
+          "url": "https://review.invalid/content-scoring-failure"
+        }
+      ],
+      "scoped_count": 1,
+      "selected_job": {
+        "bytes": 1024,
+        "fetched_utc": "2023-11-14T22:13:20Z",
+        "filter_status": null,
+        "has_summary": true,
+        "job_id": 1,
+        "links": [
+          {
+            "index": 0,
+            "kind": "Hyperlink",
+            "label": "https://review.invalid/original-report",
+            "url": "https://review.invalid/original-report"
+          }
+        ],
+        "list_visibility": "Visible",
+        "origin": "Direct",
+        "outcome": "Success",
+        "stage": "Done",
+        "summary_title": "content scoring failure",
+        "summary_tokens": 5,
+        "tokens": 42,
+        "triage_annotation": {
+          "category": "news",
+          "priority": 5,
+          "tags": [
+            "energy",
+            "infrastructure",
+            "regional policy",
+            "power reserve",
+            "grid storage",
+            "transmission",
+            "utilities",
+            "demand",
+            "regulation",
+            "investment",
+            "resilience",
+            "planning"
+          ]
+        },
+        "url": "https://review.invalid/content-scoring-failure"
+      },
+      "truncated": false,
+      "visible_count": 1
+    },
+    "job_count": 3,
+    "key_status_line": null,
+    "last_paste_stats": null,
+    "llm_quota": {
+      "label": "LLM calls 0 / unlimited",
+      "limit": null,
+      "percent": null,
+      "severity": "Normal",
+      "used": 0
+    },
+    "reprocess_notice": null,
+    "resume_disabled_reason": null,
+    "resume_enabled": true,
+    "right_pane": {
+      "summary_markdown": {
+        "byte_len": 124,
+        "content_hash": "a0f68abe0951321e11f20b543343c5aad3870cdba82c2aa492212badc7254baa",
+        "key": "SummaryMarkdown"
+      }
+    },
+    "run_completion_notice": {
+      "ai_stopped_message": null,
+      "completed_at_utc": "2023-11-14T22:13:24Z",
+      "deferred_message": null,
+      "new_result_count": 0,
+      "source_failure_message": null
+    },
+    "run_disabled_reason": null,
+    "run_enabled": true,
+    "run_progress": {
+      "activity": [
+        {
+          "outcome": "Succeeded",
+          "seq": 0,
+          "stage": "Triaging",
+          "title": "content scoring failure",
+          "url": "https://review.invalid/content-scoring-failure"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 1,
+          "stage": "Summarizing",
+          "title": "content scoring failure",
+          "url": "https://review.invalid/content-scoring-failure"
+        },
+        {
+          "outcome": {
+            "Failed": {
+              "reason": "validation: Scoring response omitted the evidence"
+            }
+          },
+          "seq": 2,
+          "stage": "ScoringSignals",
+          "title": "content scoring failure",
+          "url": "https://review.invalid/content-scoring-failure"
+        }
+      ],
+      "run_active": false,
+      "stages": [
+        {
+          "completed": 0,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "ScanningSources",
+          "started_at_utc": null,
+          "status": "Done",
+          "total": 0,
+          "total_is_final": true
+        },
+        {
+          "completed": 0,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "DownloadingArticles",
+          "started_at_utc": null,
+          "status": "Done",
+          "total": 0,
+          "total_is_final": true
+        },
+        {
+          "completed": 1,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "LoadingArticles",
+          "started_at_utc": "2023-11-14T22:13:24Z",
+          "status": "Done",
+          "total": 1,
+          "total_is_final": true
+        },
+        {
+          "completed": 1,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "Triaging",
+          "started_at_utc": "2023-11-14T22:13:24Z",
+          "status": "Done",
+          "total": 1,
+          "total_is_final": true
+        },
+        {
+          "completed": 1,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "Summarizing",
+          "started_at_utc": "2023-11-14T22:13:24Z",
+          "status": "Done",
+          "total": 1,
+          "total_is_final": true
+        },
+        {
+          "completed": 0,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 1,
+          "reused": 0,
+          "stage": "ScoringSignals",
+          "started_at_utc": "2023-11-14T22:13:24Z",
+          "status": "Failed",
+          "total": 1,
+          "total_is_final": true
+        }
+      ]
+    },
+    "run_state": "Idle",
+    "runtime_state_unavailable_message": null,
+    "signal_candidate_rows": [
+      {
+        "dupes_count": 0,
+        "gist_truncated": "",
+        "job_id": 1,
+        "outcome": null,
+        "score": 0,
+        "score_band": "Low",
+        "signal_key": "",
+        "source_tier": "Tier3",
+        "state_label": {
+          "Failed": {
+            "reason": "validation: Scoring response omitted the evidence"
+          }
+        },
+        "themes": [],
+        "url": "https://review.invalid/content-scoring-failure"
+      }
+    ],
+    "stop_finish_button": "Disabled",
+    "unfinished_work": {
+      "Known": {
+        "articles_with_work": 1,
+        "complete": 0,
+        "estimated_calls": 1,
+        "in_progress": 0,
+        "needs_scoring": 1,
+        "needs_summary": 0,
+        "needs_triage": 0,
+        "not_eligible": 0
+      }
+    }
+  },
+  "fatal_message": null
+}
