@@ -234,7 +234,12 @@ The Harvester tools operate on an `output/` directory containing harvested artic
 - `.archive_history/`, a copy of every published morning archive
 
 To see what each source contributed and how much the archive grew, run the
-read-only report. Its help text describes the classes file.
+read-only report. Finished desktop sessions, plain batches and morning runs
+can all cover a Swedish calendar day. Saved growth uses covered days. Archive
+growth needs complete morning windows with stable sources, at least two
+different starts and at least seven calendar days of combined coverage. When
+eligible windows share a start, growth uses the one with the latest end. The
+help text describes the classes file.
 
 ```powershell
 .\scripts\Show-SourceReport.ps1 -OutputDirectory output -From 2027-01-11 -To 2027-01-24 -Classes <file>

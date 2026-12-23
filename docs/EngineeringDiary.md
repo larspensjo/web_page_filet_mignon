@@ -3258,3 +3258,10 @@ Type: Implementation
 Context: The hand-moved release branch fell 30 commits behind `main`, so finished fixes did not reach the morning brief.
 Change: The morning launcher checks that its own repository is on `main` with no uncommitted code, builds there, repeats the check after the build and runs the result. The separate clone, the release-branch checks and `Advance-MorningBranch.ps1` are gone. Status runs with `--no-renames`, so code moved into `docs/` still counts as a code change.
 Refs: scripts/lib/HarvesterLaunch.psm1, scripts/tests/HarvesterMorningLaunch.Tests.ps1, docs/Architecture.md
+
+## 2026-12-23 - Source report covers desktop sessions and plain batches
+Type: Implementation
+Context: Counting only mornings delayed the coverage baseline even when Harvester ran on other days.
+Change: The read-only report counts finished runs from every host and checks skipped searches against recorded readable answers. Saved growth uses covered days and reports how many saves fall outside them. Archive growth uses complete morning windows with stable non-trial sources and distinct starts. A missing kept copy leaves saved figures available.
+Lessons Learned: Crediting an article only to its first archive undercounts growth when that archive is left out. Count articles across the chosen windows and exclude repeats from archives that ended before or at the window start.
+Refs: docs/plans/Plan.NewsCoverage.md Phase 2b, scripts/Show-SourceReport.ps1, scripts/tests/Show-SourceReport.Tests.ps1

@@ -380,7 +380,7 @@ reads.
 - **Searches:** requests Brave accepted and answers that could be read, separately, trials included,
   with the month's total.
 
-**How days are counted.** Replaced by Phase 2b. The script as built counts only days with a morning run.
+**How days are counted.** See Phase 2b.
 
 **Tests**
 
@@ -425,7 +425,10 @@ three weeks. Two of three days would be shown as skipped although Harvester ran.
 - An **archive window** runs from the start to the end of one kept archive. It is **complete** if the copy
   exists, no day in it is `unknown`, and every article in the archive that was fetched in the window has a
   recorded origin. A morning run on older code therefore makes its window incomplete.
-- An article counts once, in the first archive that contains it.
+- An article counts once: for days and sources in the first archive that contains it, and for growth once
+  over the windows that are compared.
+- An archive made again from the same starting point, because AI_portfolio had not processed the first
+  one, replaces it. The two count as one window.
 - **Growth in saved articles** is taken over the last seven covered days.
 - **Growth in the archive** is taken over the latest complete windows that together span at least seven
   days, usually two or three. What new sources added is divided by what unchanged sources brought in the
