@@ -109,8 +109,8 @@ unrounded values, and the browser check measures composited colors in the render
 | `--text-primary` | `--accent-warning` | 4.5 | 5.72:1 | Stop button and failed pills, including selected rows |
 | `--text-secondary` | `--base-dark` | 4.5 | 8.29:1 | Header secondary and ghost actions, quota attention label |
 | `--text-secondary` | `--surface` | 4.5 | 7.51:1 | Disclosure, Resume, Dismiss, inactive scope, Clear, stage and activity text, unselected row labels |
-| `--text-secondary` | `--surface-raised` | 4.5 | 5.95:1 | Hovered or pressed Archive and disclosure, dialog facts and notes, dialog labels and ghost actions, reader text, visibility, empty state, markers and exclusion toggle |
-| `--text-secondary` | `--surface-overlay` | 4.5 | 4.90:1 | Hovered or pressed ghost actions, Resume and exclusion toggle, hovered or pressed row labels and dates, neutral pills, Opening… and Stopping… |
+| `--text-secondary` | `--surface-raised` | 4.5 | 5.95:1 | Hovered or pressed Archive and disclosure, dialog facts and notes, dialog labels and ghost actions, reader text, date, token count, visibility, empty state, markers, exclusion and tag buttons |
+| `--text-secondary` | `--surface-overlay` | 4.5 | 4.90:1 | Hovered or pressed ghost actions, Resume, exclusion and tag buttons, hovered or pressed row labels and dates, neutral pills, Opening… and Stopping… |
 | `--text-tertiary` | `--base-dark` | 4.5 | 5.04:1 | Key and checkpoint status, meter labels and detail, input placeholders |
 | `--text-tertiary` | `--surface` | 4.5 | 4.57:1 | Run state, list hints, empty list, stage and activity metadata, normal row dates, reprocess notices |
 | `--text-success` | `--base-dark` | 4.5 | 10.07:1 | Completed archive notice |
@@ -324,7 +324,7 @@ Links should feel clearly interactive without introducing a second accent system
 
 | State | Color | Decoration | Notes |
 |-------|-------|------------|-------|
-| Default, standalone and metadata | Accent Text | none | Source link beside the headline |
+| Default, standalone and metadata | Accent Text | none | Source link below the headline |
 | Default, in summary prose | Accent Text | solid underline | Identifies the action independently of color |
 | Hover | Accent Text Hover | underline | Keep the layout steady |
 | Focus | Accent Text Hover | underline + focus ring | Ring Focus for keyboard focus |
@@ -371,6 +371,11 @@ Recommended row structure:
   name what core confirms, such as “downloaded” for recorded successful downloads. Both time-based
   lists show the same count of recorded downloads without a fetch date when their time reference is
   known, regardless of search. Results omits the undated note.
+- The heading, count, scope buttons, search and list hints stay above the scrolling rows.
+  At 960 px the three scope buttons share one row. A new scope or search starts the list at the
+  top. Selection keeps its scroll position, and rows added or removed above by ordinary updates
+  leave the visible rows in place through the browser's scroll anchoring. Keyboard focus brings the
+  entire row into view and the inset outline stays within the row.
 - In Results, scored rows show the score, band and tier, including a real score of zero. An
   excluded result has a neutral “Left out” pill. Unscored rows show “Scoring…”, “Not scored yet –
   retries next run” when eligible, “Not scored” otherwise, or “Scoring failed”. The content failure
@@ -407,6 +412,15 @@ neutral “Put back” button. Associate the visible lifetime explanation with �
 articles, show the scoring state in the reader, including the last reason for waiting or failure.
 Use “Not scored yet – retries next run” when eligible for another run and “Not scored” otherwise,
 in the list and reader.
+
+The headline uses the full reader width. The next row shows the source link, fetched date and
+token count. Dates and token counts wrap as whole items. A source that is wider than the reader
+can wrap within its text, as can an unbroken headline, category or tag. The action row below
+holds the retry marker, the exclusion control and its explanation when applicable.
+
+The annotation band shows priority, category and up to three tags. The “+N more” button reveals
+the rest and becomes “Show fewer”, keeping keyboard focus on the button. Selecting another
+article restores the compact band and scrolls the reader to the top.
 
 ## Status Indicators and Progress
 
@@ -452,11 +466,16 @@ Use a consistent spacing rhythm based on 4px increments.
 Dense interfaces still need breathing room at panel edges. Increase spacing around controls before increasing border strength.
 
 When Run details are expanded, `--workspace-min-height` reserves space for the
-article panes. At 960 × 720 the combined workspace fixture includes the scope controls,
-search, both list notes and a two-line first row. The budget through that row is 318 px,
-measured in headless Edge. The reserve is `22rem` (352 px at the default root font size).
+article panes. At 960 × 720 the combined workspace fixture includes the fixed heading, scope
+controls, search, both list notes and a full row inside the scroll region. The budget through
+that row is 273 px, and 309 px in Results with long themes, measured in headless Edge. The
+reserve is `22rem` (352 px at the default root font size).
 Expanded Run details use at least 6rem (96 px). At 960 × 720 the region measured 144 px,
 or 111 px with the page header on three lines. Below 960 × 720 the page may scroll.
+
+Windows under 720 px high keep the same reserve with details collapsed. At 50rem wide or less the
+panes stack in one column: the list gets at least 20rem, the reader at least 18rem, expanded Run
+details at most 12rem, and the page scrolls.
 
 The expanded region, including notices, is capped by `--run-details-max-height` at 31rem
 (496 px). The previous expanded height was about 497 px when the feed was full.

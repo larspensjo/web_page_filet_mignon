@@ -58,13 +58,13 @@ export const contrastPairs: readonly Pair[] = [
 		"--text-secondary",
 		"--surface-raised",
 		4.5,
-		"Hovered or pressed Archive and disclosure, dialog facts and notes, dialog labels and ghost actions, reader text, visibility, empty state, markers and exclusion toggle",
+		"Hovered or pressed Archive and disclosure, dialog facts and notes, dialog labels and ghost actions, reader text, date, token count, visibility, empty state, markers, exclusion and tag buttons",
 	],
 	[
 		"--text-secondary",
 		"--surface-overlay",
 		4.5,
-		"Hovered or pressed ghost actions, Resume and exclusion toggle, hovered or pressed row labels and dates, neutral pills, Opening… and Stopping…",
+		"Hovered or pressed ghost actions, Resume, exclusion and tag buttons, hovered or pressed row labels and dates, neutral pills, Opening… and Stopping…",
 	],
 	[
 		"--text-tertiary",

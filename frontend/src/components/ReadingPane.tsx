@@ -1,3 +1,4 @@
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { type BodyState, useBody } from "../ipc/body";
@@ -109,19 +110,47 @@ function MarkdownBody({
 }
 
 function AnnotationBand({ selected }: { selected: SelectedJobView }) {
+	const extraTagsId = useId();
+	const [expanded, setExpanded] = useState(false);
 	const annotation = selected.triage_annotation;
 	if (!annotation) return null;
+	const extraTags = annotation.tags.slice(3);
 	return (
 		<div className="annotation-band">
 			<span className={`priority-badge ${priorityClass(annotation.priority)}`}>
 				P{annotation.priority}
 			</span>
 			<span className="category-label">{annotation.category}</span>
-			{annotation.tags.map((tag) => (
+			{annotation.tags.slice(0, 3).map((tag) => (
 				<span className="pill" key={tag}>
 					{tag}
 				</span>
 			))}
+			{extraTags.length > 0 && (
+				<>
+					<span
+						className="annotation-extra"
+						id={extraTagsId}
+						hidden={!expanded}
+					>
+						{expanded &&
+							extraTags.map((tag) => (
+								<span className="pill" key={tag}>
+									{tag}
+								</span>
+							))}
+					</span>
+					<button
+						className="ghost-button tag-toggle"
+						type="button"
+						aria-expanded={expanded}
+						aria-controls={extraTagsId}
+						onClick={() => setExpanded(!expanded)}
+					>
+						{expanded ? "Show fewer" : `+${extraTags.length} more`}
+					</button>
+				</>
+			)}
 		</div>
 	);
 }
@@ -149,6 +178,13 @@ function ExclusionToggle({
 			>
 				{excluded ? "Put back" : "Leave out of next brief"}
 			</button>
+			{excluded && (
+				<p className="selection-visibility" id="exclusion-note">
+					Lasts until the checkpoint moves: when a morning archive is published,
+					a desktop export moves it, or you change it by hand. A related story
+					can still be picked instead.
+				</p>
+			)}
 		</>
 	);
 }
@@ -170,6 +206,12 @@ export function ReadingPane({
 	onToggleExclusion,
 }: ReadingPaneProps) {
 	const summaryBody = useBody(summary);
+	const paneRef = useRef<HTMLElement>(null);
+	const jobId = selected?.job_id;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: A newly selected article starts at the top.
+	useLayoutEffect(() => {
+		if (paneRef.current) paneRef.current.scrollTop = 0;
+	}, [jobId]);
 	if (!selected)
 		return (
 			<section className="reading-pane" aria-label="Reading pane">
@@ -180,11 +222,19 @@ export function ReadingPane({
 	const sourceDomain = domain(selected.url);
 	const retryMarker = retryOutcomeMarker(selected.outcome);
 	const scoreStatus = scoringStatus(candidate);
+	const exclusion =
+		candidate?.state_label === "Scored" && candidate.signal_key
+			? candidate
+			: null;
 	return (
-		<section className="reading-pane" aria-labelledby="reading-title">
+		<section
+			className="reading-pane"
+			aria-labelledby="reading-title"
+			ref={paneRef}
+		>
 			<header className="document-header">
-				<div>
-					<h2 id="reading-title">{jobTitle(selected)}</h2>
+				<h2 id="reading-title">{jobTitle(selected)}</h2>
+				<div className="document-meta">
 					<button
 						className="source-link"
 						type="button"
@@ -195,39 +245,37 @@ export function ReadingPane({
 					>
 						{sourceDomain}
 					</button>
-					{selected.list_visibility !== "Visible" && (
-						<p className="selection-visibility">
-							{visibilityExplanation(selected.list_visibility)}
-						</p>
-					)}
-				</div>
-				<div className="document-meta">
-					{retryMarker && <span className="retry-marker">{retryMarker}</span>}
-					{candidate?.state_label === "Scored" && candidate.signal_key && (
-						<ExclusionToggle
-							candidate={candidate}
-							onToggle={onToggleExclusion}
-						/>
+					{selected.fetched_utc && (
+						<time
+							className="document-meta-item"
+							dateTime={selected.fetched_utc}
+						>
+							{formatLocalDateTime(selected.fetched_utc)}
+						</time>
 					)}
 					{selected.tokens !== null && (
-						<span className="pill">{selected.tokens} tokens</span>
-					)}
-					{selected.fetched_utc && (
-						<span className="pill">
-							{formatLocalDateTime(selected.fetched_utc)}
-						</span>
+						<span className="document-meta-item">{selected.tokens} tokens</span>
 					)}
 				</div>
+				{(retryMarker || exclusion) && (
+					<div className="document-actions">
+						{retryMarker && <span className="retry-marker">{retryMarker}</span>}
+						{exclusion && (
+							<ExclusionToggle
+								candidate={exclusion}
+								onToggle={onToggleExclusion}
+							/>
+						)}
+					</div>
+				)}
+				{selected.list_visibility !== "Visible" && (
+					<p className="selection-visibility">
+						{visibilityExplanation(selected.list_visibility)}
+					</p>
+				)}
 			</header>
-			{candidate?.outcome === "Excluded" && (
-				<p className="selection-visibility" id="exclusion-note">
-					Lasts until the checkpoint moves: when a morning archive is published,
-					a desktop export moves it, or you change it by hand. A related story
-					can still be picked instead.
-				</p>
-			)}
 			{scoreStatus && <p className="selection-visibility">{scoreStatus}</p>}
-			<AnnotationBand selected={selected} />
+			<AnnotationBand key={selected.job_id} selected={selected} />
 			<div className="reading-body">
 				<BodyContent
 					selected={selected}

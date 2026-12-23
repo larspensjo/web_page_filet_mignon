@@ -179,51 +179,16 @@ it("checks a forced-colors selection edge with one row and requires Highlight", 
 	);
 });
 
-it("checks Run comparison hover and focus independently for both options", () => {
-	document.body.innerHTML = `
-		<div class="run-comparison">
-			<section data-run-palette="a">
-				<button data-state="Normal" style="background-color:#c96442">Run</button>
-				<button data-state="Hover" style="--accent-hover:#d97757; background-color:#d97757">Run</button>
-				<button data-state="Keyboard focus" style="outline-style:solid; outline-width:2px">Run</button>
-			</section>
-			<section data-run-palette="b">
-				<button data-state="Normal" style="background-color:#a9502f">Run</button>
-				<button data-state="Hover" style="--accent-hover:#b05837; background-color:#b05837">Run</button>
-				<button data-state="Keyboard focus" style="outline-style:solid; outline-width:2px">Run</button>
-			</section>
-		</div>
-	`;
-	expect(checks.runComparisonStates().map(({ passed }) => passed)).toEqual([
-		true,
-		true,
-		true,
-		true,
-	]);
-
-	const aHover = document.querySelector<HTMLElement>(
-		'[data-run-palette="a"] [data-state="Hover"]',
-	);
-	const bFocus = document.querySelector<HTMLElement>(
-		'[data-run-palette="b"] [data-state="Keyboard focus"]',
-	);
-	if (!aHover || !bFocus) throw new Error("Missing test buttons");
-	aHover.style.backgroundColor = "#c96442";
-	bFocus.style.outlineStyle = "none";
-	expect(checks.runComparisonStates().map(({ passed }) => passed)).toEqual([
-		false,
-		true,
-		true,
-		false,
-	]);
-});
-
 it("requires the combined workspace list to scroll even if all rows fit", () => {
 	document.body.innerHTML = `
 		<section class="job-pane">
-			<div class="mode-selector"><button>Since</button><button>Recent</button><button>Results</button></div>
-			<label class="search-control"><input></label>
-			<ul><li><button class="job-row">Article</button></li></ul>
+			<div class="job-list-heading">
+				<div class="mode-selector"><button>Since</button><button>Recent</button><button>Results</button></div>
+				<label class="search-control"><input></label>
+			</div>
+			<div class="job-list-scroll" style="overflow-y: auto">
+				<ul><li><button class="job-row">Article</button></li></ul>
+			</div>
 		</section>
 	`;
 	expect(checks.scopeControls(true)).toContainEqual({

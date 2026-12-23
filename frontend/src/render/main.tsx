@@ -2,14 +2,10 @@ import { createRoot } from "react-dom/client";
 import { App } from "../App";
 import { checks } from "./checks";
 import { installBridge } from "./fakeTauri";
-import { RunButtonComparison } from "./RunButtonComparison";
 import { chooseScenario, scenarios, verifyStep, waitForDom } from "./scenarios";
-import "./run-button-comparison.css";
 
 const params = new URLSearchParams(location.search);
 const scenario = chooseScenario(params.get("scenario"));
-if (params.get("run-palette") === "b")
-	document.documentElement.dataset.runPalette = "b";
 // The reducer fixtures use 22:13:20 UTC. Keep elapsed time and ETA repeatable.
 Date.now = () => Date.parse("2023-11-14T22:13:25Z");
 
@@ -87,15 +83,6 @@ Object.assign(window, {
 			];
 		},
 		async ready() {
-			if (params.has("compare-run")) {
-				await waitForDom(
-					{ selector: ".run-comparison .run-primary" },
-					"Run comparison",
-				);
-				await document.fonts.ready;
-				await nextFrame();
-				return;
-			}
 			await verifyStep(scenario.steps[index], false);
 			await waitForArticle();
 			if (scenario.steps[index].expanded) {
@@ -166,6 +153,4 @@ Object.assign(window, {
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing render root");
-createRoot(root).render(
-	params.has("compare-run") ? <RunButtonComparison /> : <App />,
-);
+createRoot(root).render(<App />);

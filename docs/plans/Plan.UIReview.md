@@ -1,6 +1,6 @@
 # Plan: act on the desktop UI review (docs/UIReview.md)
 
-**Status: revision 3 (2026-12-23). Phase 0 done. Phase 1 done (wording approved by Lars and connection check passed 2026-12-23). Phase 2 done (look approved by Lars 2026-12-23). Phase 3 done (look approved and Run button A chosen by Lars 2026-12-23).**
+**Status: revision 3 (2026-12-23). Phase 0 done. Phase 1 done (wording approved by Lars and connection check passed 2026-12-23). Phase 2 done (look approved by Lars 2026-12-23). Phase 3 done (look approved and Run button A chosen by Lars 2026-12-23). Phase 4 done (look approved by Lars 2026-12-23).**
 Revision 2 was written from `main` at `34cb7fc`. Revision 1 was written at `900d737`; three
 Plan.NewsCoverage commits came in between
 (its planning documents; a private per-source link record, with a new activity-record effect in
@@ -1178,9 +1178,10 @@ Tests:
   least one full row below the fixed heading block, the selected headline is fully visible, and
   the document does not scroll.
 
-Planted faults: (1) remove `white-space: nowrap` from metadata items; the wrap group fails. (2) Add
-a third line to the fixed heading block (for example, split the undated note into two paragraphs)
-without changing the minimum; the run-area group fails on the combined scenario at 960×720.
+Planted faults: (1) remove `white-space: nowrap` from `.document-meta-item` in `workspace.css`;
+the wrap group fails. (2) Add `padding-block-end: 6rem` to `.job-list-heading` in
+`workspace.css` to simulate extra hint lines without changing the minimum. The run-area group
+fails the full-row check on the combined scenario at 960×720.
 
 Checks: frontend checks; renders into `.local\render\layout` and Lars's by-eye verdict. No Rust
 change; no timing tests; no IPC probe.
@@ -1190,6 +1191,26 @@ Counts: Rust unchanged; frontend ≥ Phase 3 final + new.
 Docs: `VisualDesignSpec.md` (Reading Pane: header structure, tag overflow; Lists: fixed heading,
 scrolling rows, scope row; the workspace minimum if it rose); no Architecture change;
 EngineeringDiary entry only if a reusable lesson appears.
+
+Implementation note: The workspace reserve stays at 22rem. The list count shares the heading row
+and compact gaps keep the scope, search and existing hints above the scroll region. The render report
+records the scroll region height and the space through the first complete row. In headless Edge the
+combined workspace needs 273 px through its first full row at 960×720 (318 px before) and 256 px at
+1280×800, of 336 px of pane height, so the scroll region (135 px and 152 px) shows a full 72 px row
+with room to spare. The tightest case is Results with long themes at 960×720: 309 px. Both planted
+faults fail their groups. Lars approved the look 2026-12-23.
+
+After the review the list keeps the browser's scroll anchoring, so rows added above by a live update
+do not move the visible ones, and the one-column layout no longer lets expanded Run details spill
+out of their panel. The render checks cover both, the latter in one 768×900 render.
+
+The frontend checks passed with 256 tests across 13 files, up from 252. The production and
+render-mode builds, formatting, render script syntax check and whitespace check passed.
+
+Intended removal: Run button A is settled, so Phase 4 removes the render-only A/B comparison
+page, option B captures and styles, and the test “checks Run comparison hover and focus
+independently for both options.” The normal, hover and keyboard-focus captures of the shipped
+Run button remain. No other test was removed or renamed.
 
 ### Phase 5: dialogs keep focus, and the review is closed (DF1-DF6)
 

@@ -37,6 +37,7 @@ const extraRenders = [
 	{ width: 1920, height: 1040, scenario: "full-activity" },
 	{ width: 960, height: 700, scenario: "full-activity" },
 	{ width: 960, height: 520, scenario: "run-notice" },
+	{ width: 768, height: 900, scenario: "combined-workspace" },
 ];
 const viewports = [
 	[960, 720],
@@ -46,8 +47,8 @@ const viewports = [
 
 const checkGroups = {
 	runArea: { name: "run area keeps the workspace visible", enforced: true },
-	metadata: { name: "reader metadata wraps between items", enforced: false },
-	scopeControls: { name: "scope controls stay in reach", enforced: false },
+	metadata: { name: "reader metadata wraps between items", enforced: true },
+	scopeControls: { name: "scope controls stay in reach", enforced: true },
 	textContrast: { name: "text contrast", enforced: true },
 	dialogFocus: { name: "dialog focus stays inside", enforced: false },
 };
@@ -415,14 +416,19 @@ async function createPage(cdp, deadline) {
 			}
 		},
 		async key(key, shift = false) {
-			const code = key === "Tab" ? 9 : 27;
+			const codes = { Tab: 9, Enter: 13, Escape: 27 };
 			const params = {
 				key,
 				code: key,
-				windowsVirtualKeyCode: code,
+				windowsVirtualKeyCode: codes[key],
 				modifiers: shift ? 8 : 0,
 			};
-			await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...params });
+			await send(
+				"Input.dispatchKeyEvent",
+				key === "Enter"
+					? { type: "keyDown", text: "\r", ...params }
+					: { type: "rawKeyDown", ...params },
+			);
 			await send("Input.dispatchKeyEvent", { type: "keyUp", ...params });
 		},
 	};
@@ -555,73 +561,6 @@ async function setFieldText(page, selector, text) {
 	);
 }
 
-async function captureRunAlternatives(
-	page,
-	url,
-	output,
-	report,
-	width,
-	height,
-) {
-	const entry = (scenario) => {
-		const result = {
-			scenario,
-			step: scenario,
-			width,
-			height,
-			screenshots: [],
-			checks: [],
-		};
-		report.renders.push(result);
-		return result;
-	};
-	const size = `${width}x${height}`;
-	const ready = () => page.evaluate("window.__renderScenario.ready()");
-	for (const [scenario, name] of [
-		["idle-scored-undated", "run-option-b"],
-		["archive-one-of-two-excluded", "archive-option-b"],
-	]) {
-		const result = entry(name);
-		await page.navigate(`${url}?scenario=${scenario}&run-palette=b`);
-		await ready();
-		if (scenario === "idle-scored-undated")
-			await captureRunStates(page, output, result, `${name}-${size}`);
-		else await capture(page, output, result, `${name}-${size}.png`);
-		result.checks.push(
-			checkRecord(checkGroups.textContrast, await contrastStates(page)),
-		);
-	}
-	const comparison = entry("run-button-comparison");
-	await page.navigate(`${url}?compare-run`);
-	await ready();
-	const clear = await forceStates(
-		page,
-		["a", "b"].flatMap((palette) => [
-			[`[data-run-palette="${palette}"] [data-state="Hover"]`, ["hover"]],
-			[
-				`[data-run-palette="${palette}"] [data-state="Keyboard focus"]`,
-				["focus", "focus-visible"],
-			],
-		]),
-	);
-	try {
-		comparison.checks.push(
-			checkRecord(
-				checkGroups.textContrast,
-				await page.evaluate("window.__renderChecks.runComparisonStates()"),
-			),
-		);
-		await capture(
-			page,
-			output,
-			comparison,
-			`run-button-comparison-${size}.png`,
-		);
-	} finally {
-		await clear();
-	}
-}
-
 async function dialogFocus(page, kind) {
 	const focusInside = () =>
 		page.evaluate("window.__renderChecks.focusInside()");
@@ -719,6 +658,7 @@ async function render(page, url, output, report, deadline) {
 					}
 				};
 				const shortNotice = scenario === "run-notice" && height === 520;
+				const narrow = width === 768;
 				const runArea =
 					shortNotice ||
 					[
@@ -754,15 +694,20 @@ async function render(page, url, output, report, deadline) {
 					await reportCheck("runArea", () =>
 						shortNotice
 							? call("collapsedRunNotice")
-							: page.evaluate(
-									`window.__renderChecks.runArea(${step !== "idle"})`,
-								),
+							: narrow
+								? call("narrowRunArea")
+								: page.evaluate(
+										`window.__renderChecks.runArea(${step !== "idle"})`,
+									),
 					);
 				if (scenario === "long-article")
 					await reportCheck("metadata", () => call("metadata"));
+				if (scenario === "unbroken-article")
+					await reportCheck("metadata", () => call("unbrokenText"));
 				if (
-					scenario === "combined-workspace" ||
-					scenario === "idle-scored-undated"
+					!narrow &&
+					(scenario === "combined-workspace" ||
+						scenario === "idle-scored-undated")
 				)
 					await reportCheck("scopeControls", () =>
 						page.evaluate(
@@ -770,12 +715,68 @@ async function render(page, url, output, report, deadline) {
 						),
 					);
 				await reportCheck("textContrast", () => contrastStates(page));
+				if (scenario === "long-article") {
+					await reportCheck("metadata", async () => {
+						const toggle = await page.evaluate(
+							'document.querySelector(".tag-toggle")',
+							false,
+						);
+						await page.send("Runtime.callFunctionOn", {
+							objectId: toggle,
+							functionDeclaration:
+								"function () { this.focus({ preventScroll: true }); }",
+						});
+						await page.key("Enter");
+						await page.evaluate(
+							"new Promise(resolve => requestAnimationFrame(() => resolve()))",
+						);
+						const passed = await page.send("Runtime.callFunctionOn", {
+							objectId: toggle,
+							functionDeclaration: `function () {
+								return document.activeElement === this &&
+									this.getAttribute("aria-expanded") === "true" &&
+									this.textContent === "Show fewer" &&
+									document.querySelectorAll(".annotation-band .pill").length === 12;
+							}`,
+							returnByValue: true,
+						});
+						await capture(page, output, entry, `${stem}-tags-expanded.png`);
+						await page.key("Enter");
+						await page.send("Runtime.releaseObjectGroup", {
+							objectGroup: "render",
+						});
+						return [
+							{
+								name: "Enter expands all 12 tags and keeps focus on Show fewer",
+								passed: passed.result.value === true,
+							},
+						];
+					});
+				}
+				if (scenario === "combined-workspace" && !narrow) {
+					await reportCheck("scopeControls", () => call("listAnchoring"));
+					await reportCheck("scopeControls", async () => {
+						await page.evaluate(`(() => {
+							const rows = document.querySelectorAll(".job-list-scroll .job-row");
+							rows[rows.length - 2].focus({ preventScroll: true });
+							document.querySelector(".job-list-scroll").scrollTop = 0;
+						})()`);
+						await page.key("Tab");
+						const findings = await call("focusedLastRow");
+						await capture(page, output, entry, `${stem}-list-end.png`);
+						await page.evaluate(`(() => {
+							document.activeElement?.blur();
+							document.querySelector(".job-list-scroll").scrollTop = 0;
+						})()`);
+						return findings;
+					});
+				}
 				if (scenario === "idle-scored-undated")
 					await captureRunStates(
 						page,
 						output,
 						entry,
-						`run-option-a-${width}x${height}`,
+						`run-button-${width}x${height}`,
 					);
 				if (scenario === "long-article" || scenario === "combined-workspace") {
 					await page.send("Emulation.setEmulatedMedia", {
@@ -799,12 +800,6 @@ async function render(page, url, output, report, deadline) {
 					}
 				}
 				if (scenario === "archive-one-of-two-excluded") {
-					await capture(
-						page,
-						output,
-						entry,
-						`archive-option-a-${width}x${height}.png`,
-					);
 					await call("showFullArchive");
 					await reportCheck("textContrast", () => contrastStates(page));
 					await capture(page, output, entry, `${stem}-full-export.png`);
@@ -846,8 +841,6 @@ async function render(page, url, output, report, deadline) {
 				}
 			}
 		}
-		if (!extra)
-			await captureRunAlternatives(page, url, output, report, width, height);
 	}
 }
 

@@ -59,8 +59,10 @@ function runArea(expanded: boolean) {
 	const root = document.scrollingElement;
 	const disclosure = one(".run-glance-toggle");
 	const workspace = one(".workspace");
-	const rows = all(".job-pane .job-row");
+	const scroll = one(".job-list-scroll");
+	const rows = scroll ? all(".job-row", scroll) : [];
 	const firstRow = rows[0]?.getBoundingClientRect();
+	const scrollBox = scroll?.getBoundingClientRect();
 	const runBody = one(".run-body:not([hidden])");
 	const bodyStyle = runBody && getComputedStyle(runBody);
 	const bodyHeight = runBody?.getBoundingClientRect().height ?? 0;
@@ -120,7 +122,16 @@ function runArea(expanded: boolean) {
 			"Selected headline is fully visible",
 			visible(one("#reading-title")),
 		),
-		finding("At least one list row is fully visible", rows.some(visible)),
+		finding(
+			"At least one list row is fully visible inside the list scroll region",
+			!!scroll &&
+				getComputedStyle(scroll).overflowY === "auto" &&
+				rows.some(visible),
+			{
+				scrollRegionHeight: scroll?.clientHeight,
+				firstRowHeight: firstRow?.height,
+			},
+		),
 		finding(
 			"Document does not scroll",
 			!!root &&
@@ -140,6 +151,9 @@ function runArea(expanded: boolean) {
 						beforeFirstRow:
 							firstRow.top - workspace.getBoundingClientRect().top,
 						firstRowHeight: firstRow.height,
+						beforeScrollRegion:
+							scrollBox &&
+							scrollBox.top - workspace.getBoundingClientRect().top,
 						throughFirstRow:
 							firstRow.bottom - workspace.getBoundingClientRect().top,
 					}
@@ -165,75 +179,227 @@ function collapsedRunNotice() {
 	];
 }
 
-function metadata() {
-	const fields = all(".source-link, .document-meta .pill, .exclusion-toggle");
+function narrowRunArea() {
+	const root = document.scrollingElement;
+	const surface = one(".run-surface")?.getBoundingClientRect();
+	const body = one(".run-body:not([hidden])")?.getBoundingClientRect();
+	const jobs = one(".job-pane")?.getBoundingClientRect();
+	const reader = one(".reading-pane")?.getBoundingClientRect();
+	const scroll = one(".job-list-scroll");
+	const row = one(".job-list-scroll .job-row");
 	return [
 		finding(
-			"Source, date, tokens and exclusion control are present",
-			fields.length >= 4,
+			"Run details stay inside their panel in one column",
+			!!surface &&
+				!!body &&
+				body.height >= 96 &&
+				body.bottom <= surface.bottom - 1,
+			{ details: body?.bottom, panel: surface?.bottom },
 		),
-		...fields.map((field) => {
-			const range = document.createRange();
-			range.selectNodeContents(field);
-			const lines = new Set(
-				Array.from(range.getClientRects(), ({ top }) => Math.round(top)),
-			);
-			return finding(field.textContent?.trim() ?? "", lines.size === 1, {
-				lines: lines.size,
-			});
-		}),
+		finding(
+			"Panels stack without overlapping",
+			!!surface &&
+				!!jobs &&
+				!!reader &&
+				surface.bottom <= jobs.top &&
+				jobs.bottom <= reader.top,
+		),
+		finding(
+			"The list keeps room for a full row in one column",
+			!!scroll && !!row && scroll.clientHeight >= row.offsetHeight,
+			{ list: scroll?.clientHeight, row: row?.offsetHeight },
+		),
+		finding(
+			"The page never scrolls sideways",
+			!!root && root.scrollWidth <= root.clientWidth,
+		),
+	];
+}
+
+function textLines(item: HTMLElement) {
+	const range = document.createRange();
+	range.selectNodeContents(item);
+	return new Set(
+		Array.from(range.getClientRects(), ({ top }) => Math.round(top)),
+	).size;
+}
+
+function metadata() {
+	const header = one(".document-header");
+	const meta = one(".document-meta");
+	const source = meta?.querySelector<HTMLElement>(".source-link");
+	const date = meta?.querySelector<HTMLElement>("time");
+	const tokens = meta?.querySelector<HTMLElement>("span");
+	const actions = one(".document-actions");
+	const exclusion = actions?.querySelector<HTMLElement>(".exclusion-toggle");
+	if (!header || !meta || !source || !date || !tokens || !actions || !exclusion)
+		return [
+			finding("Source, date, tokens and exclusion control are present", false),
+		];
+
+	const fields = [source, date, tokens, exclusion];
+	const findings = [
+		finding(
+			"Title, metadata and actions are ordered within the header",
+			header.firstElementChild?.id === "reading-title" &&
+				header.firstElementChild.nextElementSibling === meta &&
+				meta.nextElementSibling === actions &&
+				meta.children[0] === source &&
+				meta.children[1] === date &&
+				meta.children[2] === tokens,
+		),
+		...fields.map((field) =>
+			finding(
+				`${field.textContent?.trim()} stays on one line`,
+				textLines(field) === 1 && field.scrollWidth <= field.clientWidth,
+			),
+		),
+	];
+	const originalWidth = meta.style.maxWidth;
+	try {
+		// Force a wrap between fields even when all three fit in the viewport.
+		const widest = Math.max(
+			...[source, date, tokens].map(
+				(item) => item.getBoundingClientRect().width,
+			),
+		);
+		meta.style.maxWidth = `${Math.ceil(widest)}px`;
+		findings.push(
+			finding(
+				"Date and tokens stay whole when the metadata row wraps",
+				tokens.getBoundingClientRect().top >=
+					source.getBoundingClientRect().bottom &&
+					[date, tokens].every(
+						(item) =>
+							getComputedStyle(item).whiteSpace === "nowrap" &&
+							textLines(item) === 1,
+					),
+			),
+		);
+	} finally {
+		meta.style.maxWidth = originalWidth;
+	}
+	return findings;
+}
+
+function unbrokenText() {
+	const pane = one(".reading-pane");
+	const fields = all(
+		"#reading-title, .source-link, .annotation-band .category-label, .annotation-band .pill",
+	);
+	return [
+		finding(
+			"Reader with an unbroken URL, category and tag fits horizontally",
+			!!pane && pane.scrollWidth <= pane.clientWidth && fields.length === 4,
+		),
+		...fields.map((item) =>
+			finding(`${item.id || item.className} wraps`, textLines(item) > 1),
+		),
 	];
 }
 
 function scopeControls(requireScroll: boolean) {
+	const heading = one(".job-list-heading");
+	const scroll = one(".job-list-scroll");
 	const buttons = all(".mode-selector button");
 	const search = one(".search-control input");
-	const last = all(".job-pane .job-row").at(-1);
-	if (!last || buttons.length !== 3 || !search)
+	const last = scroll && all(".job-row", scroll).at(-1);
+	if (!scroll || !last || buttons.length !== 3 || !search)
 		return [finding("Scope controls, search and list rows exist", false)];
-	const scrollable = [...ancestors(last)].filter(
-		(parent) =>
-			parent.scrollHeight > parent.clientHeight &&
-			(parent === document.scrollingElement ||
-				["auto", "scroll"].includes(getComputedStyle(parent).overflowY)),
-	);
-	const scroll = scrollable[0];
-	const original = scroll?.scrollTop ?? 0;
+	const original = scroll.scrollTop;
 	const tops = buttons.map((button) =>
 		Math.round(button.getBoundingClientRect().top),
 	);
 	try {
-		if (scroll) scroll.scrollTop = scroll.scrollHeight;
-		const pixels = scroll?.scrollTop ?? 0;
+		scroll.scrollTop = scroll.scrollHeight;
+		const pixels = scroll.scrollTop;
 		return [
+			finding(
+				"Only the rows are inside the list scroll region",
+				!!heading &&
+					heading.nextElementSibling === scroll &&
+					heading.contains(search) &&
+					buttons.every((button) => heading.contains(button)) &&
+					getComputedStyle(scroll).overflowY === "auto",
+			),
 			finding("Scope buttons share a row", new Set(tops).size === 1, { tops }),
 			finding(
 				"Scope buttons stay visible at the end of the list",
 				buttons.every(visible),
 			),
 			finding("Search stays visible at the end of the list", visible(search)),
+			finding(
+				"Heading and hints stay visible at the end of the list",
+				visible(heading),
+			),
 			finding("Last list row is visible", visible(last)),
 			requireScroll
 				? finding(
 						"List scrolled to its end",
-						!!scroll &&
-							pixels > 0 &&
+						pixels > 0 &&
 							pixels >= scroll.scrollHeight - scroll.clientHeight - 1,
 						{ pixels },
 					)
 				: finding(
-						"No list ancestor can scroll farther down",
-						scrollable.every(
-							(parent) =>
-								parent.scrollHeight - parent.clientHeight - parent.scrollTop <=
-								1,
-						),
+						"The list cannot scroll farther down",
+						scroll.scrollHeight - scroll.clientHeight - pixels <= 1,
 						{ pixels },
 					),
 		];
 	} finally {
-		if (scroll) scroll.scrollTop = original;
+		scroll.scrollTop = original;
 	}
+}
+
+async function listAnchoring() {
+	const scroll = one(".job-list-scroll");
+	const list = scroll?.querySelector(".job-list");
+	const first = list?.firstElementChild;
+	const row = all(".job-list-scroll .job-list-item")[20];
+	if (!scroll || !list || !first || !row)
+		return [finding("A long list is present for the anchoring check", false)];
+	const settle = () =>
+		new Promise<void>((done) =>
+			requestAnimationFrame(() => requestAnimationFrame(() => done())),
+		);
+	const original = scroll.scrollTop;
+	scroll.scrollTop +=
+		row.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+	await settle();
+	const before = row.getBoundingClientRect().top;
+	const added = Array.from({ length: 3 }, () => first.cloneNode(true));
+	list.prepend(...added);
+	await settle();
+	const moved = row.getBoundingClientRect().top - before;
+	list.replaceChildren(
+		...Array.from(list.children).filter((item) => !added.includes(item)),
+	);
+	scroll.scrollTop = original;
+	await settle();
+	return [
+		finding(
+			"Rows added above keep the visible rows in place",
+			Math.abs(moved) <= 1,
+			{ movedPixels: moved },
+		),
+	];
+}
+
+function focusedLastRow() {
+	const last = all(".job-list-scroll .job-row").at(-1) ?? null;
+	return [
+		finding(
+			"Tab reveals the last row fully and keeps its focus outline inside the row",
+			!!last &&
+				last.matches(":focus-visible") &&
+				last === document.activeElement &&
+				visible(last) &&
+				getComputedStyle(last).outlineStyle === "solid" &&
+				Number.parseFloat(getComputedStyle(last).outlineOffset) +
+					Number.parseFloat(getComputedStyle(last).outlineWidth) <=
+					0,
+		),
+	];
 }
 
 type Paint = { color: Rgb; alpha: number };
@@ -607,38 +773,6 @@ function forcedColorsFocus() {
 	];
 }
 
-function runComparisonStates() {
-	return ["a", "b"].flatMap((palette) => {
-		const column = one(`.run-comparison [data-run-palette="${palette}"]`);
-		const style = (state: string) => {
-			const button = column?.querySelector(`button[data-state="${state}"]`);
-			return button ? getComputedStyle(button) : null;
-		};
-		const normal = style("Normal");
-		const hover = style("Hover");
-		const focused = style("Keyboard focus");
-		const expectedHover = document.createElement("span").style;
-		expectedHover.backgroundColor =
-			hover?.getPropertyValue("--accent-hover").trim() ?? "";
-		return [
-			finding(
-				`Option ${palette.toUpperCase()} comparison shows its hover fill`,
-				!!normal &&
-					!!expectedHover.backgroundColor &&
-					hover?.backgroundColor === expectedHover.backgroundColor &&
-					hover.backgroundColor !== normal.backgroundColor,
-			),
-			finding(
-				`Option ${palette.toUpperCase()} comparison shows its focus outline`,
-				!!normal &&
-					normal.outlineStyle === "none" &&
-					focused?.outlineStyle === "solid" &&
-					Number.parseFloat(focused.outlineWidth) >= 2,
-			),
-		];
-	});
-}
-
 const dialog = () => one("[role=dialog], dialog[open]");
 function resetDialogFocus() {
 	dialog()
@@ -694,13 +828,16 @@ function dialogClosed(kind: string) {
 export const checks = {
 	runArea,
 	collapsedRunNotice,
+	narrowRunArea,
 	metadata,
+	unbrokenText,
 	scopeControls,
+	listAnchoring,
+	focusedLastRow,
 	textContrast,
 	contrastTargets,
 	forcedColors,
 	forcedColorsFocus,
-	runComparisonStates,
 	focusInside,
 	backgroundInert,
 	dialogClosed,

@@ -10,17 +10,19 @@
 .job-pane,
 .reading-pane {
 	min-height: 0;
-	overflow-y: auto;
 	border: var(--border-contained);
 	border-radius: var(--radius-panel);
 }
 
 .job-pane {
+	display: flex;
+	flex-direction: column;
 	background: var(--surface);
 	padding: var(--space-pane);
 }
 
 .reading-pane {
+	overflow-y: auto;
 	background: var(--surface-raised);
 	padding: var(--space-major);
 }
@@ -393,19 +395,24 @@
 }
 
 .pane-heading,
-.document-header,
 .search-control,
 .annotation-band,
 .document-meta,
+.document-actions,
 .row-metadata {
 	display: flex;
 	align-items: center;
 	gap: var(--space-compact);
 }
 
-.pane-heading,
-.document-header {
-	justify-content: space-between;
+.job-list-heading {
+	display: grid;
+	flex: none;
+	gap: var(--space-tight);
+}
+
+.pane-heading {
+	flex-wrap: wrap;
 }
 
 .pane-heading h2,
@@ -414,6 +421,9 @@
 }
 
 .mode-selector {
+	display: flex;
+	flex-wrap: wrap;
+	min-width: 0;
 	margin: 0;
 	padding: 0;
 	border-left: 0;
@@ -442,12 +452,14 @@
 	text-underline-offset: 4px;
 }
 
-.search-control {
-	margin-top: var(--space-control);
+.mode-selector button {
+	padding: var(--space-tight) var(--space-compact);
+	white-space: nowrap;
 }
 
 .search-control input {
 	width: 100%;
+	min-width: 0;
 	border: var(--border-contained);
 	border-color: var(--border-control);
 	border-radius: var(--radius-standard);
@@ -470,12 +482,19 @@
 	line-height: var(--metadata-line-height);
 }
 
-.pane-heading .list-hint {
+.job-list-heading .list-hint {
 	margin: 0;
 }
 
+.job-list-scroll {
+	flex: 1;
+	min-height: 0;
+	margin-top: var(--space-compact);
+	overflow-y: auto;
+}
+
 .job-list {
-	margin: var(--space-control) 0 0;
+	margin: 0;
 	padding: 0;
 	list-style: none;
 	overflow: hidden;
@@ -559,6 +578,10 @@
 	color: var(--text-secondary);
 	font-size: var(--label-size);
 	line-height: var(--label-line-height);
+	overflow-wrap: anywhere;
+}
+
+.row-content > .category-label {
 	white-space: nowrap;
 }
 
@@ -649,15 +672,38 @@
 }
 
 .document-header {
-	align-items: start;
-	gap: var(--space-pane);
+	display: block;
+}
+
+.document-header h2 {
+	overflow-wrap: anywhere;
+}
+
+.document-meta,
+.document-actions {
+	flex-wrap: wrap;
+	margin-top: var(--space-compact);
+}
+
+.document-meta-item {
+	color: var(--text-secondary);
+	font-size: var(--metadata-size);
+	line-height: var(--metadata-line-height);
+	white-space: nowrap;
+}
+
+.document-actions > :not(.selection-visibility) {
+	white-space: nowrap;
 }
 
 .source-link {
+	max-width: 100%;
 	padding: var(--space-tight) 0;
 	color: var(--accent-text);
 	font-size: var(--metadata-size);
 	line-height: var(--metadata-line-height);
+	text-align: left;
+	overflow-wrap: anywhere;
 }
 
 .source-link:hover,
@@ -683,6 +729,11 @@
 	line-height: var(--metadata-line-height);
 }
 
+.document-actions > .selection-visibility {
+	flex-basis: 100%;
+	margin: 0;
+}
+
 .annotation-band {
 	flex-wrap: wrap;
 	margin-top: var(--space-pane);
@@ -690,6 +741,23 @@
 	border-top: var(--border-contained);
 	border-bottom: var(--border-contained);
 	border-color: var(--border-subtle);
+}
+
+.annotation-band .pill {
+	display: block;
+	max-width: 100%;
+	overflow-wrap: anywhere;
+}
+
+.annotation-extra:not([hidden]) {
+	display: contents;
+}
+
+.tag-toggle {
+	padding: var(--space-tight) var(--space-compact);
+	font-size: var(--metadata-size);
+	line-height: var(--metadata-line-height);
+	white-space: nowrap;
 }
 
 .reading-body {
@@ -739,6 +807,14 @@
 }
 
 @media (forced-colors: active) {
+	.tag-toggle {
+		outline: 1px solid ButtonText;
+	}
+
+	.tag-toggle:focus-visible {
+		outline: 2px solid Highlight;
+	}
+
 	.job-row[aria-pressed="false"] {
 		border-inline-start-color: Canvas;
 	}
@@ -752,6 +828,12 @@
 	}
 }
 
+@media (max-height: 719px) {
+	.workspace {
+		min-height: var(--workspace-min-height);
+	}
+}
+
 @media (max-width: 50rem) {
 	.run-glance-toggle {
 		padding-block: 0;
@@ -761,8 +843,21 @@
 		gap: 2px;
 	}
 
-	.workspace {
+	.workspace,
+	.run-surface[data-details-expanded]:not([data-layout="uncapped"])
+		+ .workspace {
 		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: minmax(20rem, 1fr) minmax(18rem, 1fr);
+		min-height: calc(38rem + 2 * var(--space-pane));
+	}
+
+	/* The stacked header has no fixed height and the page scrolls here, so never shrink the panel. */
+	.run-surface[data-details-expanded]:not([data-layout="uncapped"]) {
+		flex: none;
+	}
+
+	.run-surface[data-details-expanded]:not([data-layout="uncapped"]) .run-body {
+		max-height: 12rem;
 	}
 
 	.run-surface-header {

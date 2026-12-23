@@ -85,6 +85,28 @@ const firstRun = step("run-one", runOne, active, {
 const reader = step("long-article", longArticle, {
 	selector: "#reading-title",
 });
+const readerView = reader.snapshot.view;
+const readerArticle = readerView.desktop_job_list.selected_job;
+const longWord = "regionalpowerreserve".repeat(12);
+const unbrokenReader: SnapshotEnvelope = {
+	...reader.snapshot,
+	view: {
+		...readerView,
+		desktop_job_list: {
+			...readerView.desktop_job_list,
+			selected_job: readerArticle && {
+				...readerArticle,
+				url: `https://${"regionalpowerreserve.".repeat(7)}invalid/${longWord}`,
+				summary_title: null,
+				triage_annotation: {
+					priority: 4,
+					category: longWord,
+					tags: [`tag-${longWord}`],
+				},
+			},
+		},
+	},
+};
 const combinedRun = combined as unknown as SnapshotEnvelope;
 const scoredView = scoredCorpus.view as unknown as SnapshotEnvelope["view"];
 const priorities: SnapshotEnvelope = {
@@ -257,14 +279,32 @@ export const scenarios: Record<string, Scenario> = {
 			}),
 		],
 	},
-	"long-article": { steps: [reader] },
+	"long-article": {
+		steps: [
+			{
+				...reader,
+				contrast: [".tag-toggle"],
+				staticContrast: [".document-meta time", ".document-meta span"],
+			},
+		],
+	},
+	"unbroken-article": {
+		steps: [
+			step("unbroken-article", unbrokenReader, {
+				selector: "#reading-title",
+				text: longWord,
+			}),
+		],
+	},
 	"excluded-article": {
 		steps: [
 			{
 				...step("excluded-article", excludedOnly, {
-					selector: "#reading-title",
+					selector: ".document-actions #exclusion-note",
+					text: "Lasts until the checkpoint moves",
 				}),
 				contrast: [".exclusion-toggle--left-out"],
+				staticContrast: ["#exclusion-note"],
 			},
 		],
 	},
@@ -305,7 +345,10 @@ export const scenarios: Record<string, Scenario> = {
 			step(
 				"combined-workspace",
 				combined,
-				{ selector: ".job-pane > .list-hint", text: "Showing the newest 400" },
+				{
+					selector: ".job-list-heading > .list-hint",
+					text: "Showing the newest 400",
+				},
 				{ selector: ".activity-entry:nth-child(50)" },
 			),
 		],

@@ -1,4 +1,11 @@
-import { type ChangeEvent, type RefObject, useId } from "react";
+import {
+	type ChangeEvent,
+	type FocusEvent,
+	type RefObject,
+	useId,
+	useLayoutEffect,
+	useRef,
+} from "react";
 import type {
 	DesktopJobListView,
 	JobListMode,
@@ -61,6 +68,7 @@ function JobRow({
 				className="job-row"
 				type="button"
 				aria-pressed={selected}
+				onFocus={revealFocusedRow}
 				onClick={onSelect}
 			>
 				{annotation ? (
@@ -138,6 +146,7 @@ function CandidateRow({
 				aria-label={`${title}, ${accessibleState}`}
 				aria-describedby={scored && extraThemes > 0 ? extraThemesId : undefined}
 				aria-pressed={selected}
+				onFocus={revealFocusedRow}
 				onClick={onSelect}
 			>
 				{scored ? (
@@ -207,6 +216,18 @@ function emptyMessage(
 	}
 }
 
+function revealFocusedRow({
+	currentTarget: row,
+}: FocusEvent<HTMLButtonElement>) {
+	const scroll = row.closest<HTMLElement>(".job-list-scroll");
+	if (!scroll || !row.matches(":focus-visible")) return;
+	const { top, bottom } = row.getBoundingClientRect();
+	const scrollTop = scroll.getBoundingClientRect().top + scroll.clientTop;
+	const scrollBottom = scrollTop + scroll.clientHeight;
+	if (top < scrollTop) scroll.scrollTop += top - scrollTop;
+	else if (bottom > scrollBottom) scroll.scrollTop += bottom - scrollBottom;
+}
+
 export function JobList({
 	list,
 	candidates,
@@ -219,13 +240,19 @@ export function JobList({
 	jobCount,
 }: JobListProps) {
 	const mode = list?.mode ?? "SinceCheckpoint";
+	const query = mode === "Results" ? "" : list?.query;
 	const selectedJobId = list?.selected_job?.job_id;
+	const scrollRef = useRef<HTMLDivElement>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: A new scope or applied query resets list scroll.
+	useLayoutEffect(() => {
+		if (scrollRef.current) scrollRef.current.scrollTop = 0;
+	}, [mode, query]);
 	const onChange = (event: ChangeEvent<HTMLInputElement>) =>
 		onSearchChange(event.target.value);
 	return (
 		<section className="job-pane" aria-labelledby="jobs-title">
-			<div className="pane-heading">
-				<div>
+			<div className="job-list-heading">
+				<div className="pane-heading">
 					<h2 id="jobs-title">Articles</h2>
 					{list && (
 						<p className="list-hint">
@@ -260,72 +287,75 @@ export function JobList({
 						Results
 					</button>
 				</fieldset>
+				{mode !== "Results" && (
+					<div className="search-control">
+						<input
+							ref={searchInputRef}
+							aria-label="Search articles"
+							placeholder="Search articles"
+							value={searchText}
+							onChange={onChange}
+						/>
+						{searchText && (
+							<button
+								className="ghost-button"
+								type="button"
+								onClick={onClearSearch}
+							>
+								Clear
+							</button>
+						)}
+					</div>
+				)}
+				{list?.truncated && (
+					<p className="list-hint">
+						Showing the newest {articleCountFormat.format(list.visible_count)}{" "}
+						of {articleCountFormat.format(list.scoped_count)}.
+					</p>
+				)}
+				{list && list.hidden_without_fetch_time > 0 && (
+					<p className="list-hint">
+						{articleCountFormat.format(list.hidden_without_fetch_time)}{" "}
+						downloaded{" "}
+						{list.hidden_without_fetch_time === 1
+							? "article has"
+							: "articles have"}{" "}
+						no fetch date, so time-based lists leave{" "}
+						{list.hidden_without_fetch_time === 1 ? "it" : "them"} out.
+					</p>
+				)}
 			</div>
-			{mode !== "Results" && (
-				<div className="search-control">
-					<input
-						ref={searchInputRef}
-						aria-label="Search articles"
-						placeholder="Search articles"
-						value={searchText}
-						onChange={onChange}
-					/>
-					{searchText && (
-						<button
-							className="ghost-button"
-							type="button"
-							onClick={onClearSearch}
-						>
-							Clear
-						</button>
-					)}
-				</div>
-			)}
-			{list?.truncated && (
-				<p className="list-hint">
-					Showing the newest {articleCountFormat.format(list.visible_count)} of{" "}
-					{articleCountFormat.format(list.scoped_count)}.
-				</p>
-			)}
-			{list && list.hidden_without_fetch_time > 0 && (
-				<p className="list-hint">
-					{articleCountFormat.format(list.hidden_without_fetch_time)} downloaded{" "}
-					{list.hidden_without_fetch_time === 1
-						? "article has"
-						: "articles have"}{" "}
-					no fetch date, so time-based lists leave{" "}
-					{list.hidden_without_fetch_time === 1 ? "it" : "them"} out.
-				</p>
-			)}
-			{mode === "Results" ? (
-				candidates.length === 0 ? (
-					<p className="empty-state">No result candidates.</p>
+			<div className="job-list-scroll" ref={scrollRef}>
+				{mode === "Results" ? (
+					candidates.length === 0 ? (
+						<p className="empty-state">No result candidates.</p>
+					) : (
+						<ul className="job-list">
+							{candidates.map((candidate) => (
+								<CandidateRow
+									candidate={candidate}
+									key={candidate.job_id}
+									selected={candidate.job_id === selectedJobId}
+									onSelect={() => onSelectJob(candidate.job_id)}
+								/>
+							))}
+						</ul>
+					)
+				) : list === undefined || list.rows.length === 0 ? (
+					<p className="empty-state">{emptyMessage(list, jobCount, mode)}</p>
 				) : (
 					<ul className="job-list">
-						{candidates.map((candidate) => (
-							<CandidateRow
-								candidate={candidate}
-								key={candidate.job_id}
-								selected={candidate.job_id === selectedJobId}
-								onSelect={() => onSelectJob(candidate.job_id)}
+						{list.rows.map((job) => (
+							<JobRow
+								job={job}
+								key={job.job_id}
+								selected={job.job_id === selectedJobId}
+								onSelect={() => onSelectJob(job.job_id)}
 							/>
 						))}
 					</ul>
-				)
-			) : list === undefined || list.rows.length === 0 ? (
-				<p className="empty-state">{emptyMessage(list, jobCount, mode)}</p>
-			) : (
-				<ul className="job-list">
-					{list.rows.map((job) => (
-						<JobRow
-							job={job}
-							key={job.job_id}
-							selected={job.job_id === selectedJobId}
-							onSelect={() => onSelectJob(job.job_id)}
-						/>
-					))}
-				</ul>
-			)}
+				)}
+			</div>
 		</section>
 	);
 }

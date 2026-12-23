@@ -553,9 +553,58 @@ describe("job list", () => {
 		};
 		await renderLoaded();
 		expect(screen.getByText("400 in this list")).toBeVisible();
-		expect(
-			await screen.findByText("Showing the newest 12 of 400."),
-		).toBeInTheDocument();
+		const hint = await screen.findByText("Showing the newest 12 of 400.");
+		const heading = hint.closest(".job-list-heading");
+		const rows = within(screen.getByRole("region", { name: "Articles" }))
+			.getByRole("list")
+			.closest(".job-list-scroll");
+		expect(hint).toBeVisible();
+		expect(heading).toContainElement(
+			screen.getByRole("heading", { name: "Articles" }),
+		);
+		expect(heading).toContainElement(
+			screen.getByRole("group", { name: "Article list" }),
+		);
+		expect(heading).toContainElement(
+			screen.getByRole("textbox", { name: "Search articles" }),
+		);
+		expect(heading?.nextElementSibling).toBe(rows);
+		expect(rows).toContainElement(screen.getAllByRole("listitem")[0]);
+	});
+
+	it("resets article-list scroll on a new scope or search and preserves it on selection and live updates", async () => {
+		snapshot = selected;
+		await renderLoaded();
+		const rows = within(screen.getByRole("region", { name: "Articles" }))
+			.getByRole("list")
+			.closest<HTMLElement>(".job-list-scroll");
+		if (!rows) throw new Error("Missing article list scroll region");
+		const list = selected.view.desktop_job_list;
+		const selection = list.selected_job;
+		if (!selection) throw new Error("Missing selected article");
+		const update = (generation: number, patch: Partial<typeof list>) =>
+			emitSnapshot({
+				...selected,
+				generation,
+				view: { ...selected.view, desktop_job_list: { ...list, ...patch } },
+			});
+		const generation = selected.generation;
+
+		rows.scrollTop = 72;
+		fireEvent.click(within(rows).getAllByRole("button")[0]);
+		expect(rows.scrollTop).toBe(72);
+		update(generation + 1, {
+			selected_job: { ...selection, job_id: selection.job_id + 1 },
+		});
+		expect(rows.scrollTop).toBe(72);
+		update(generation + 2, {});
+		expect(rows.scrollTop).toBe(72);
+
+		update(generation + 3, { query: "new search" });
+		expect(rows.scrollTop).toBe(0);
+		rows.scrollTop = 72;
+		update(generation + 4, { query: "new search", mode: "Last24Hours" });
+		expect(rows.scrollTop).toBe(0);
 	});
 
 	it("notes jobs hidden for a missing fetch time", async () => {
