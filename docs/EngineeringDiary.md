@@ -3238,3 +3238,9 @@ Change: Every host appends each offered link and its outcome to a private monthl
 Lessons Learned: Items without an address were marked as seen even at limit zero. The archive's `tokens` field counts the original article, so growth must be measured on the archive text. One refusing feed is not a failed run; an unreadable source list is. Two archives can share a window end, so match copies to runs in order.
 Prevention: Planted faults cover the dropped blocked outcome, a failing writer, reused run names, trial memory and a wrong archive copy. A batch test follows shared, redirected, refused and held-over links through two runs.
 Refs: crates/harvester_io/src/source_log.rs, crates/harvester_core/src/activity_record.rs, crates/harvester_io/src/archive_history.rs, scripts/Show-SourceReport.ps1, every_link_has_a_complete_path_across_two_runs, trial_feed_poll_leaves_no_memory_even_for_items_without_an_address
+
+## 2026-12-22 - Old feed items never enter as new, and searches have a monthly ceiling
+Type: Implementation
+Context: A feed's per-run limit was filled in feed order, so on quiet days it was refilled with old items that then looked freshly published. The 20-hour rule bounds each search but not the month.
+Change: Feeds got an age limit (7 days by default), newest-first selection and a permanent starting point saved at the first real poll. An age limit alone only delays a new feed's backlog by a day, because everything inside the window is still unseen on the next poll. The Brave search log counts accepted requests per month and stops trials at 850 and all searches at 1,000.
+Refs: docs/plans/Plan.NewsCoverage.md Phase 3, crates/harvester_engine/src/rss_seen_set.rs, crates/harvester_engine/src/brave_search_log.rs

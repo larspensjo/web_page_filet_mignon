@@ -113,6 +113,10 @@ pub struct BraveNewsSourceConfig {
     pub freshness: Option<String>,
 }
 
+/// Age limit for feed items when a source does not set `max_age_days`.
+pub const DEFAULT_FEED_MAX_AGE_DAYS: i64 = 7;
+const FEED_MAX_AGE_DAYS_RANGE: std::ops::RangeInclusive<i64> = 1..=3650;
+
 /// Discriminant for a source type — used in poll stats and summaries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SourceKind {
@@ -124,9 +128,18 @@ pub enum SourceKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SourceType {
-    File { path: PathBuf },
-    CuratedList { urls: Vec<String> },
-    Rss { feed_url: String },
+    File {
+        path: PathBuf,
+    },
+    CuratedList {
+        urls: Vec<String>,
+    },
+    Rss {
+        feed_url: String,
+        /// Items older than this never enter. `None` means [`DEFAULT_FEED_MAX_AGE_DAYS`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_age_days: Option<i64>,
+    },
     BraveNews(BraveNewsSourceConfig),
 }
 
@@ -182,10 +195,7 @@ impl SourceType {
                 path: resolve_config_path(config_dir, path),
             },
             SourceType::CuratedList { urls } => SourceType::CuratedList { urls: urls.clone() },
-            SourceType::Rss { feed_url } => SourceType::Rss {
-                feed_url: feed_url.clone(),
-            },
-            SourceType::BraveNews(_) => self.clone(),
+            SourceType::Rss { .. } | SourceType::BraveNews(_) => self.clone(),
         }
     }
 }
@@ -213,7 +223,19 @@ impl SourceRegistry {
                 ));
             }
 
-            if let SourceType::Rss { feed_url } = &source.source_type {
+            if let SourceType::Rss {
+                feed_url,
+                max_age_days,
+            } = &source.source_type
+            {
+                if let Some(days) = max_age_days {
+                    if !FEED_MAX_AGE_DAYS_RANGE.contains(days) {
+                        return Err(SourceRegistryValidationError::InvalidFeedAge {
+                            source_id: source.id.clone(),
+                            days: *days,
+                        });
+                    }
+                }
                 let trimmed = feed_url.trim();
                 if trimmed.is_empty() {
                     return Err(SourceRegistryValidationError::InvalidFeedUrl {
@@ -275,6 +297,8 @@ pub enum SourceRegistryValidationError {
     DuplicateSourceId(SourceId),
     #[error("rss source '{source_id}' has invalid feed url: {reason}")]
     InvalidFeedUrl { source_id: SourceId, reason: String },
+    #[error("rss source '{source_id}' has invalid max_age_days {days}: it must be 1..=3650")]
+    InvalidFeedAge { source_id: SourceId, days: i64 },
     #[error("brave source '{source_id}' config invalid: {reason}")]
     InvalidBraveConfig { source_id: SourceId, reason: String },
 }
@@ -356,6 +380,7 @@ mod tests {
                 id: SourceId::new("rss").unwrap(),
                 source_type: SourceType::Rss {
                     feed_url: "https://example.com/feed".to_string(),
+                    max_age_days: None,
                 },
                 enabled: true,
                 max_urls_per_poll: None,
@@ -373,6 +398,7 @@ mod tests {
                 id: SourceId::new("rss").unwrap(),
                 source_type: SourceType::Rss {
                     feed_url: "".to_string(),
+                    max_age_days: None,
                 },
                 enabled: true,
                 max_urls_per_poll: None,
@@ -393,6 +419,7 @@ mod tests {
                 id: SourceId::new("rss").unwrap(),
                 source_type: SourceType::Rss {
                     feed_url: "not-a-url".to_string(),
+                    max_age_days: None,
                 },
                 enabled: true,
                 max_urls_per_poll: None,
@@ -513,6 +540,7 @@ mod tests {
             id: SourceId::new("rss").unwrap(),
             source_type: SourceType::Rss {
                 feed_url: "https://example.com/feed".to_string(),
+                max_age_days: None,
             },
             enabled: true,
             max_urls_per_poll: None,
@@ -520,7 +548,7 @@ mod tests {
         };
 
         let resolved = config.resolve_paths(Path::new("/tmp"));
-        if let SourceType::Rss { feed_url } = resolved.source_type {
+        if let SourceType::Rss { feed_url, .. } = resolved.source_type {
             assert_eq!(feed_url, "https://example.com/feed");
         } else {
             panic!("expected rss source");

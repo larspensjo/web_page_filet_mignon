@@ -518,6 +518,7 @@ SourceRegistry(
             SourceType::CuratedList { urls: vec![] },
             SourceType::Rss {
                 feed_url: "https://example.invalid/feed".into(),
+                max_age_days: None,
             },
             SourceType::BraveNews(harvester_engine::BraveNewsSourceConfig {
                 query: "sample".into(),
@@ -531,6 +532,28 @@ SourceRegistry(
             let raw: Box<RawValue> = ron::from_str(&serialized).expect("read raw source variant");
             assert_eq!(source_type_name(&raw), Some(variant.ron_variant_name()));
             assert!(is_supported_source_type_name(variant.ron_variant_name()));
+        }
+    }
+
+    #[test]
+    fn feed_age_limit_is_optional_and_must_be_positive() {
+        let load = |setting: &str| {
+            let list = format!(
+                r#"(sources: [(id: "feed", source_type: Rss(feed_url: "https://example.invalid/feed"{setting}), max_urls_per_poll: None)])"#
+            );
+            load_sources_from_str(&list, Path::new("."), Path::new(".sources.ron"))
+        };
+        let age = |setting: &str| match &load(setting).unwrap().sources[0].source_type {
+            SourceType::Rss { max_age_days, .. } => *max_age_days,
+            other => panic!("expected a feed, got {other:?}"),
+        };
+        assert_eq!(age(""), None);
+        assert_eq!(age(", max_age_days: Some(3)"), Some(3));
+        for days in ["0", "-1", "9223372036854775807"] {
+            let error = load(&format!(", max_age_days: Some({days})"))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("'feed'") && error.contains(days), "{error}");
         }
     }
 

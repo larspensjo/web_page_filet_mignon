@@ -36,7 +36,10 @@ mod url_policy;
 
 pub use archive_url::archive_url_key;
 pub use brave_poll::{parse_brave_news_response, BraveNewsItem, BravePollError};
-pub use brave_search_log::{brave_skip_reason, BraveSearchLog, BRAVE_MIN_SEARCH_INTERVAL_HOURS};
+pub use brave_search_log::{
+    brave_skip_reason, BraveSearchLog, BRAVE_MIN_SEARCH_INTERVAL_HOURS, BRAVE_MONTHLY_LIMIT,
+    BRAVE_TRIAL_MONTHLY_LIMIT,
+};
 pub use brave_seen_set::{normalize_url_for_dedupe, BraveSeenSet};
 pub use briefing::{
     scan_archive_article_metadata, scan_archive_window_metadata, summary_preparation_budget,
@@ -81,7 +84,7 @@ pub use persist::{
 pub use quota::{QuotaTracker, RunQuotas};
 pub use source_config::{
     BraveNewsSourceConfig, SourceConfig, SourceId, SourceIdError, SourceKind, SourceRegistry,
-    SourceRegistryValidationError, SourceType,
+    SourceRegistryValidationError, SourceType, DEFAULT_FEED_MAX_AGE_DAYS,
 };
 pub use source_poll::{
     poll_curated_source, poll_file_source, poll_rss_source, validate_source_file_path, LinkOffer,
@@ -96,7 +99,7 @@ pub use types::{
 pub use url_policy::{UrlPolicy, UrlPolicyViolation};
 
 pub use rss_parse::{parse_feed_content, FeedEntry, FeedParseError, RssPollItem};
-pub use rss_seen_set::{FeedSelection, RssSeenSet};
+pub use rss_seen_set::{FeedPollRules, FeedSelection, RssSeenSet};
 
 pub use content_extraction::{
     BlockDropCounts, CandidateKind, ExtractedArticle, ExtractionDiagnostics, ExtractionOutcome,

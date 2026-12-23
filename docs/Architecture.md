@@ -117,6 +117,18 @@ A source with `max_urls_per_poll: 0` is in trial mode: it is polled and
 recorded, passes nothing on and marks nothing as seen. A trial search is still a
 paid request.
 
+A feed passes on only news. An item is dated by its publication date, else its
+update date, and enters only within the feed's `max_age_days` (7 when left out).
+The newest items come first, and `max_urls_per_poll` applies after the age limit.
+The first successful real poll saves a permanent starting point in
+`.seen_set.ron`, even for an empty feed: items dated more than 2 days before it,
+and undated items present at that poll, never enter. Failed polls and trials set
+none. A feed with memory but no starting point was in use before this rule, and
+only the age limit applies. Items that are too old are counted in the record's
+`too_old`, not marked as seen. An older build drops the starting points when it
+saves, so feeds added under this rule are removed from the source list before
+such a build runs.
+
 After publishing a morning archive, the worker that published it writes the same
 bytes to `output/.archive_history/`. A failed copy is only a warning.
 `scripts/Show-SourceReport.ps1` joins the record and the copies per source and day.
@@ -144,6 +156,12 @@ The poll worker records each source's last search Brave accepted in
 `SourcePollSkipped` with the age; that counts as scanned, not failed, and appears as
 "skipped" in the poll summary. Failed requests are not recorded, so they are retried on
 the next run. `HARVESTER_FORCE_BRAVE_SEARCH=1` lifts the limit for testing.
+
+The same file counts accepted requests per calendar month (UTC), including those
+whose answer could not be read. At 850, sources in trial mode are skipped for the
+rest of the month; at 1,000 every Brave source is, also when the 20-hour limit is
+lifted. The skip shows its reason and is not a failed source. If the file is lost
+or an older build saves it, that month's count starts again from zero.
 
 Both hosts overlap intake and processing: triage can start after the quiet
 interval while later downloads continue. Admissions split in window order at

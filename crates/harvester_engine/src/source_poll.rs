@@ -1,7 +1,7 @@
 use crate::path_policy::is_confined_to;
 use crate::rss_parse::{parse_feed_content, FeedEntry};
-use crate::RssSeenSet;
 use crate::SourceId;
+use crate::{FeedPollRules, RssSeenSet};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -91,6 +91,8 @@ pub struct SourcePollResult {
     pub parsed: usize,
     /// Count filtered by the seen-set (cross-cycle dedup). Zero for source types without dedup.
     pub dedup_filtered: usize,
+    /// Feed items past the age limit or from before the feed was first used.
+    pub too_old: usize,
     /// Every new link with its outcome, for the source record.
     pub links: Vec<OfferedLink>,
 }
@@ -173,6 +175,7 @@ pub fn poll_file_source(
         urls: passed_on_urls(&links),
         parsed,
         dedup_filtered: 0,
+        too_old: 0,
         links,
     })
 }
@@ -189,6 +192,7 @@ pub fn poll_curated_source(
         urls: passed_on_urls(&links),
         parsed,
         dedup_filtered: 0,
+        too_old: 0,
         links,
     }
 }
@@ -198,7 +202,7 @@ pub fn poll_rss_source(
     feed_bytes: &[u8],
     feed_url: &str,
     seen_set: &mut RssSeenSet,
-    max_urls_per_poll: Option<usize>,
+    rules: &FeedPollRules,
 ) -> Result<SourcePollResult, SourcePollError> {
     let entries = parse_feed_content(feed_bytes, feed_url).map_err(|err| {
         SourcePollError::FeedParseFailed {
@@ -208,9 +212,9 @@ pub fn poll_rss_source(
     })?;
 
     let parsed = entries.len();
-    let limit = max_urls_per_poll.unwrap_or(usize::MAX);
-    let selection = seen_set.filter_unseen_entries_limited(source_id.as_str(), entries, limit);
+    let selection = seen_set.select_entries(source_id.as_str(), entries, rules);
     let dedup_filtered = selection.repeats;
+    let too_old = selection.too_old;
     let links: Vec<_> = selection
         .passed_on
         .into_iter()
@@ -219,7 +223,7 @@ pub fn poll_rss_source(
             selection
                 .held_back
                 .into_iter()
-                .map(|entry| (entry, LinkOffer::beyond(limit))),
+                .map(|entry| (entry, LinkOffer::beyond(rules.limit))),
         )
         .filter_map(|(entry, offer)| OfferedLink::from_entry(entry, offer))
         .collect();
@@ -229,6 +233,7 @@ pub fn poll_rss_source(
         urls: passed_on_urls(&links),
         parsed,
         dedup_filtered,
+        too_old,
         links,
     })
 }
@@ -301,6 +306,14 @@ mod tests {
         assert_eq!(result.urls, vec!["https://a", "https://b"]);
     }
 
+    fn rules(limit: usize) -> FeedPollRules {
+        FeedPollRules {
+            max_age: chrono::Duration::days(7),
+            limit,
+            now: "2026-12-20T06:00:00Z".parse().unwrap(),
+        }
+    }
+
     fn rss_feed_content(items: &[(&str, Option<&str>)]) -> Vec<u8> {
         let items_xml: String = items
             .iter()
@@ -314,6 +327,7 @@ mod tests {
                 <item>
                     <title>{guid}</title>
                     <guid>{guid}</guid>
+                    <pubDate>Sat, 19 Dec 2026 08:00:00 +0000</pubDate>
                     {link}
                 </item>
             "#,
@@ -339,7 +353,7 @@ mod tests {
             &feed,
             "https://example.com/feed",
             &mut seen,
-            None,
+            &rules(usize::MAX),
         )
         .expect("poll success");
         assert_eq!(result.urls, vec!["https://example.com/1"]);
@@ -357,7 +371,7 @@ mod tests {
             &feed,
             "https://example.com/feed",
             &mut seen,
-            None,
+            &rules(usize::MAX),
         );
 
         let second = poll_rss_source(
@@ -365,7 +379,7 @@ mod tests {
             &feed,
             "https://example.com/feed",
             &mut seen,
-            None,
+            &rules(usize::MAX),
         )
         .expect("poll success");
         assert!(second.urls.is_empty());
@@ -386,7 +400,7 @@ mod tests {
             &next,
             "https://example.com/feed",
             &mut seen,
-            Some(1),
+            &rules(1),
         )
         .expect("poll success");
         assert_eq!(first.urls, vec!["https://example.com/1"]);
@@ -396,7 +410,7 @@ mod tests {
             &next,
             "https://example.com/feed",
             &mut seen,
-            Some(1),
+            &rules(1),
         )
         .expect("second poll success");
         assert_eq!(second.urls, vec!["https://example.com/2"]);
@@ -411,7 +425,7 @@ mod tests {
             &feed,
             "https://example.com/feed",
             &mut seen,
-            None,
+            &rules(usize::MAX),
         )
         .expect("poll success");
         assert!(result.urls.is_empty());
@@ -421,7 +435,7 @@ mod tests {
             &feed,
             "https://example.com/feed",
             &mut seen,
-            None,
+            &rules(usize::MAX),
         )
         .expect("poll success");
         assert!(again.urls.is_empty());
@@ -435,10 +449,19 @@ mod tests {
             b"not a feed",
             "https://example.com/feed",
             &mut seen,
-            None,
+            &rules(usize::MAX),
         )
         .unwrap_err();
         assert!(matches!(err, SourcePollError::FeedParseFailed { .. }));
+    }
+
+    #[test]
+    fn a_failed_poll_sets_no_starting_point() {
+        let mut seen = RssSeenSet::new();
+        let id = SourceId::new("rss").unwrap();
+        let url = "https://example.com/feed";
+        poll_rss_source(id, b"not a feed", url, &mut seen, &rules(5)).unwrap_err();
+        assert_eq!(seen, RssSeenSet::new());
     }
 
     const FEED: &[u8] = br#"<?xml version="1.0"?>
@@ -454,7 +477,7 @@ mod tests {
             FEED,
             "https://example.com/feed",
             seen,
-            Some(limit),
+            &rules(limit),
         )
         .unwrap()
     }
@@ -463,7 +486,7 @@ mod tests {
     fn feed_poll_reports_passed_on_and_held_back_links_with_dates() {
         let result = poll_feed(&mut RssSeenSet::new(), 1);
 
-        assert_eq!(result.urls, ["https://example.com/a"]);
+        assert_eq!(result.urls, ["https://example.com/b"]);
         let offers: Vec<_> = result
             .links
             .iter()
@@ -472,18 +495,18 @@ mod tests {
         assert_eq!(
             offers,
             [
-                ("https://example.com/a", LinkOffer::PassedOn),
-                ("https://example.com/b", LinkOffer::HeldBack),
+                ("https://example.com/b", LinkOffer::PassedOn),
+                ("https://example.com/a", LinkOffer::HeldBack),
             ]
         );
-        let first = &result.links[0];
+        let first = &result.links[1];
         assert_eq!(first.title.as_deref(), Some("First"));
         assert_eq!(
             first.published.as_deref(),
             Some("2026-12-20T01:00:00+00:00")
         );
         assert_eq!(first.updated.as_deref(), Some("2026-12-20T02:00:00+00:00"));
-        assert_eq!(result.links[1].published, None);
+        assert_eq!(result.links[0].published, None);
     }
 
     #[test]

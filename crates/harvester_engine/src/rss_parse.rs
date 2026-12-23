@@ -23,6 +23,11 @@ pub struct RssPollItem {
 }
 
 impl FeedEntry {
+    /// The publication date, else the update date.
+    pub fn date(&self) -> Option<DateTime<Utc>> {
+        self.published.or(self.updated)
+    }
+
     /// Returns a `RssPollItem` if a usable URL was extracted.
     pub fn into_poll_item(self) -> Option<RssPollItem> {
         self.url.map(|url| RssPollItem {

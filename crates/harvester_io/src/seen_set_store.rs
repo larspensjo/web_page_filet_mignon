@@ -307,7 +307,7 @@ mod tests {
     fn a_trial_poll_leaves_the_saved_memory_unchanged_across_a_restart() {
         init_logging();
         const FEED: &str = r#"<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
-<item><guid isPermaLink="false">a</guid><link>https://example.com/a</link></item>
+<item><guid isPermaLink="false">a</guid><pubDate>Sat, 19 Dec 2026 08:00:00 +0000</pubDate><link>https://example.com/a</link></item>
 <item><guid isPermaLink="false">bare</guid><title>No address</title></item></channel></rss>"#;
         let poll = |set: &mut RssSeenSet, limit| {
             harvester_engine::poll_rss_source(
@@ -315,7 +315,11 @@ mod tests {
                 FEED.as_bytes(),
                 "https://example.com/feed",
                 set,
-                Some(limit),
+                &harvester_engine::FeedPollRules {
+                    max_age: chrono::Duration::days(7),
+                    limit,
+                    now: "2026-12-20T06:00:00Z".parse().unwrap(),
+                },
             )
             .unwrap()
         };

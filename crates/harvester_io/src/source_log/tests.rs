@@ -4,7 +4,7 @@ use harvester_engine::{RssSeenSet, SourceType};
 use tempfile::TempDir;
 
 const FEED: &str = r#"<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
-<item><guid isPermaLink="false">a</guid><title>A</title><link>https://news.example/a</link></item>
+<item><guid isPermaLink="false">a</guid><pubDate>Sat, 19 Dec 2026 08:00:00 +0000</pubDate><title>A</title><link>https://news.example/a</link></item>
 <item><guid isPermaLink="false">none</guid><title>No address</title></item>
 </channel></rss>"#;
 
@@ -41,6 +41,7 @@ fn source(limit: Option<usize>) -> SourceConfig {
         id: SourceId::new("feed").unwrap(),
         source_type: SourceType::Rss {
             feed_url: "https://news.example/feed".into(),
+            max_age_days: None,
         },
         enabled: true,
         max_urls_per_poll: limit,
@@ -69,7 +70,11 @@ fn poll_and_reducer_lines_share_one_readable_file_and_run_name() {
         FEED.as_bytes(),
         "https://news.example/feed",
         &mut RssSeenSet::new(),
-        Some(5),
+        &harvester_engine::FeedPollRules {
+            max_age: chrono::Duration::days(7),
+            limit: 5,
+            now: "2026-12-20T06:00:00Z".parse().unwrap(),
+        },
     )
     .unwrap();
     PollLog::new(log.clone()).answered(&id, SourceKind::Rss, false, &result);

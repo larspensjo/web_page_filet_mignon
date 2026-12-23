@@ -11,14 +11,26 @@ use crate::SourceId;
 /// earlier without skipping a day.
 pub const BRAVE_MIN_SEARCH_INTERVAL_HOURS: i64 = 20;
 
+/// Accepted requests after which no Brave source is searched for the rest of
+/// the calendar month (UTC).
+pub const BRAVE_MONTHLY_LIMIT: u32 = 1_000;
+/// Trial searches stop earlier, to leave the rest for the real ones.
+pub const BRAVE_TRIAL_MONTHLY_LIMIT: u32 = 850;
+
+fn month_key(at: DateTime<Utc>) -> String {
+    at.format("%Y-%m").to_string()
+}
+
 /// Records when each Brave source last completed a search Brave accepted.
 ///
 /// Failed requests are never recorded, so a source that failed is searched
-/// again on the next run.
+/// again on the next run. Every accepted request also counts towards its month.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct BraveSearchLog {
     #[serde(default)]
     last_success_utc: BTreeMap<SourceId, DateTime<Utc>>,
+    #[serde(default)]
+    accepted_per_month: BTreeMap<String, u32>,
 }
 
 impl BraveSearchLog {
@@ -28,6 +40,27 @@ impl BraveSearchLog {
 
     pub fn record_success(&mut self, id: &SourceId, at: DateTime<Utc>) {
         self.last_success_utc.insert(id.clone(), at);
+        *self.accepted_per_month.entry(month_key(at)).or_default() += 1;
+    }
+
+    /// Why no search may be made now because of the month's requests so far.
+    pub fn monthly_stop(&self, trial: bool, now: DateTime<Utc>) -> Option<String> {
+        let used = self
+            .accepted_per_month
+            .get(&month_key(now))
+            .copied()
+            .unwrap_or(0);
+        if used >= BRAVE_MONTHLY_LIMIT {
+            Some(format!(
+                "{used} searches this month; all searches stop at {BRAVE_MONTHLY_LIMIT}"
+            ))
+        } else if trial && used >= BRAVE_TRIAL_MONTHLY_LIMIT {
+            Some(format!(
+                "{used} searches this month; trial searches stop at {BRAVE_TRIAL_MONTHLY_LIMIT}"
+            ))
+        } else {
+            None
+        }
     }
 
     /// Age of the source's last successful search when it is too recent to
@@ -99,6 +132,41 @@ mod tests {
         let mut log = BraveSearchLog::new();
         log.record_success(&id("brave-a"), at(3));
         assert_eq!(log.recent_search_age(&id("brave-a"), at(0)), None);
+    }
+
+    fn log_with(accepted: u32, when: DateTime<Utc>) -> BraveSearchLog {
+        let mut log = BraveSearchLog::new();
+        for _ in 0..accepted {
+            log.record_success(&id("brave-a"), when);
+        }
+        ron::from_str(&ron::to_string(&log).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn trials_stop_before_real_searches_and_both_resume_next_month() {
+        let december: DateTime<Utc> = "2026-12-31T23:59:00Z".parse().unwrap();
+        let january = december + Duration::minutes(2);
+
+        let log = log_with(BRAVE_TRIAL_MONTHLY_LIMIT - 1, december);
+        assert_eq!(log.monthly_stop(true, december), None);
+
+        let log = log_with(BRAVE_TRIAL_MONTHLY_LIMIT, december);
+        assert!(log.monthly_stop(true, december).unwrap().contains("trial"));
+        assert_eq!(log.monthly_stop(false, december), None);
+        assert_eq!(log.monthly_stop(true, january), None);
+
+        let log = log_with(BRAVE_MONTHLY_LIMIT, december);
+        assert!(log.monthly_stop(true, december).is_some());
+        assert!(log.monthly_stop(false, december).is_some());
+        assert_eq!(log.monthly_stop(false, january), None);
+    }
+
+    #[test]
+    fn a_log_from_an_older_build_loads_with_nothing_counted() {
+        let log: BraveSearchLog =
+            ron::from_str(r#"(last_success_utc: {"brave-a": "2027-01-15T08:00:00Z"})"#).unwrap();
+        assert!(log.recent_search_age(&id("brave-a"), at(5)).is_some());
+        assert_eq!(log.monthly_stop(true, at(5)), None);
     }
 
     #[test]

@@ -9,8 +9,8 @@ use harvester_engine::llm::handle::FailureCause;
 use harvester_engine::llm::prompt::PromptId;
 use harvester_engine::llm::{LlmCompletionError, LlmError, LlmEvent, LlmRunMetadata};
 use harvester_engine::{
-    brave_skip_reason, poll_rss_source, BraveSearchLog, BraveSeenSet, FetchSettings, LinkOffer,
-    OfferedLink, RssSeenSet, SourceId, SourceKind, SourcePollResult, UrlPolicy,
+    brave_skip_reason, poll_rss_source, BraveSearchLog, BraveSeenSet, FeedPollRules, FetchSettings,
+    LinkOffer, OfferedLink, RssSeenSet, SourceId, SourceKind, SourcePollResult, UrlPolicy,
 };
 use reqwest::blocking::Client;
 use reqwest::header::{HeaderValue, ACCEPT};
@@ -83,9 +83,9 @@ pub fn handle_rss_source_poll(
     url_policy: &UrlPolicy,
     fetch_settings: &FetchSettings,
     context: &mut RssPollContext,
-    max_urls_per_poll: Option<usize>,
+    rules: &FeedPollRules,
 ) {
-    let trial = max_urls_per_poll == Some(0);
+    let trial = rules.limit == 0;
     let bytes = match fetch_feed(feed_url, url_policy, fetch_settings) {
         Ok(bytes) => bytes,
         Err(reason) => {
@@ -106,13 +106,8 @@ pub fn handle_rss_source_poll(
             return;
         }
     };
-    let result = match poll_rss_source(
-        source_id.clone(),
-        &bytes,
-        feed_url,
-        context.seen_set,
-        max_urls_per_poll,
-    ) {
+    let result = match poll_rss_source(source_id.clone(), &bytes, feed_url, context.seen_set, rules)
+    {
         Ok(result) => result,
         Err(err) => {
             engine_warn!("[rss-poll] {} failed: {}", source_id, err);
@@ -137,10 +132,11 @@ pub fn handle_rss_source_poll(
     }
 
     engine_info!(
-        "[rss-poll] {} => {} parsed, {} after dedup, {} emitted",
+        "[rss-poll] {} => {} parsed, {} after dedup, {} too old, {} emitted",
         source_id,
         result.parsed,
         result.parsed - result.dedup_filtered,
+        result.too_old,
         result.urls.len()
     );
     if let Some(log) = context.source_log {
@@ -748,7 +744,8 @@ pub(crate) fn fetch_brave_results_with_url(
 
 /// Handle a single Brave News source poll.
 ///
-/// Flow: require the startup key, skip sources searched within the minimum interval,
+/// Flow: skip sources searched within the minimum interval or stopped by the
+/// monthly ceiling, require the startup key,
 /// fetch and record the accepted search, parse results, select unseen URLs
 /// up to the per-poll limit, persist seen state, then emit the selected URLs.
 pub fn handle_brave_source_poll(
@@ -787,21 +784,24 @@ fn handle_brave_source_poll_with_url(
     let brave_seen_set = &mut context.brave_seen_set;
     let brave_seen_set_path = context.brave_seen_set_path;
     let brave_metadata_path = context.brave_metadata_path;
-    if !context.force_search {
-        if let Some(age) = context
-            .search_log
-            .recent_search_age(source_id, chrono::Utc::now())
-        {
-            let reason = brave_skip_reason(age);
-            engine_info!("[brave-poll] {} skipped: {}", source_id, reason);
-            unanswered(PollRequest::Skipped, &reason);
-            let _ = msg_tx.send(Msg::SourcePollSkipped {
-                source_id: source_id.clone(),
-                kind: SourceKind::Brave,
-                reason,
-            });
-            return;
-        }
+    let now = chrono::Utc::now();
+    let searched_recently = if context.force_search {
+        None
+    } else {
+        context.search_log.recent_search_age(source_id, now)
+    };
+    let skip_reason = searched_recently
+        .map(brave_skip_reason)
+        .or_else(|| context.search_log.monthly_stop(trial, now));
+    if let Some(reason) = skip_reason {
+        engine_info!("[brave-poll] {} skipped: {}", source_id, reason);
+        unanswered(PollRequest::Skipped, &reason);
+        let _ = msg_tx.send(Msg::SourcePollSkipped {
+            source_id: source_id.clone(),
+            kind: SourceKind::Brave,
+            reason,
+        });
+        return;
     }
     let Some(api_key) = context.api_key else {
         let entry = crate::credentials::CredentialEntry::BraveSearch.target_name();
@@ -922,6 +922,7 @@ fn handle_brave_source_poll_with_url(
                         urls: Vec::new(),
                         parsed: parsed_count,
                         dedup_filtered,
+                        too_old: 0,
                         links,
                     },
                 );
@@ -1344,5 +1345,47 @@ mod brave_fetch_tests {
             matches!(&msg, Msg::SourcePollFailed { error, .. } if error.contains("relative URL")),
             "expected a search attempt, got {msg:?}"
         );
+    }
+
+    #[test]
+    fn the_monthly_ceiling_skips_even_a_forced_search() {
+        let mut search_log = BraveSearchLog::new();
+        for _ in 0..harvester_engine::BRAVE_MONTHLY_LIMIT {
+            search_log.record_success(&brave_test_id(), chrono::Utc::now());
+        }
+
+        let msg = poll_brave(
+            &mut search_log,
+            true,
+            Some(&synthetic_key("key")),
+            "invalid URL",
+        );
+        assert!(
+            matches!(&msg, Msg::SourcePollSkipped { reason, .. } if reason.contains("1000 searches this month")),
+            "expected a skipped source, got {msg:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_paid_search_with_an_unreadable_answer_counts_towards_the_month() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
+            .mount(&server)
+            .await;
+        let uri = server.uri();
+        tokio::task::spawn_blocking(move || {
+            let mut search_log = BraveSearchLog::new();
+            for _ in 1..harvester_engine::BRAVE_MONTHLY_LIMIT {
+                search_log.record_success(&brave_test_id(), chrono::Utc::now());
+            }
+            let key = synthetic_key("key");
+            let paid = poll_brave(&mut search_log, true, Some(&key), &uri);
+            assert!(matches!(paid, Msg::SourcePollFailed { .. }), "{paid:?}");
+            let next = poll_brave(&mut search_log, true, Some(&key), &uri);
+            assert!(matches!(next, Msg::SourcePollSkipped { .. }), "{next:?}");
+        })
+        .await
+        .unwrap();
     }
 }

@@ -264,6 +264,19 @@ as Harvester-internal state. See [docs/CorpusFormat.md](docs/CorpusFormat.md).
 The editable source registry is stored as `output/.sources.ron` by default, so
 backing up the output directory also preserves the configured web sources.
 
+Settings that limit what a source brings:
+
+- `max_urls_per_poll` on any source: links passed on per run. `Some(0)` is trial
+  mode: the source is polled and recorded, but nothing is passed on or remembered.
+  A trial search is still a paid request.
+- `max_age_days` inside a feed's `Rss(...)`: older items never enter. Left out, it
+  is 7. Example: `Rss(feed_url: "https://example.com/feed", max_age_days: Some(3))`.
+
+A new feed starts at its first real run and never passes on its earlier history.
+If a feed's address changes, give it a new `id` so that it starts afresh. Brave
+searches stop at 1,000 accepted requests in a calendar month, and trial searches
+at 850.
+
 For day-to-day use across multiple worktrees, each worktree runs its own binaries against its own `output/` folder.
 
 ## Documentation

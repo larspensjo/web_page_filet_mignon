@@ -4,7 +4,8 @@ use std::time::Instant;
 use engine_logging::{engine_info, engine_warn};
 use harvester_core::{Msg, SourceRegistryProblem};
 use harvester_engine::{
-    poll_curated_source, poll_file_source, SourceKind, SourcePollResult, SourceType,
+    poll_curated_source, poll_file_source, FeedPollRules, SourceKind, SourcePollResult, SourceType,
+    DEFAULT_FEED_MAX_AGE_DAYS,
 };
 
 use crate::effect_helpers::{
@@ -184,7 +185,17 @@ impl EffectRunner {
                             dedup_filtered: result.dedup_filtered,
                         });
                     }
-                    SourceType::Rss { feed_url } => {
+                    SourceType::Rss {
+                        feed_url,
+                        max_age_days,
+                    } => {
+                        let rules = FeedPollRules {
+                            max_age: chrono::Duration::days(
+                                max_age_days.unwrap_or(DEFAULT_FEED_MAX_AGE_DAYS),
+                            ),
+                            limit: config.max_urls_per_poll.unwrap_or(usize::MAX),
+                            now: chrono::Utc::now(),
+                        };
                         let mut context = RssPollContext {
                             seen_set: &mut seen_set,
                             seen_set_path: &seen_set_path,
@@ -197,7 +208,7 @@ impl EffectRunner {
                             &url_policy,
                             &fetch_settings,
                             &mut context,
-                            config.max_urls_per_poll,
+                            &rules,
                         );
                         engine_info!(
                             "[poll-all-timing] source={} kind=rss elapsed_ms={}",

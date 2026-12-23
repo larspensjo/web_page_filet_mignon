@@ -601,3 +601,12 @@ Consequences: Refines 2026-11-27 "Archive windows are half-open" and 2026-12-19 
 Decision: A story excluded by hand stays excluded until the checkpoint changes, by any path, and then ends; a failed, interrupted, held-back or empty export keeps it. Never end an exclusion before the checkpoint change is saved, and never let one outlive it.
 Context: Exclusions were cleared when a checkpoint export was submitted, so a failed export's retry could include a removed story; an exclusion names a news event, so a longer life would hide later articles on it.
 Consequences: The exclusion file gains an optional field that older builds ignore.
+
+## 2026-12-23 - Old feed items never enter as new
+Decision: A feed item older than its source's age limit shall not enter a run, and an item from before a feed was first used shall never enter later. Never let a feed's history fill a run's limit.
+Context: On quiet days a feed's limit was refilled with old items, which then looked freshly published.
+
+## 2026-12-23 - Brave searches stop at the included monthly amount
+Decision: Harvester shall make at most 1,000 accepted Brave requests in a calendar month, and trial searches shall stop at 850. Never let a trial use up the searches the morning brief depends on.
+Context: The 20-hour rule limits each search, not the month, and more searches are being added.
+Consequences: Refines 2026-10-30 "Brave sources are searched at most once per 20 hours"; that entry is not edited.

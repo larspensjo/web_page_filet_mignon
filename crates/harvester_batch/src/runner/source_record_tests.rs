@@ -55,7 +55,8 @@ fn feed(server: &MockServer, routes: &[&str]) -> ResponseTemplate {
         .iter()
         .map(|route| {
             let url = format!("{}{route}", server.uri());
-            format!("<item><guid>{url}</guid><title>{route}</title><link>{url}</link></item>")
+            let date = chrono::Utc::now().to_rfc2822();
+            format!("<item><guid>{url}</guid><pubDate>{date}</pubDate><title>{route}</title><link>{url}</link></item>")
         })
         .collect();
     ResponseTemplate::new(200).set_body_raw(

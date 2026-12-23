@@ -70,6 +70,7 @@ impl PollLog {
                 readable: Some(true),
                 returned: result.parsed,
                 repeats: result.dedup_filtered,
+                too_old: result.too_old,
                 links: &result.links,
                 ..PollRecord::new(source_id, kind, trial, PollRequest::Accepted)
             },
@@ -122,6 +123,7 @@ struct PollRecord<'a> {
     reason: Option<&'a str>,
     returned: usize,
     repeats: usize,
+    too_old: usize,
     links: &'a [OfferedLink],
 }
 
@@ -136,6 +138,7 @@ impl<'a> PollRecord<'a> {
             reason: None,
             returned: 0,
             repeats: 0,
+            too_old: 0,
             links: &[],
         }
     }
@@ -325,6 +328,7 @@ impl SourceLog {
                 "reason": poll.reason,
                 "returned": poll.returned,
                 "repeats": poll.repeats,
+                "too_old": poll.too_old,
                 "held_back": count(LinkOffer::HeldBack),
                 "trial_links": count(LinkOffer::Trial),
                 "passed_on": count(LinkOffer::PassedOn),
