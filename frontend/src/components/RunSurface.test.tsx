@@ -2,6 +2,7 @@ import aiUnavailable from "@fixtures/snapshots/ai_unavailable.json";
 import exportUnavailable from "@fixtures/snapshots/export_unavailable_during_run.json";
 import overlappingActiveStages from "@fixtures/snapshots/overlapping_active_stages.json";
 import reprocessNotice from "@fixtures/snapshots/reprocess_notice.json";
+import betweenRuns from "@fixtures/snapshots/review_between_runs_idle.json";
 import runFinishedWithDownloadDeferral from "@fixtures/snapshots/run_finished_with_download_deferral.json";
 import runFinishedWithNotice from "@fixtures/snapshots/run_finished_with_notice.json";
 import runFinishedWithSourceFailures from "@fixtures/snapshots/run_finished_with_source_failures.json";
@@ -87,6 +88,17 @@ function renderExpanded(view: ReactElement) {
 	const result = render(view);
 	expandDetails();
 	return result;
+}
+
+function expectSafeRunFocus() {
+	const heading = screen.getByRole("heading", { name: "Run" });
+	expect(heading).toHaveFocus();
+	expect(heading).toHaveAttribute("tabindex", "-1");
+	for (const key of ["Enter", " "]) {
+		fireEvent.keyDown(heading, { key });
+		fireEvent.keyUp(heading, { key });
+	}
+	expect(dispatchIntent).not.toHaveBeenCalledWith({ type: "RunPipeline" });
 }
 
 function stageRow(stage: StageName): HTMLElement {
@@ -1137,7 +1149,12 @@ describe("RunSurface", () => {
 			},
 		};
 		const { rerender } = renderExpanded(<RunSurface view={firstView} />);
-		expect(document.querySelectorAll(".activity-entry")).toHaveLength(2);
+		expect(
+			Array.from(
+				document.querySelectorAll(".activity-url"),
+				(entry) => entry.textContent,
+			),
+		).toEqual(firstActivity.map(({ url }) => url));
 
 		const secondActivity = [
 			{
@@ -1208,7 +1225,9 @@ describe("RunSurface", () => {
 		const warning = screen.getByText(noSaveNotice);
 		expect(warning).toHaveAttribute("role", "status");
 		expect(warning).toHaveClass("run-reprocess-notice--warning");
-		expect(warning.previousElementSibling).toHaveClass("run-surface-header");
+		const region = screen.getByRole("region", { name: "Run details" });
+		expect(region).toContainElement(warning);
+		expect(region.previousElementSibling).toHaveClass("run-surface-header");
 	});
 
 	it("renders a single primary Run and sends a Full run intent", () => {
@@ -1488,6 +1507,112 @@ describe("RunSurface", () => {
 		).toHaveLength(0);
 	});
 
+	it("expanded details share one labelled scroll region", () => {
+		renderExpanded(<RunSurface view={inProgress.view} />);
+		const region = screen.getByRole("region", { name: "Run details" });
+		expect(region).toHaveAttribute("tabindex", "0");
+		expect(
+			within(region).getByRole("list", { name: "Pipeline stages" }),
+		).toBeVisible();
+		expect(
+			within(region).getByRole("region", { name: "Activity" }),
+		).toBeVisible();
+		for (const name of ["Run", "Stop", "Hide run details"]) {
+			expect(region).not.toContainElement(screen.getByRole("button", { name }));
+		}
+
+		region.focus();
+		fireEvent.click(screen.getByRole("button", { name: "Hide run details" }));
+		expect(region).not.toBeVisible();
+		expect(region).not.toHaveAttribute("tabindex");
+		expectSafeRunFocus();
+	});
+
+	it("focuses the Run heading when a run ends with the region focused", () => {
+		const idle = betweenRuns as unknown as SnapshotEnvelope;
+		const { rerender } = renderExpanded(<RunSurface view={inProgress.view} />);
+		const region = screen.getByRole("region", { name: "Run details" });
+		region.focus();
+		rerender(<RunSurface view={idle.view} />);
+		expect(region).not.toBeVisible();
+		expect(region).not.toHaveAttribute("tabindex");
+		expectSafeRunFocus();
+	});
+
+	it("focuses the Run heading when a run ends with the disclosure focused", () => {
+		const { rerender } = renderExpanded(<RunSurface view={inProgress.view} />);
+		screen.getByRole("button", { name: "Hide run details" }).focus();
+		rerender(<RunSurface view={finished.view} />);
+		expectSafeRunFocus();
+	});
+
+	it("notices scroll with the details and dismissal keeps focus in the Run header", () => {
+		const { rerender } = renderExpanded(
+			<RunSurface
+				view={{
+					...reprocess.view,
+					run_completion_notice: finished.view.run_completion_notice,
+					runtime_state_unavailable_message: "Runtime history unavailable",
+					ai_unavailable_message: "AI unavailable",
+				}}
+			/>,
+		);
+		const region = screen.getByRole("region", { name: "Run details" });
+		expect(
+			within(region).getByRole("list", { name: "Pipeline stages" }),
+		).toBeVisible();
+		expect(within(region).getAllByRole("status")).toHaveLength(4);
+		const dismiss = within(region).getByRole("button", { name: "Dismiss" });
+		dismiss.focus();
+		fireEvent.click(dismiss);
+		expect(dispatchIntent).toHaveBeenLastCalledWith({
+			type: "DismissRunFinishedNotice",
+		});
+		expect(dismiss).toHaveFocus();
+		rerender(<RunSurface view={reprocess.view} />);
+		expect(dismiss).not.toBeInTheDocument();
+		expectSafeRunFocus();
+
+		rerender(<RunSurface view={finished.view} />);
+		const idleDismiss = screen.getByRole("button", { name: "Dismiss" });
+		idleDismiss.focus();
+		fireEvent.click(idleDismiss);
+		const idle = betweenRuns as unknown as SnapshotEnvelope;
+		rerender(<RunSurface view={idle.view} />);
+		expectSafeRunFocus();
+	});
+
+	it.each([
+		"runtime_state_unavailable_message",
+		"ai_unavailable_message",
+	] as const)(
+		"scrolls to a new %s and preserves focus and subsequent scroll position",
+		(warningField) => {
+			const view = {
+				...inProgress.view,
+				runtime_state_unavailable_message: null,
+				ai_unavailable_message: null,
+			};
+			const { rerender } = renderExpanded(<RunSurface view={view} />);
+			const region = screen.getByRole("region", { name: "Run details" });
+			region.focus();
+			region.scrollTop = 90;
+			rerender(<RunSurface view={{ ...view }} />);
+			expect(region.scrollTop).toBe(90);
+
+			const warned = { ...view, [warningField]: "Saved state unavailable" };
+			rerender(<RunSurface view={warned} />);
+			expect(region.scrollTop).toBe(0);
+			expect(region).toHaveFocus();
+			expect(within(region).getByText("Saved state unavailable")).toBeVisible();
+
+			region.scrollTop = 60;
+			rerender(<RunSurface view={{ ...warned }} />);
+			expect(region.scrollTop).toBe(60);
+			expect(region).toHaveFocus();
+		},
+	);
+
 	it("uses the shared remaining-work percentages for compact fills and leaves Loading empty", () => {
 		const stages = ownerRunEndStages();
 		render(<RunSurface view={viewWithStages(stages)} />);
@@ -1546,8 +1671,8 @@ describe("RunSurface", () => {
 		).not.toBeInTheDocument();
 	});
 
-	it("starts expanded with initialDetailsExpanded and still allows collapse", () => {
-		render(<RunSurface view={inProgress.view} initialDetailsExpanded />);
+	it("starts expanded in probe mode and still allows collapse", () => {
+		render(<RunSurface view={inProgress.view} probeMode />);
 		const toggle = screen.getByRole("button", { name: "Hide run details" });
 		expect(toggle).toHaveAttribute("aria-expanded", "true");
 		expect(

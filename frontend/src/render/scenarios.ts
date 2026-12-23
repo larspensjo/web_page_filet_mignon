@@ -51,7 +51,10 @@ export const reviewSnapshots = [
 
 function step(
 	name: string,
-	fixture: (typeof reviewSnapshots)[number][1] | typeof notice,
+	fixture:
+		| (typeof reviewSnapshots)[number][1]
+		| typeof notice
+		| SnapshotEnvelope,
 	expected: Expectation,
 	expanded?: Expectation,
 ): Step {
@@ -72,6 +75,30 @@ const firstRun = step("run-one", runOne, active, {
 const reader = step("long-article", longArticle, {
 	selector: "#reading-title",
 });
+const combinedRun = combined as unknown as SnapshotEnvelope;
+const resultsView = (results as unknown as SnapshotEnvelope).view;
+const expandedResults: SnapshotEnvelope = {
+	...combinedRun,
+	view: {
+		...combinedRun.view,
+		desktop_job_list: {
+			...resultsView.desktop_job_list,
+			selected_job: combinedRun.view.desktop_job_list.selected_job,
+		},
+		signal_candidate_rows: resultsView.signal_candidate_rows.map(
+			(candidate, index) =>
+				index === 0
+					? {
+							...candidate,
+							themes: Array.from({ length: 6 }, (_, index) =>
+								`Theme-${index + 1}-`.padEnd(32, "W"),
+							),
+						}
+					: candidate,
+		),
+	},
+};
+
 export const scenarios: Record<string, Scenario> = {
 	results: {
 		steps: [
@@ -135,6 +162,19 @@ export const scenarios: Record<string, Scenario> = {
 				"combined-workspace",
 				combined,
 				{ selector: ".job-pane > .list-hint", text: "Showing the newest 400" },
+				{ selector: ".activity-entry:nth-child(50)" },
+			),
+		],
+	},
+	"expanded-results": {
+		steps: [
+			step(
+				"expanded-results",
+				expandedResults,
+				{
+					selector: ".job-list-item:first-child .candidate-theme-overflow",
+					text: "+3",
+				},
 				{ selector: ".activity-entry:nth-child(50)" },
 			),
 		],

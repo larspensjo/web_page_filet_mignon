@@ -104,6 +104,25 @@ function emitSnapshot(next: SnapshotEnvelope) {
 	act(() => listener({ payload: next }));
 }
 
+function candidateRow(
+	overrides: Partial<SignalCandidateRow>,
+): SignalCandidateRow {
+	return {
+		job_id: 1,
+		url: "https://example.invalid/candidate",
+		score: 88,
+		score_band: "High",
+		source_tier: "Tier1",
+		gist_truncated: "Candidate gist",
+		themes: [],
+		dupes_count: 0,
+		state_label: "Scored",
+		signal_key: "signal-key",
+		outcome: "Selected",
+		...overrides,
+	};
+}
+
 describe("job list", () => {
 	afterEach(() => {
 		cleanup();
@@ -357,6 +376,40 @@ describe("job list", () => {
 			screen.queryByRole("textbox", { name: "Search articles" }),
 		).not.toBeInTheDocument();
 	});
+
+	it.each([3, 4, 6])(
+		"shows the first three of %i Results themes",
+		async (count) => {
+			const themes = Array.from({ length: count }, (_, index) =>
+				`Theme ${index + 1}`.padEnd(32, "x"),
+			);
+			snapshot = {
+				...corpus,
+				view: {
+					...corpus.view,
+					desktop_job_list: {
+						...corpus.view.desktop_job_list,
+						mode: "Results",
+					},
+					signal_candidate_rows: [candidateRow({ job_id: 7, themes })],
+				},
+			};
+			await renderLoaded();
+			const row = screen.getByRole("button", {
+				name: "Candidate gist, score 88, high, tier 1, selected",
+			});
+			for (const theme of themes.slice(0, 3))
+				expect(within(row).getByText(theme)).toBeVisible();
+			for (const theme of themes.slice(3))
+				expect(within(row).queryByText(theme)).not.toBeInTheDocument();
+			if (count > 3) {
+				expect(within(row).getByText(`+${count - 3}`)).toBeVisible();
+				expect(row).toHaveAccessibleDescription(`${count - 3} more themes`);
+			} else {
+				expect(row).not.toHaveAttribute("aria-describedby");
+			}
+		},
+	);
 
 	it("explains when Results mode has no candidates", async () => {
 		snapshot = {
@@ -1228,25 +1281,6 @@ describe("modals and chrome", () => {
 		act(() => listener({ payload }));
 	}
 
-	function candidateRow(
-		overrides: Partial<SignalCandidateRow>,
-	): SignalCandidateRow {
-		return {
-			job_id: 1,
-			url: "https://example.invalid/candidate",
-			score: 88,
-			score_band: "High",
-			source_tier: "Tier1",
-			gist_truncated: "Candidate gist",
-			themes: [],
-			dupes_count: 0,
-			state_label: "Scored",
-			signal_key: "signal-key",
-			outcome: "Selected",
-			...overrides,
-		};
-	}
-
 	it("opens the archive modal from the channel-2 command and cancels on Escape", async () => {
 		await renderWithCommands();
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -1661,5 +1695,9 @@ describe("modals and chrome", () => {
 		expect(
 			screen.getByRole("list", { name: "Pipeline stages" }),
 		).toBeInTheDocument();
+		expect(screen.getByRole("region", { name: "Run" })).toHaveAttribute(
+			"data-layout",
+			"uncapped",
+		);
 	});
 });

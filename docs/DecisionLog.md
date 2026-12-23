@@ -620,3 +620,8 @@ Refs: docs/Architecture.md (launch policy); scripts/lib/HarvesterLaunch.psm1
 Decision: The archive meter at the top of the desktop window shows how many articles are picked for the next brief, with no target and no progress bar. Never present that count as progress toward a fixed number.
 Context: Each morning run restarts the count, and the number of days between morning runs varies, so a goal of 150 no longer means anything.
 Consequences: Refines 2026-10-07 "The desktop archive meter counts selected scored articles toward a fixed target" and 2026-10-12 "The live archive meter shows the recomputed selection count"; how articles are picked and counted is unchanged.
+
+## 2026-12-23 - Expanded run details never push the article out of the window
+Decision: Expanded run details use only the height the window can spare and scroll inside it, with Run, Stop and the collapse control always in view. Never let run details hide the selected headline or every row of the article list at 960×720 or larger.
+Context: With a full activity feed, no part of the article list or the article was visible at the default window size.
+Consequences: Refines 2026-10-18 "Desktop run progress is a compact glance by default"; the details still start collapsed.

@@ -34,6 +34,32 @@
 	background: var(--surface);
 }
 
+.run-surface[data-details-expanded]:not([data-layout="uncapped"]) {
+	display: flex;
+	flex: 0 1 auto;
+	flex-direction: column;
+	/* The header, padding and the smallest details region; shorter windows scroll the page. */
+	min-height: 10.5rem;
+}
+
+.run-surface[data-details-expanded]:not([data-layout="uncapped"]) + .workspace {
+	min-height: var(--workspace-min-height);
+}
+
+.run-surface-header {
+	flex: none;
+}
+
+.run-surface[data-details-expanded]:not([data-layout="uncapped"]) .run-body {
+	min-height: 6rem;
+	max-height: var(--run-details-max-height);
+	overflow-y: auto;
+}
+
+.run-body:focus-visible {
+	outline: 2px solid var(--ring-focus);
+}
+
 .run-surface-header,
 .run-summary,
 .run-actions,
@@ -202,6 +228,11 @@
 	flex-direction: column;
 	gap: var(--space-tight);
 	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.run-notice button {
+	flex: none;
 }
 
 .run-notice-detail {
@@ -219,6 +250,7 @@
 	color: var(--text-tertiary);
 	font-size: var(--metadata-size);
 	line-height: var(--metadata-line-height);
+	overflow-wrap: anywhere;
 }
 
 .run-reprocess-notice--warning {
@@ -231,6 +263,11 @@
 
 .run-details {
 	margin-top: var(--space-pane);
+}
+
+/* Keeps the right-hand column clear of the shared scrollbar. */
+.run-surface:not([data-layout="uncapped"]) .run-details {
+	padding-right: var(--space-control);
 }
 
 .stage-list,
@@ -339,7 +376,7 @@
 	line-height: var(--metadata-line-height);
 }
 
-.activity-list {
+.run-surface[data-layout="uncapped"] .activity-list {
 	max-height: calc(var(--space-major) * 6);
 	overflow-y: auto;
 }
@@ -556,6 +593,14 @@
 	background: var(--surface-overlay);
 	color: var(--text-tertiary);
 	padding: var(--space-tight) var(--space-compact);
+}
+
+.candidate-theme {
+	display: block;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .fetched-time,

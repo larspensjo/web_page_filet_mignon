@@ -1,6 +1,6 @@
 # Plan: act on the desktop UI review (docs/UIReview.md)
 
-**Status: revision 3 (2026-12-23). Phase 0 done. Phase 1 done (wording approved by Lars and connection check passed 2026-12-23).**
+**Status: revision 3 (2026-12-23). Phase 0 done. Phase 1 done (wording approved by Lars and connection check passed 2026-12-23). Phase 2 done (look approved by Lars 2026-12-23).**
 Revision 2 was written from `main` at `34cb7fc`. Revision 1 was written at `900d737`; three
 Plan.NewsCoverage commits came in between
 (its planning documents; a private per-source link record, with a new activity-record effect in
@@ -443,17 +443,19 @@ hexes.
 ### Run details (RD): Phase 2
 
 - **RD1** The compact default and the session-lasting expanded choice stay (DecisionLog 2026-10-18).
+  Collapsed notices take their natural height, including at 960×520.
 - **RD2** The run surface keeps its header row (Run heading, glance or disclosure, Run, Process
   unfinished, Stop) outside any scroll region. Notices and expanded details share one scroll region
-  below it, labelled "Run details", keyboard-scrollable; the activity list loses its own scroll.
-- **RD3** The workspace keeps a minimum height (a layout constant in the spec), and the run surface
-  shrinks first, so at 960×720 and 1280×800, expanded during a run with a full feed, and again
-  after a second run starts, the selected headline and at least one list row are fully visible and
-  the document does not scroll. The guarantee holds in the combined workspace scenario (both list
-  hints, a populated list, a long selected headline), and the minimum is chosen from that
-  scenario, not from a list without hints.
-- **RD4** The IPC probe page keeps the uncapped layout, so its gate measures the full table and
-  feed as before.
+  below it, labelled "Run details" and keyboard-scrollable. Disappearing focus returns to the Run
+  heading. Newly shown runtime-state and AI warnings scroll into view without moving focus.
+- **RD3** While details are expanded, the workspace keeps 22rem and the Run details region takes
+  between 6rem and `--run-details-max-height`, including notices. At 960×720 and larger, the selected
+  headline and at least one list row stay fully visible without scrolling the document, including
+  after a second run starts. This covers the combined workspace scenario and Results rows with
+  long themes. Results rows have up to three themes, truncate long themes, and give the extra count
+  in a neutral pill with an accessible description. Below 960×720 the document may scroll.
+- **RD4** The IPC probe page starts expanded and keeps the uncapped Run panel and the original
+  144 px activity-list scroller, so its gate measures the same layout as before.
 
 ### Contrast and polish (CT): Phase 3
 
@@ -667,21 +669,31 @@ background.
 
 ### Phase 2: run details within the window
 
-`main` stays a 100vh column. `.run-surface` becomes `flex: 0 1 auto; min-height: 0` and a column:
-the header row is `flex: none`; a new `.run-body` (`role="region"`, `aria-label="Run details"`,
-`tabIndex={0}`) holds the notices and the expanded table and feed with `overflow-y: auto;
-min-height: 0`. `.workspace` gets `min-height: var(--workspace-min-height)` (a layout token).
-`.activity-list` loses its `max-height`. On the probe page `RunSurface` sets
-`data-layout="uncapped"`, which restores today's sizing.
+`main` stays a 100vh column. During expansion, the Run surface can shrink and its header
+keeps its natural height. The named `section.run-body` takes overflow, with a 6rem minimum
+and a `--run-details-max-height` cap. The workspace uses the `--workspace-min-height`
+reserve during expansion. The Run panel never shrinks below its header plus that
+minimum, so in shorter windows the document scrolls. Collapsed notices flow at their natural height. A new
+runtime-state or AI warning scrolls the expanded region to its top while focus stays
+where it was. When the focused disclosure, Dismiss button, or scroll region disappears,
+the Run heading takes focus. The heading is outside the tab order and accepts no run action.
+
+The expanded region's 31rem cap (496 px) follows the old layout: six stage rows at
+45 px plus five 1 px dividers, a 16 px gap before the table, a 16 px gap and 16 px
+padding before Activity plus a 1 px divider, a 16.8 px heading with a 12 px gap,
+and up to 144 px for the feed. That gives about 497 px. The feed scrolls with the stages
+and notices. On the probe page `data-layout="uncapped"` retains the previous layout and the
+144 px feed scroller.
 
 The minimum is sized from the combined workspace scenario. Revision 1's 14rem draft leaves about
 174 px inside the list pane after its padding and borders. The heading, scope controls, search box,
 truncation hint and the two-line undated note can use all of that before a row appears, so 14rem
 is known to be too small. The phase measures the fixed content above the first row in that
 scenario at 960×720 (pane about 326 px wide), adds one full row and a small margin, and rounds up
-to a rem value. The starting draft is 22rem (352 px), which still leaves the Run details region
-roughly 250 px at 960×720. The enforced run-area check at both sizes is the gate, and the phase
-records the measured budget and the final value in its verification note and in the spec.
+to a rem value. The 22rem reserve (352 px) left 144 px for Run details at 960×720 in the
+measured fixture and 111 px when the page header wrapped to three lines. The run-area gate
+requires at least 96 px for expanded details. In Results, the first three theme pills use
+ellipses when needed, and a neutral count pill describes how many more themes the row has.
 
 ### Phase 3: contrast tokens and colour polish
 
@@ -792,10 +804,10 @@ tests cover the component logic, the harness's dialog-focus group covers the bro
 
 ### Entry for Phase 2
 
-> **2026-12-2x - Expanded run details never push the article out of the window**
-> Decision: Expanded run details shall use only the height the window can spare and scroll inside it, with Run, Stop and the collapse control always in view. Never let run details hide the selected headline or every list row at 960×720 or larger.
-> Context: A full activity feed left no part of either pane visible at the default window size.
-> Consequences: Refines 2026-10-18 "Desktop run progress is a compact glance by default"; that entry is not edited. The IPC probe page keeps the full-height layout, so its gate still measures the whole table and feed.
+> **2026-12-23 - Expanded run details never push the article out of the window**
+> Decision: Expanded run details use only the height the window can spare and scroll inside it, with Run, Stop and the collapse control always in view. Never let run details hide the selected headline or every row of the article list at 960×720 or larger.
+> Context: With a full activity feed, no part of the article list or the article was visible at the default window size.
+> Consequences: Refines 2026-10-18 "Desktop run progress is a compact glance by default"; the details still start collapsed.
 
 ### Entry for Phase 3 (wanted, settled 2026-12-22; exact text approved by Lars when Phase 3 starts)
 
@@ -1026,9 +1038,7 @@ check); export once without ticking the checkpoint box and confirm the story is 
 
 ### Phase 2: run details within the window (RD1-RD4)
 
-Files: `frontend/src/components/RunSurface.tsx`, `frontend/src/styles/{workspace,tokens}.css`,
-`frontend/src/styles/tokenValues.ts` (the layout token), `frontend/src/components/RunSurface.test.tsx`,
-the render script's check table (enforce "run area keeps the workspace visible").
+Files: `RunSurface.tsx`, `JobList.tsx`, their frontend styles and tests, and the render harness.
 
 Behaviour: RD1-RD4.
 
@@ -1039,16 +1049,24 @@ Tests (frontend):
 - `notices scroll with the details`.
 - `probe page keeps the uncapped layout` (`data-layout="uncapped"` with `?probe`).
 - Existing expansion-persistence tests keep passing unchanged.
-- Render group enforced, at both sizes, on two scenarios:
+- Focus returns to the Run heading when a focused region, disclosure or Dismiss button goes away.
+  Enter and Space at the heading do not dispatch a run. Newly shown warnings scroll to the top,
+  while ordinary snapshots and unchanged messages preserve the scroll position.
+- Results rows with three, four and six themes preserve their accessible name and expose the extra
+  count as an accessible description.
+- Render group enforced at 960×720 and 1280×800, including:
   - the run sequence: details expanded during run 1, then the idle step, then run 2. Each step
     must be shown to have rendered through its DOM expectation (run state text, and for run 2 the
     second run's feed). Expansion must have persisted without another click, so a dropped snapshot
     fails the check instead of re-measuring run 1;
   - the combined workspace scenario (full feed, truncation hint, undated note, populated list, long
-    selected headline).
+    selected headline);
+  - expanded Results with a full feed and six 32-character themes on its first row.
 
   In every measured step the selected headline and one list row are fully visible, Run, Stop and
-  the disclosure are inside the viewport, and the document does not scroll.
+  the active disclosure are inside the viewport, and the document does not scroll. Expanded
+  details measure at least 96 px. The full feed is also checked against the cap at 1412×1280
+  and 1920×1040, and the run-area checks also run at 960×700. At 960×520 the collapsed finished-run notice and Dismiss must be fully visible.
 
 Planted faults: (1) put `max-height` back on `.activity-list` and remove the workspace minimum; the
 render group fails at 960×720. (2) Set `--workspace-min-height` to revision 1's 14rem; the combined
@@ -1057,6 +1075,26 @@ scenario is the one that sizes the minimum.
 
 Checks: frontend checks; renders into `.local\render\run-details` and Lars's by-eye verdict. No Rust
 change; no timing tests; no IPC probe (schema unchanged, probe layout unchanged by RD4).
+
+Verification note: The combined workspace budget at 960 × 720, measured in headless
+Edge, is 318 px: 246 px from the workspace top to the first row and 72 px for that row (283 px in
+all at 1280 × 800). The final reserve is `22rem` (352 px), which leaves 34 px for the pane's lower
+padding and rounding. The run-area group passed on all six steps at both sizes. Fault (1) failed
+it on all five expanded steps at both sizes. Fault (2) also failed all five: 14rem is too small for
+the plain run scenarios too, not only for the combined one.
+
+The first frontend pass had 236 tests across 12 files. The corrections bring the total to 242
+across 12 files, up from 233. No tests were removed.
+The test “starts expanded with initialDetailsExpanded and still allows collapse” is now named
+“starts expanded in probe mode and still allows collapse.” The test “leaves no focusable run
+region when idle without notices” is now named “focuses the Run heading when a run ends with
+the region focused” and still checks that the idle region has no tab stop.
+
+Final measurements in headless Edge: with a full feed the Run details region is 496 px at
+1412 × 1280 (article panes 577 px, as before this phase) and at 1920 × 1040 (337 px), 257 px at
+1280 × 800, 144 px at 960 × 720 and 124 px at 960 × 700. It never goes below 96 px; in shorter
+windows the page scrolls. The Results row with six long themes needs 331 px of the 352 px reserve
+at 960 × 720. The finished-run notice is fully visible at 960 × 520.
 
 Counts: Rust unchanged from Phase 1; frontend ≥ Phase 1 final + new.
 
@@ -1223,8 +1261,8 @@ that the background cannot be reached. A screen-reader pass is optional.
   after Phases 1, 2 and 5 cover the difference.
 - Whether `downloaded_article_count` costs measurable view time at production scale; the timing
   tests decide, with a reducer-maintained count as the fallback.
-- The final `--workspace-min-height`: 22rem is a starting draft; Phase 2 measures it from the
-  combined workspace scenario and Phase 4 may raise it.
+- The workspace reserve is 22rem based on the combined scenario. Phase 4 may raise it if its
+  list changes increase the measured budget.
 - The wait/content split shown on the desktop does not reach articles that waited or failed in a
   morning run (SS6).
 

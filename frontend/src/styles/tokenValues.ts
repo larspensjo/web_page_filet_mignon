@@ -28,6 +28,8 @@ export const designNonColor = {
 	"--space-control": "12px",
 	"--space-pane": "16px",
 	"--space-major": "24px",
+	"--workspace-min-height": "22rem",
+	"--run-details-max-height": "31rem",
 	"--radius-inline": "2px",
 	"--radius-standard": "4px",
 	"--radius-prominent": "6px",

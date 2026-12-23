@@ -32,13 +32,20 @@ const workspace = resolve(frontend, "..");
 const renderRoot = resolve(workspace, ".local/render");
 const site = resolve(renderRoot, "site");
 const profiles = resolve(renderRoot, "edge-profile");
+const extraRenders = [
+	{ width: 1412, height: 1280, scenario: "full-activity" },
+	{ width: 1920, height: 1040, scenario: "full-activity" },
+	{ width: 960, height: 700, scenario: "full-activity" },
+	{ width: 960, height: 520, scenario: "run-notice" },
+];
 const viewports = [
 	[960, 720],
 	[1280, 800],
+	...extraRenders.map(({ width, height }) => [width, height]),
 ];
 
 const checkGroups = {
-	runArea: { name: "run area keeps the workspace visible", enforced: false },
+	runArea: { name: "run area keeps the workspace visible", enforced: true },
 	metadata: { name: "reader metadata wraps between items", enforced: false },
 	scopeControls: { name: "scope controls stay in reach", enforced: false },
 	textContrast: { name: "text contrast", enforced: false },
@@ -536,13 +543,16 @@ async function render(page, url, output, report, deadline) {
 	await page.navigate(url);
 	const names = await page.evaluate("window.__renderScenario.names");
 	for (const [width, height] of viewports) {
+		const extra = extraRenders.find(
+			(render) => render.width === width && render.height === height,
+		);
 		await page.send("Emulation.setDeviceMetricsOverride", {
 			width,
 			height,
 			deviceScaleFactor: 1,
 			mobile: false,
 		});
-		for (const scenario of names) {
+		for (const scenario of extra ? [extra.scenario] : names) {
 			await page.navigate(`${url}?scenario=${encodeURIComponent(scenario)}`);
 			const { steps, dialog } = await page.evaluate(
 				"({ steps: window.__renderScenario.steps, dialog: window.__renderScenario.dialog })",
@@ -573,12 +583,16 @@ async function render(page, url, output, report, deadline) {
 						]);
 					}
 				};
-				const runArea = [
-					"full-activity",
-					"two-activity-entries",
-					"run-sequence",
-					"combined-workspace",
-				].includes(scenario);
+				const shortNotice = scenario === "run-notice" && height === 520;
+				const runArea =
+					shortNotice ||
+					[
+						"full-activity",
+						"two-activity-entries",
+						"run-sequence",
+						"combined-workspace",
+						"expanded-results",
+					].includes(scenario);
 				try {
 					await page.evaluate(
 						index
@@ -601,7 +615,14 @@ async function render(page, url, output, report, deadline) {
 					page.evaluate(`window.__renderChecks.${check}()`);
 				const stem = `${scenario}${steps.length > 1 ? `-${step}` : ""}-${width}x${height}`;
 				await capture(page, output, entry, `${stem}.png`);
-				if (runArea) await reportCheck("runArea", () => call("runArea"));
+				if (runArea)
+					await reportCheck("runArea", () =>
+						shortNotice
+							? call("collapsedRunNotice")
+							: page.evaluate(
+									`window.__renderChecks.runArea(${step !== "idle"})`,
+								),
+					);
 				if (scenario === "long-article")
 					await reportCheck("metadata", () => call("metadata"));
 				if (

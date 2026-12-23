@@ -190,8 +190,14 @@ Buttons should clearly express priority and intent.
   Failed give a warning tint, Active gives a subtle accent tint, and Pending with no work is dim.
   Loading articles is a track-only bar under the same rule.
 - The block and chevron are one disclosure button (“Show run details” / “Hide run details”)
-  that expands the stage table and activity feed inline, pushing the panes down. The compact
-  bars are decorative; the table's meters remain the accessible per-stage values.
+  that expands the stage table and activity feed in the shared Run details region below
+  the controls. Notices scroll with the expanded table and feed. In the compact layout,
+  notices use their natural height. New runtime-state and AI warnings scroll into view during
+  expansion without moving focus. If a focused disclosure, Dismiss button, or scroll region
+  disappears, move focus to the Run heading so a later Enter or Space cannot start work.
+  At 960 × 720 or larger, Run, Stop, the disclosure, the selected headline and at least one
+  article row stay visible.
+  The compact bars are decorative, and the table's meters provide the per-stage values.
 - The expanded or compact choice lasts for the app session and carries over between runs.
   Each launch starts compact.
 - A large reprocess notice is muted run-surface text, not a modal or confirmation step.
@@ -295,6 +301,8 @@ Recommended row structure:
   excluded result has a neutral “Left out” pill. Unscored rows show “Scoring…”, “Not scored yet –
   retries next run” when eligible, “Not scored” otherwise, or “Scoring failed”. The content failure
   gets a warning pill. Each row's accessible name includes the state.
+- Results rows show up to three theme pills, with ellipses for themes too wide for the row.
+  A neutral `+N` pill describes the additional themes without changing the row's accessible name.
 
 Guidance:
 
@@ -367,6 +375,19 @@ Use a consistent spacing rhythm based on 4px increments.
 | 24px | Major pane padding, section separation |
 
 Dense interfaces still need breathing room at panel edges. Increase spacing around controls before increasing border strength.
+
+When Run details are expanded, `--workspace-min-height` reserves space for the
+article panes. At 960 × 720 the combined workspace fixture includes the scope controls,
+search, both list notes and a two-line first row. The budget through that row is 318 px,
+measured in headless Edge. The reserve is `22rem` (352 px at the default root font size).
+Expanded Run details use at least 6rem (96 px). At 960 × 720 the region measured 144 px,
+or 111 px with the page header on three lines. Below 960 × 720 the page may scroll.
+
+The expanded region, including notices, is capped by `--run-details-max-height` at 31rem
+(496 px). The previous expanded height was about 497 px when the feed was full.
+Six stage rows with dividers took 275 px, the two 16 px gaps and Activity's top border
+and padding took 49 px, the Activity heading and its gap took about 29 px, and the feed
+was capped at 144 px.
 
 ## Border Radius
 

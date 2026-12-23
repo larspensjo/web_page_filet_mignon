@@ -482,9 +482,14 @@ the Run panel header. The full stage table and the activity feed are a frontend-
 disclosure: the expanded or compact choice is session view state and never reaches the
 core. While collapsed, the table and feed are not rendered. In the compact glance,
 Loading articles is a track-only bar, and each track's colour comes from the stage's
-state (failures, active or pending with no work). The full table above is unchanged. The
-core, the snapshot and activity-feed delivery are unchanged, and the IPC probe page
-starts expanded so its gate keeps measuring the full table and feed.
+state (failures, active or pending with no work). During expansion, the Run header sits
+above one keyboard-scrollable region for notices, stages and activity. The workspace
+reserve and the Run region's 6rem minimum and 31rem cap bound that layout. Collapsed
+notices use their natural height. If a focused disclosure, Dismiss button or scroll
+region disappears, React sends focus to the Run heading. Newly shown runtime-state or
+AI warnings reset the expanded region's scroll position without moving focus.
+The IPC probe page starts expanded with the uncapped Run panel and the original
+activity-list scrolling so its gate measures the same layout.
 
 The UI review render harness uses reducer-generated snapshot and channel-2 fixtures
 with the real React `App` and a fake Tauri bridge. Vite's separate `render` mode
@@ -923,6 +928,8 @@ precedence over a session failure. The Waiting retry flag uses the corpus window
 shared with the load worker, a completed download, pre-triage inclusion and current scoring
 inputs above the summary and scoring cutoffs. Archive-dialog coverage and export
 defaults retain their own corpus counts and fallbacks.
+The desktop Results list presents up to three themes per row and gives the rest as a count.
+The selected article still receives the full theme list.
 Global configuration and checkpoint changes rebuild membership and current keys;
 saved completions refresh affected entries, and clock movement expires Last 24h
 entries outside the window. The index is derived state, never persisted.

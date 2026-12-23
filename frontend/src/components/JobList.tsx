@@ -1,4 +1,4 @@
-import type { ChangeEvent, RefObject } from "react";
+import { type ChangeEvent, type RefObject, useId } from "react";
 import type {
 	DesktopJobListView,
 	JobListMode,
@@ -90,8 +90,11 @@ function CandidateRow({
 	selected: boolean;
 	onSelect: () => void;
 }) {
+	const extraThemesId = useId();
 	const state = candidate.state_label;
 	const scored = state === "Scored";
+	const visibleThemes = candidate.themes.slice(0, 3);
+	const extraThemes = candidate.themes.length - visibleThemes.length;
 	const failed = typeof state === "object" && "Failed" in state;
 	const retriesNextRun =
 		typeof state === "object" &&
@@ -133,6 +136,7 @@ function CandidateRow({
 				className="job-row"
 				type="button"
 				aria-label={`${title}, ${accessibleState}`}
+				aria-describedby={scored && extraThemes > 0 ? extraThemesId : undefined}
 				aria-pressed={selected}
 				onClick={onSelect}
 			>
@@ -155,11 +159,19 @@ function CandidateRow({
 									<span className="pill excluded-marker">Left out</span>
 								)}
 								<span className="pill">{candidate.score_band}</span>
-								{candidate.themes.map((theme) => (
-									<span className="pill" key={theme}>
+								{visibleThemes.map((theme) => (
+									<span className="pill candidate-theme" key={theme}>
 										{theme}
 									</span>
 								))}
+								{extraThemes > 0 && (
+									<span className="pill candidate-theme-overflow">
+										<span aria-hidden="true">+{extraThemes}</span>
+										<span className="visually-hidden" id={extraThemesId}>
+											{extraThemes} more themes
+										</span>
+									</span>
+								)}
 							</>
 						) : (
 							<span className={failed ? "pill failure-marker" : "retry-marker"}>

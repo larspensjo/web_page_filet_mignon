@@ -3280,3 +3280,11 @@ Change: Results and the reader render scoring, waiting and failure separately. T
 Lessons Learned: A count from one export mode cannot describe another mode's membership. Full mode can include below-threshold exclusions and fold identical stories into one document.
 Prevention: Reducer and fixture tests cover mode-specific counts, identical-content followers, pinned counts after state changes, attempts with no saved score, and the effect of moving the checkpoint on counts and retry text.
 Refs: crates/harvester_core/src/update/archive.rs, crates/harvester_core/src/state/view_builder.rs, docs/plans/Plan.UIReview.md
+
+## 2026-12-23 - Expanded Run details preserve the article workspace
+Type: Bug Fix
+Context: A full activity feed could move both article panes below the window.
+Change: Run controls stay above one keyboard-scrollable region for notices, stages and activity. Expansion reserves space for the article panes and caps the Run region at the previous full-feed height. Collapsed notices keep their natural height. Results rows limit their visible themes, and new runtime-state and AI warnings scroll into view during expansion.
+Lessons Learned: Both list hints and long Results themes can consume the space needed for a row. A disappearing focused control must move focus to the Run heading so residual Enter or Space input cannot activate a paid run.
+Prevention: Unit tests check focus recovery, warning scroll behavior and Results theme counts. The render gate checks headline and row visibility, expanded height and the short-window completion notice across the affected layouts.
+Refs: frontend/src/components/RunSurface.tsx, frontend/src/render/checks.ts, docs/plans/Plan.UIReview.md
