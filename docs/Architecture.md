@@ -711,8 +711,10 @@ provider JSON, missing choices, configuration errors, missing prompts, template
 rendering errors, replay persistence failures and worker faults as system
 failures. The provider scrubs both unreadable replies and unusable message
 text. Unusable text, filtering, oversized input and validation failures are
-content failures. Other 4xx responses are also content failures except for
-access refusal (401 or 403) and rate or credit limits (429).
+content failures. A summary with an empty company, technology or product name, or
+with more than eight key points, is not one of them: the blank names and the extra
+points are dropped, logged with the request, and the rest is kept. Other 4xx
+responses are also content failures except for access refusal (401 or 403) and rate or credit limits (429).
 
 Two independent counters track article requests ending in a system failure
 or exhausted rate-limit retries. Both start at zero when a run is created,

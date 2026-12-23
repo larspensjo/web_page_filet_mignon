@@ -3244,3 +3244,11 @@ Type: Implementation
 Context: A feed's per-run limit was filled in feed order, so on quiet days it was refilled with old items that then looked freshly published. The 20-hour rule bounds each search but not the month.
 Change: Feeds got an age limit (7 days by default), newest-first selection and a permanent starting point saved at the first real poll. An age limit alone only delays a new feed's backlog by a day, because everything inside the window is still unseen on the next poll. The Brave search log counts accepted requests per month and stops trials at 850 and all searches at 1,000.
 Refs: docs/plans/Plan.NewsCoverage.md Phase 3, crates/harvester_engine/src/rss_seen_set.rs, crates/harvester_engine/src/brave_search_log.rs
+
+## 2026-12-23 - A paid summary survives an empty name or a ninth key point
+Type: Bug Fix
+Context: One blank product name or a ninth key point made a whole paid summary fail, so the article was rated but never summarised or scored. It happened several times in a few days of runs. (Plan.NewsCoverage phase 4)
+Change: Summary validation skips blank entity names and keeps the first eight key points, and logs what it dropped with the request. Wrong types, invalid JSON and missing fields still fail.
+Lessons Learned: A strict check on model output should fail only when the result is unusable. A flaw that can be dropped without changing the meaning should be dropped and logged.
+Prevention: Tests cover both repairs with exact counts, a number hidden after the eighth key point, and a missing summary.
+Refs: crates/harvester_engine/src/llm/validation.rs, validate_summary_skips_empty_entity_names_and_keeps_the_rest, validate_summary_keeps_the_first_eight_key_points

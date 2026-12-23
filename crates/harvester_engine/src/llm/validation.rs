@@ -104,7 +104,29 @@ pub fn validate_triage(content: &str) -> Result<TriageResult, ValidationError> {
     })
 }
 
+/// Trivial flaws that were dropped from a summary instead of failing it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SummaryRepairs {
+    pub(crate) empty_entity_names: usize,
+    pub(crate) extra_key_points: usize,
+}
+
+impl SummaryRepairs {
+    pub(crate) fn any(self) -> bool {
+        self != Self::default()
+    }
+}
+
 pub fn validate_summary(content: &str) -> Result<ArticleSummary, ValidationError> {
+    validate_summary_with_repairs(content).map(|(summary, _)| summary)
+}
+
+/// Validates a summary and reports what was dropped to keep it: empty entity
+/// names, and key points beyond the first `MAX_KEY_POINTS`.
+pub(crate) fn validate_summary_with_repairs(
+    content: &str,
+) -> Result<(ArticleSummary, SummaryRepairs), ValidationError> {
+    let mut repairs = SummaryRepairs::default();
     let document = parse_document(content)?;
     let title = require_string(&document, FIELD_TITLE)?;
     ensure_max_length(title, MAX_TITLE_LEN, FIELD_TITLE)?;
@@ -113,8 +135,8 @@ pub fn validate_summary(content: &str) -> Result<ArticleSummary, ValidationError
     let summary = truncate_prose_field(summary, MAX_RESPONSE_SUMMARY_CHARS);
 
     let key_points_array = require_array(&document, FIELD_KEY_POINTS)?;
-    ensure_max_items(key_points_array.len(), MAX_KEY_POINTS, FIELD_KEY_POINTS)?;
-    let key_points = key_points_array
+    // Every item is type-checked, also those beyond the limit.
+    let mut key_points = key_points_array
         .iter()
         .map(|value| {
             let point = value.as_str().ok_or_else(|| {
@@ -123,6 +145,8 @@ pub fn validate_summary(content: &str) -> Result<ArticleSummary, ValidationError
             Ok(truncate_to_char_boundary(point, MAX_KEY_POINT_LEN).to_string())
         })
         .collect::<Result<Vec<_>, ValidationError>>()?;
+    repairs.extra_key_points = key_points.len().saturating_sub(MAX_KEY_POINTS);
+    key_points.truncate(MAX_KEY_POINTS);
 
     // Optional entities block — absent means V3 response; treat as empty.
     let entities = match document.get(FIELD_ENTITIES) {
@@ -132,31 +156,36 @@ pub fn validate_summary(content: &str) -> Result<ArticleSummary, ValidationError
                 ValidationError::SchemaViolation("entities must be an object".into())
             })?;
             SummaryEntities {
-                companies: parse_entity_list(obj, FIELD_ENTITIES_COMPANIES)?,
-                technologies: parse_entity_list(obj, FIELD_ENTITIES_TECHNOLOGIES)?,
-                products: parse_entity_list(obj, FIELD_ENTITIES_PRODUCTS)?,
+                companies: parse_entity_list(obj, FIELD_ENTITIES_COMPANIES, &mut repairs)?,
+                technologies: parse_entity_list(obj, FIELD_ENTITIES_TECHNOLOGIES, &mut repairs)?,
+                products: parse_entity_list(obj, FIELD_ENTITIES_PRODUCTS, &mut repairs)?,
             }
         }
     };
 
-    Ok(ArticleSummary {
-        title: title.to_string(),
-        summary,
-        key_points,
-        entities,
-    })
+    Ok((
+        ArticleSummary {
+            title: title.to_string(),
+            summary,
+            key_points,
+            entities,
+        },
+        repairs,
+    ))
 }
 
 /// Parse, validate, and deduplicate an entity list from a JSON object field.
 ///
 /// - Accepts modest model overshoot up to `MAX_ENTITY_INPUT_ITEMS` raw items.
 /// - Silently keeps at most `MAX_ENTITY_ITEMS` items after deduplication.
-/// - Each item: non-empty string, no internal newlines, max `MAX_ENTITY_ITEM_LEN` chars.
+/// - Empty or blank items are skipped and counted in `repairs`.
+/// - Each other item: string, no internal newlines, max `MAX_ENTITY_ITEM_LEN` chars.
 /// - Deduplicate case-insensitively; first occurrence wins.
 /// - Missing field treated as empty array (backward compatible).
 fn parse_entity_list(
     obj: &Map<String, Value>,
     field: &'static str,
+    repairs: &mut SummaryRepairs,
 ) -> Result<Vec<String>, ValidationError> {
     let array = match obj.get(field) {
         None => return Ok(Vec::new()),
@@ -173,10 +202,9 @@ fn parse_entity_list(
         let item = val.as_str().ok_or_else(|| {
             ValidationError::SchemaViolation(format!("each entities.{field} item must be a string"))
         })?;
-        if item.is_empty() {
-            return Err(ValidationError::SchemaViolation(format!(
-                "entities.{field} items must be non-empty"
-            )));
+        if item.trim().is_empty() {
+            repairs.empty_entity_names += 1;
+            continue;
         }
         if item.contains('\n') || item.contains('\r') {
             return Err(ValidationError::SchemaViolation(format!(
@@ -530,21 +558,66 @@ mod tests {
     }
 
     #[test]
-    fn validate_summary_rejects_empty_entity_string() {
+    fn validate_summary_skips_empty_entity_names_and_keeps_the_rest() {
         let json = r#"{
             "title": "T",
             "summary": "S",
             "key_points": ["P"],
             "entities": {
-                "companies": [""],
-                "technologies": [],
-                "products": []
+                "companies": ["Nvidia", "  "],
+                "technologies": [""],
+                "products": ["", "H100", ""]
             }
         }"#;
-        let err = validate_summary(json).expect_err("should reject empty entity string");
-        assert!(
-            matches!(err, ValidationError::SchemaViolation(_)),
-            "expected SchemaViolation, got {err:?}"
+        let result = validate_summary(json).expect("an empty name must not fail the summary");
+        assert_eq!(result.entities.companies, vec!["Nvidia"]);
+        assert!(result.entities.technologies.is_empty());
+        assert_eq!(result.entities.products, vec!["H100"]);
+
+        let (_, repairs) = validate_summary_with_repairs(json).unwrap();
+        assert_eq!(repairs.empty_entity_names, 4);
+        assert_eq!(repairs.extra_key_points, 0);
+    }
+
+    #[test]
+    fn validate_summary_keeps_the_first_eight_key_points() {
+        let points = (1..=10)
+            .map(|idx| format!(r#""Point {idx}""#))
+            .collect::<Vec<_>>()
+            .join(",");
+        let json = format!(r#"{{"title":"T","summary":"S","key_points":[{points}]}}"#);
+
+        let result = validate_summary(&json).expect("extra key points must not fail the summary");
+        let expected = (1..=8)
+            .map(|idx| format!("Point {idx}"))
+            .collect::<Vec<_>>();
+        assert_eq!(result.key_points, expected);
+
+        let (_, repairs) = validate_summary_with_repairs(&json).unwrap();
+        assert_eq!(repairs.extra_key_points, 2);
+        assert_eq!(repairs.empty_entity_names, 0);
+    }
+
+    #[test]
+    fn validate_summary_rejects_lists_holding_a_number() {
+        for json in [
+            r#"{"title":"T","summary":"S","key_points":["P", 7]}"#,
+            r#"{"title":"T","summary":"S","key_points":["1","2","3","4","5","6","7","8",9]}"#,
+            r#"{"title":"T","summary":"S","key_points":["P"],"entities":{"products":["", 7]}}"#,
+        ] {
+            let err = validate_summary(json).expect_err("a number in a list must fail");
+            assert!(
+                matches!(err, ValidationError::SchemaViolation(_)),
+                "expected SchemaViolation, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_summary_rejects_a_missing_summary() {
+        assert_eq!(
+            validate_summary(r#"{"title":"T","key_points":["P"]}"#).unwrap_err(),
+            ValidationError::MissingField(FIELD_SUMMARY)
         );
     }
 

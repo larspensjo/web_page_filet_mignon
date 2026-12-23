@@ -24,7 +24,7 @@ use crate::llm::{
     replay::{content_hash, persist_replay_record, ReplayRecord},
     run_metadata::{CacheStatus, LlmFailureMetadata, LlmRunMetadata, LlmRunMetadataInit},
     types::{ChatMessage, ChatRole, LlmError, LlmRequest, ModelId, ProviderKind},
-    validation::{validate_summary, validate_triage, ValidationError},
+    validation::{validate_summary_with_repairs, validate_triage, ValidationError},
 };
 use crate::persist::PersistError;
 
@@ -775,7 +775,7 @@ async fn handle_completion_concurrent(
     }
 
     let raw_response = response.content().to_string();
-    let validation_result = validate_response(prompt_id, &raw_response);
+    let validation_result = validate_response(request_id, prompt_id, &raw_response);
 
     let record = ReplayRecord {
         request_id: format!("{}-{request_id}", config.session_id),
@@ -1001,14 +1001,27 @@ fn fetch_prompt_template(
         .map(|template| (PromptTemplateOwned::from(template), template.version))
 }
 
-fn validate_response(prompt_id: PromptId, content: &str) -> Result<String, ValidationError> {
+fn validate_response(
+    request_id: u64,
+    prompt_id: PromptId,
+    content: &str,
+) -> Result<String, ValidationError> {
     match prompt_id {
         PromptId::ArticleTriage => {
             let _ = validate_triage(content)?;
             Ok(content.to_string())
         }
         PromptId::ArticleSummary => {
-            let _ = validate_summary(content)?;
+            let (_, repairs) = validate_summary_with_repairs(content)?;
+            if repairs.any() {
+                engine_info!(
+                    "[llm-validation] request_id={} prompt_id={:?} accepted with repairs: empty_entity_names={} extra_key_points={}",
+                    request_id,
+                    prompt_id,
+                    repairs.empty_entity_names,
+                    repairs.extra_key_points
+                );
+            }
             Ok(content.to_string())
         }
         PromptId::ArticleSignalCandidate => {
