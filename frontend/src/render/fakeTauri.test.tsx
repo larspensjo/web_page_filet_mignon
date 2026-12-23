@@ -34,9 +34,9 @@ it("fake bridge serves the chosen scenario and records intents", async () => {
 	const command = scenario.command;
 	act(() => bridge.emitCommand(command));
 	const dialog = await screen.findByRole("dialog");
-	expect(dialog).toHaveTextContent("Use signal-candidate selection");
+	expect(dialog).toHaveTextContent("Export only the scored selection");
 	expect(
-		screen.getByRole("checkbox", { name: "Use signal-candidate selection" }),
+		screen.getByRole("checkbox", { name: "Export only the scored selection" }),
 	).toBeChecked();
 	fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 	expect(screen.queryByRole("dialog")).toBeNull();
@@ -70,6 +70,25 @@ it("fake bridge stamps strictly increasing generations", async () => {
 	).toHaveAttribute("aria-expanded", "true");
 });
 
+it("results replay selects the waiting and failed articles in the reader", async () => {
+	const { steps } = chooseScenario("results");
+	const bridge = installBridge(steps[0].snapshot);
+	render(<App />);
+	await verifyStep(steps[0], false);
+	for (const step of steps.slice(1)) {
+		act(() => {
+			bridge.emitSnapshot(step.snapshot);
+		});
+		await verifyStep(step, false);
+	}
+	const reader = screen.getByRole("region", {
+		name: /content scoring failure/i,
+	});
+	expect(reader).toHaveTextContent(
+		"Scoring failed: validation: Scoring response omitted the evidence",
+	);
+});
+
 it("fake bridge answers bodies with the served content hash", async () => {
 	const snapshots = new Set(
 		Object.values(scenarios).flatMap(({ steps }) =>
@@ -100,8 +119,8 @@ it("renders an excluded selection and opens the reducer-recorded link without a 
 	const bridge = installBridge(snapshot);
 	render(<App />);
 	expect(
-		await screen.findByRole("button", { name: "Excluded from archive" }),
-	).toHaveAttribute("aria-pressed", "true");
+		await screen.findByRole("button", { name: "Put back" }),
+	).toHaveAccessibleDescription(/Lasts until the checkpoint moves/);
 	expect(screen.queryByRole("dialog")).toBeNull();
 	fireEvent.click(
 		await screen.findByRole("button", { name: "original report" }),

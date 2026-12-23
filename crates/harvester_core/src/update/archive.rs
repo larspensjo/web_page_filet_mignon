@@ -1,6 +1,8 @@
 use crate::morning_archive::PortfolioRecord;
+use crate::signal_candidate::{is_signal_key_excluded, ArchiveDialogCounts};
 use crate::{AppState, ArchiveExportNotice, ArchiveExportNoticeKind, Effect};
 use engine_logging::{engine_info, engine_warn};
+use harvester_engine::llm::prompt::PromptId;
 use harvester_engine::{
     archive_url_key, is_safe_archive_basename, ArchiveDocAnnotations, ArchiveFoldReport,
     ArchiveWindow,
@@ -55,7 +57,7 @@ pub(super) fn handle_archive_clicked(state: &mut AppState) -> Vec<Effect> {
     // returns empty when phase is Idle (after consume) or during Reviewing (phase-gated).
     let pending_pre_triage_count = state.pre_triage().resolved_included_urls().len();
     let since_utc = state.briefing_since_utc();
-    let saved_signal_count = state.saved_signal_count();
+    let saved_signal_count = signal_candidate_snapshot.dialog_counts.scored;
     let signal_candidate_default = {
         crate::signal_candidate::compute_dialog_default(
             saved_signal_count,
@@ -142,6 +144,9 @@ pub(super) fn handle_dialog_ready(
         request_id,
         export_dir.join(&default_basename).display()
     );
+    let counts = state
+        .pinned_signal_candidate_selection()
+        .map_or_else(ArchiveDialogCounts::default, |pin| pin.dialog_counts);
     vec![Effect::ShowArchiveDialog {
         request_id,
         article_count,
@@ -156,6 +161,10 @@ pub(super) fn handle_dialog_ready(
         signal_candidate_count,
         signal_candidate_scoring_done,
         signal_candidate_scoring_total,
+        signal_candidate_excluded_count: counts.scored_selection_excluded,
+        full_archive_excluded_count: counts.full_archive_excluded,
+        signal_candidate_scored_count: counts.scored,
+        signal_candidate_failed_count: counts.failed,
         signal_candidate_token_estimates,
     }]
 }
@@ -272,9 +281,53 @@ fn pin_archive_selection(
 ) -> crate::signal_candidate::SignalCandidateArchiveSelection {
     let corpus = state.archive_corpus(); // triage-only; pre-triage excluded
     state.pin_archive_corpus(corpus);
-    let signal = build_signal_candidate_snapshot(state);
+    let mut signal = build_signal_candidate_snapshot(state);
+    signal.dialog_counts.full_archive_excluded = count_full_archive_exclusions(state);
+    signal.dialog_counts.failed = state
+        .saved_results_entries()
+        .filter(|entry| {
+            entry.in_window
+                && entry.actionable
+                && entry.signal.is_none()
+                && matches!(
+                    state.signal_candidate().state_for(&entry.article.url),
+                    Some(crate::SignalCandidateState::Failed { .. })
+                )
+        })
+        .count() as u32;
     state.pin_signal_candidate_selection(signal.clone());
     signal
+}
+
+fn count_full_archive_exclusions(state: &AppState) -> usize {
+    let full = state
+        .pinned_full_archive_selection()
+        .expect("full-mode pin");
+    let active_prompt_version = state
+        .active_version_for(PromptId::ArticleSignalCandidate)
+        .unwrap_or_default();
+    let excluded = state.signal_exclusions().excluded();
+    if excluded.is_empty() {
+        return 0;
+    }
+    let is_excluded = |url: &str| {
+        state
+            .saved_results_for_url(url)
+            .and_then(|entry| entry.signal.as_ref())
+            .is_some_and(|score| {
+                is_signal_key_excluded(excluded, &score.signal_key, active_prompt_version)
+            })
+    };
+    full.ordered_urls
+        .iter()
+        .filter(|url| {
+            is_excluded(url)
+                || full
+                    .folds
+                    .get(&archive_url_key(url.as_str()))
+                    .is_some_and(|members| members.iter().any(|member| is_excluded(&member.url)))
+        })
+        .count()
 }
 
 pub(super) fn prepare_morning_request(
@@ -632,7 +685,7 @@ fn build_signal_candidate_snapshot(
     let token_estimates = state.archive_token_estimates(&selection.selected_urls);
     let cache_fingerprint = signal_candidate_selection_fingerprint(state, &selection.selected_urls);
 
-    crate::signal_candidate::SignalCandidateArchiveSelection::new(
+    let mut pin = crate::signal_candidate::SignalCandidateArchiveSelection::new(
         selection.selected_urls,
         selection.folds,
         state.signal_candidate_threshold(),
@@ -640,7 +693,10 @@ fn build_signal_candidate_snapshot(
         cache_fingerprint,
         token_estimates,
         state.signal_candidate().in_flight_count() > 0,
-    )
+    );
+    pin.dialog_counts.scored_selection_excluded = selection.excluded_count;
+    pin.dialog_counts.scored = state.saved_signal_count();
+    pin
 }
 
 fn signal_candidate_selection_fingerprint(state: &AppState, urls: &[String]) -> String {

@@ -190,8 +190,14 @@ Buttons should clearly express priority and intent.
   Failed give a warning tint, Active gives a subtle accent tint, and Pending with no work is dim.
   Loading articles is a track-only bar under the same rule.
 - The block and chevron are one disclosure button (“Show run details” / “Hide run details”)
-  that expands the stage table and activity feed inline, pushing the panes down. The compact
-  bars are decorative; the table's meters remain the accessible per-stage values.
+  that expands the stage table and activity feed in the shared Run details region below
+  the controls. Notices scroll with the expanded table and feed. In the compact layout,
+  notices use their natural height. New runtime-state and AI warnings scroll into view during
+  expansion without moving focus. If a focused disclosure, Dismiss button, or scroll region
+  disappears, move focus to the Run heading so a later Enter or Space cannot start work.
+  At 960 × 720 or larger, Run, Stop, the disclosure, the selected headline and at least one
+  article row stay visible.
+  The compact bars are decorative, and the table's meters provide the per-stage values.
 - The expanded or compact choice lasts for the app session and carries over between runs.
   Each launch starts compact.
 - A large reprocess notice is muted run-surface text, not a modal or confirmation step.
@@ -215,12 +221,28 @@ Buttons should clearly express priority and intent.
 - Open with **Move the checkpoint: later desktop exports leave out everything before now.**
   unchecked. Place the morning archive statement above the checkbox using the muted `modal-note`
   style and associate it with the checkbox as its description.
-- When a loaded morning record has a confirmed start, show "The morning brief is not affected:
-  its next archive starts at \<date and time, local> or later." Use the latest confirmed timestamp;
-  it is a lower bound, because the desktop cannot see AI_portfolio's processed mark.
+- When a loaded morning record has a confirmed start, show "Ticking the box does not change
+  where the morning brief starts: its next archive starts at \<date and time, local> or later."
+  The timestamp gives a lower bound because the desktop cannot see AI_portfolio's processed mark.
 - When no loaded morning record has a confirmed start, show "No morning archive has been made
   yet. The first one starts where the last processed archive ended, or at the checkpoint if there
   is none, so ticking the box below may move where it starts."
+- Both notes end with “If you tick it, every "Left out of next brief" choice ends once the moved
+  checkpoint is saved; without it they stay.”
+- Label the mode checkbox “Export only the scored selection”. The submit button reads “Export 5
+  selected articles” in scored mode and “Export full archive (12 articles)” in full mode, using the
+  counts from the pinned selections.
+- If the scored mode has exclusions, say “The scored selection skips 2 articles above the threshold
+  that you left out.” If full mode includes left-out stories, say “The full export ignores
+  "Left out of next brief": 1 exported article contains a story you left out.” Use each mode's own
+  count and omit the mode note when that count is zero.
+- For an empty settled selection, give the reason and follow it with “Exporting the full archive
+  instead (12 articles).” The reasons are exclusions, no score reaching the threshold, or “No
+  article in this export has a score.” If the failed-article count is positive, use “No article in
+  this export has a score: scoring failed for 3.” When scoring is unavailable in the dialog,
+  use “No article has been scored yet. Exporting the full archive (12 articles).” Omit the
+  full-archive sentence for an empty archive. Keep the full-mode exclusion note when its count
+  is positive.
 
 ## Links
 
@@ -271,6 +293,16 @@ Recommended row structure:
   for failures.
 - Show Stopped for cancelled downloads and Held for deferred downloads in Text Secondary on job rows and in selected job details.
 - Secondary metadata or tags only if they do not overwhelm scanning.
+- The “Articles” heading gives the count for the current list. Use “articles” in desktop text and
+  name what core confirms, such as “downloaded” for recorded successful downloads. Both time-based
+  lists show the same count of recorded downloads without a fetch date when their time reference is
+  known, regardless of search. Results omits the undated note.
+- In Results, scored rows show the score, band and tier, including a real score of zero. An
+  excluded result has a neutral “Left out” pill. Unscored rows show “Scoring…”, “Not scored yet –
+  retries next run” when eligible, “Not scored” otherwise, or “Scoring failed”. The content failure
+  gets a warning pill. Each row's accessible name includes the state.
+- Results rows show up to three theme pills, with ellipses for themes too wide for the row.
+  A neutral `+N` pill describes the additional themes without changing the row's accessible name.
 
 Guidance:
 
@@ -296,21 +328,28 @@ Avoid:
 - Treating the reading pane as a raw data console unless the content truly requires it.
 - Full-width text blocks with minimal margins.
 
+On a scored article, offer “Leave out of next brief” or show “Left out of next brief” with a
+neutral “Put back” button. Associate the visible lifetime explanation with “Put back”. For unscored
+articles, show the scoring state in the reader, including the last reason for waiting or failure.
+Use “Not scored yet – retries next run” when eligible for another run and “Not scored” otherwise,
+in the list and reader.
+
 ## Status Indicators and Progress
 
 Status information should remain visible without dominating the screen.
 
 Use:
 
-- Two clearly labeled header meters: archive articles toward the core-supplied target,
-  and the LLM-call budget.
+- The header shows the archive picked count and the LLM-call budget.
 - Muted default presentation using Text Tertiary.
 - Show stored-key status on one header line in Text Tertiary, with Accent Warning for missing or unreadable entries only. The line appears only when a launcher asked for stored keys.
-- The archive-count bar fills toward 150 articles, capped at full. It uses Accent Primary
-  once the target is reached and never Accent Warning. Short hints explain loading saved
-  results, unavailable results, unscored articles and an empty selection; a non-empty
-  selection shows its estimated tokens. A positive backlog reads “still processing” while
-  Active or Stopping and “unfinished” while Idle, except during loading or unavailability.
+- The archive meter reads “42 picked for the next brief” with no target or bar. Its hints are
+  “Loading saved results…”, “Saved results unavailable”, “No scored articles yet”
+  and “None picked yet”. A non-empty selection shows its estimated tokens. A positive backlog
+  reads “still processing” while Active or Stopping and “unfinished” while Idle, except during
+  loading or unavailability. During either, the meter reads “Picked for the next brief: –”.
+  The Run idle line shows the recorded successful downloads, using “1 downloaded article”
+  in the singular, and adds the picked count when saved results are available.
 - The LLM-call budget keeps its existing escalation to Accent Primary and Accent Warning.
 - The archive notice uses the accent color and a spinner while Working, Text Success for
   Done, and Accent Warning for Failed. Done and Failed stay visible until the next Archive press.
@@ -336,6 +375,19 @@ Use a consistent spacing rhythm based on 4px increments.
 | 24px | Major pane padding, section separation |
 
 Dense interfaces still need breathing room at panel edges. Increase spacing around controls before increasing border strength.
+
+When Run details are expanded, `--workspace-min-height` reserves space for the
+article panes. At 960 × 720 the combined workspace fixture includes the scope controls,
+search, both list notes and a two-line first row. The budget through that row is 318 px,
+measured in headless Edge. The reserve is `22rem` (352 px at the default root font size).
+Expanded Run details use at least 6rem (96 px). At 960 × 720 the region measured 144 px,
+or 111 px with the page header on three lines. Below 960 × 720 the page may scroll.
+
+The expanded region, including notices, is capped by `--run-details-max-height` at 31rem
+(496 px). The previous expanded height was about 497 px when the feed was full.
+Six stage rows with dividers took 275 px, the two 16 px gaps and Activity's top border
+and padding took 49 px, the Activity heading and its gap took about 29 px, and the feed
+was capped at 144 px.
 
 ## Border Radius
 

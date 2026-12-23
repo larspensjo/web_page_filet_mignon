@@ -2,8 +2,8 @@ use super::AppState;
 use crate::briefing::ArticleSummaryResult;
 use crate::signal_candidate::{
     foldable_content_hash, ArchiveFinalSelection, ArchiveSelectionSource, FullArchiveSelection,
-    ScoredCandidate, SelectionPolicy, SignalCandidateArchiveSelection, SignalCandidateSelection,
-    SignalCandidateSession, SignalExclusions,
+    ScoredCandidate, ScoringFailureClass, SelectionPolicy, SignalCandidateArchiveSelection,
+    SignalCandidateSelection, SignalCandidateSession, SignalExclusions,
 };
 use crate::signal_candidate_cache::{
     SignalCandidateCache, SignalCandidateCacheEntry, SignalCandidateCacheKey,
@@ -14,8 +14,13 @@ use harvester_engine::llm::dto::SignalCandidateResult;
 pub(super) enum SignalCandidateDisplayState<'a> {
     Pending,
     Scoring,
-    Failed { reason: &'a str },
-    Completed { result: &'a SignalCandidateResult },
+    Failed {
+        class: ScoringFailureClass,
+        reason: &'a str,
+    },
+    Completed {
+        result: &'a SignalCandidateResult,
+    },
 }
 
 impl AppState {
@@ -153,8 +158,11 @@ impl AppState {
             let state = match state {
                 SignalCandidateState::Pending => SignalCandidateDisplayState::Pending,
                 SignalCandidateState::Scoring { .. } => SignalCandidateDisplayState::Scoring,
-                SignalCandidateState::Failed { reason } => {
-                    SignalCandidateDisplayState::Failed { reason }
+                SignalCandidateState::Failed { class, reason } => {
+                    SignalCandidateDisplayState::Failed {
+                        class: *class,
+                        reason,
+                    }
                 }
                 SignalCandidateState::Completed { .. } => continue,
             };

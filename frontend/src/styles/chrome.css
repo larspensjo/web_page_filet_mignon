@@ -278,13 +278,13 @@
 	background: var(--surface-overlay);
 }
 
-.exclusion-toggle[aria-pressed="true"] {
-	border-color: var(--accent-warning);
-	color: var(--accent-warning);
+.exclusion-toggle--left-out {
+	border-color: var(--border-default);
+	color: var(--text-secondary);
 }
 
 .excluded-marker {
-	color: var(--accent-warning);
+	color: var(--text-secondary);
 }
 
 @media (max-width: 50rem) {

@@ -15,7 +15,9 @@ fn signal_candidate_rows_leave_gists_empty_for_scoring_and_failed_states() {
     state
         .signal_candidate_mut()
         .enqueue(failed_url.clone(), "fixture-input".to_string());
-    state.signal_candidate_mut().fail(&failed_url, "boom");
+    state
+        .signal_candidate_mut()
+        .fail(&failed_url, crate::ScoringFailureClass::Content, "boom");
 
     let rows = state.build_signal_candidate_rows();
 
@@ -300,4 +302,101 @@ fn rows_order_selected_then_dedup_then_below_threshold() {
         Some(SignalCandidateOutcome::Deduplicated { .. })
     ));
     assert_eq!(order[2], &Some(SignalCandidateOutcome::BelowThreshold));
+}
+
+#[test]
+fn results_rows_carry_scoring_waiting_and_failed_states() {
+    use crate::{LlmResultKind, SignalCandidateRowState, SystemFailureReason};
+    use harvester_engine::llm::dto::SourceTier;
+
+    let mut state = AppState::new();
+    let selected = "https://example.com/picked";
+    let failed = "https://example.com/a-failed";
+    let scoring = "https://example.com/scoring";
+    let waiting = "https://example.com/z-wait";
+    for (index, url) in [selected, failed, scoring, waiting].into_iter().enumerate() {
+        insert_done_job(&mut state, index as u64 + 1, url);
+    }
+    complete_candidate(
+        &mut state,
+        selected,
+        84,
+        "picked",
+        SourceTier::Tier1,
+        "picked gist",
+    );
+    for (url, id) in [(scoring, 1), (waiting, 2), (failed, 3)] {
+        state
+            .signal_candidate_mut()
+            .enqueue(url.into(), "input".into());
+        state.signal_candidate_mut().mark_scoring(url, id);
+    }
+    for (id, result) in [
+        (
+            2,
+            LlmResultKind::SystemFailure {
+                reason: SystemFailureReason::WorkerStopped("connection".into()),
+            },
+        ),
+        (
+            3,
+            LlmResultKind::Failed {
+                reason: "bad response".into(),
+            },
+        ),
+    ] {
+        crate::update::signal_candidate::handle_signal_candidate_completion(
+            &mut state, id, &result,
+        );
+    }
+    state.job_list_mode = JobListMode::Results;
+    let states = state
+        .view()
+        .signal_candidate_rows
+        .into_iter()
+        .map(|row| row.state_label)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        states,
+        [
+            SignalCandidateRowState::Scored,
+            SignalCandidateRowState::Scoring,
+            SignalCandidateRowState::Waiting {
+                reason: "connection".into(),
+                retries_next_run: false
+            },
+            SignalCandidateRowState::Failed {
+                reason: "bad response".into()
+            },
+        ]
+    );
+}
+
+#[test]
+fn saved_score_replaces_a_session_failure_row() {
+    use crate::{ScoringFailureClass, SignalCandidateRowState};
+    use harvester_engine::llm::dto::SourceTier;
+
+    let mut state = AppState::new();
+    let url = "https://example.com/saved-score";
+    insert_done_job(&mut state, 1, url);
+    complete_candidate(
+        &mut state,
+        url,
+        93,
+        "saved-result",
+        SourceTier::Tier1,
+        "saved gist",
+    );
+    *state.signal_candidate_mut() = Default::default();
+    state
+        .signal_candidate_mut()
+        .enqueue(url.into(), "another input".into());
+    state
+        .signal_candidate_mut()
+        .fail(url, ScoringFailureClass::Wait, "later session failure");
+    let rows = state.build_signal_candidate_rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].state_label, SignalCandidateRowState::Scored);
+    assert_eq!(rows[0].score, 93);
 }

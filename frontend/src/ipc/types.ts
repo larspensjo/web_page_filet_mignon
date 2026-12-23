@@ -114,7 +114,11 @@ export type SignalCandidateRow = {
 	gist_truncated: string;
 	themes: string[];
 	dupes_count: number;
-	state_label: "Scoring" | "Scored" | { Failed: { reason: string } };
+	state_label:
+		| "Scoring"
+		| "Scored"
+		| { Waiting: { reason: string; retries_next_run: boolean } }
+		| { Failed: { reason: string } };
 	signal_key: string;
 	outcome:
 		| "Selected"
@@ -244,6 +248,10 @@ export type ArchiveDialogRequest = {
 	token_estimates: ArchiveTokenEstimates;
 	signal_candidate_default: SignalCandidateDialogDefault;
 	signal_candidate_count: number;
+	signal_candidate_excluded_count: number;
+	full_archive_excluded_count: number;
+	signal_candidate_scored_count: number;
+	signal_candidate_failed_count: number;
 	signal_candidate_scoring_done: number;
 	signal_candidate_scoring_total: number;
 	signal_candidate_token_estimates: ArchiveTokenEstimates;
@@ -259,7 +267,6 @@ export type ArchiveMeterStatus =
 
 export type ArchiveMeterView = {
 	selected_count: number;
-	target: number;
 	token_estimate: number;
 	unsettled_count: number;
 	status: ArchiveMeterStatus;
@@ -275,6 +282,7 @@ export type SnapshotEnvelope = {
 	schema_version: number;
 	view: {
 		job_count: number;
+		downloaded_article_count: number;
 		archive_meter: ArchiveMeterView;
 		archive_partial_coverage: ArchivePartialCoverageView | null;
 		llm_quota: LlmQuotaView;

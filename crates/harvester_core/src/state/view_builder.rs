@@ -126,8 +126,22 @@ impl AppState {
                     estimated_calls,
                 },
             );
+        let archive_disabled_reason = runtime_state_disabled_reason.clone().or_else(|| {
+            if !self.export_available() {
+                Some("Archive is available when the run has finished.".into())
+            } else if self.archive_export_in_flight.is_some() {
+                Some("An archive export is already running.".into())
+            } else {
+                None
+            }
+        });
         AppViewModel {
             job_count: self.jobs.len(),
+            downloaded_article_count: self
+                .jobs
+                .values()
+                .filter(|job| job.outcome == Some(crate::JobResultKind::Success))
+                .count(),
             desktop_job_list,
             last_paste_stats: self.last_paste_stats.clone(),
             archive_meter,
@@ -150,10 +164,8 @@ impl AppState {
                 }),
             run_progress: self.run_progress_view(),
             add_urls_enabled: runtime_state_disabled_reason.is_none(),
-            archive_enabled: runtime_state_disabled_reason.is_none()
-                && self.export_available()
-                && self.archive_export_in_flight.is_none(),
-            archive_disabled_reason: runtime_state_disabled_reason.clone(),
+            archive_enabled: archive_disabled_reason.is_none(),
+            archive_disabled_reason,
             archive_export_notice: self.archive_export_notice.clone(),
             run_state,
             run_completion_notice: self.run_completion_notice.clone(),
@@ -271,7 +283,10 @@ impl AppState {
             hidden_without_fetch_time: if time_reference_known {
                 self.jobs
                     .values()
-                    .filter(|job| job.fetched_utc.is_none())
+                    .filter(|job| {
+                        job.outcome == Some(crate::JobResultKind::Success)
+                            && job.fetched_utc.is_none()
+                    })
                     .count()
             } else {
                 0
@@ -494,7 +509,7 @@ impl AppState {
                         outcome: None,
                     });
                 }
-                SignalCandidateState::Failed { reason } => {
+                SignalCandidateState::Failed { class, reason } => {
                     rows.push(SignalCandidateRow {
                         job_id,
                         url: url.to_string(),
@@ -504,8 +519,16 @@ impl AppState {
                         themes: Vec::new(),
                         gist_truncated: String::new(),
                         dupes_count: 0,
-                        state_label: SignalCandidateRowState::Failed {
-                            reason: reason.to_owned(),
+                        state_label: match class {
+                            crate::ScoringFailureClass::Wait => SignalCandidateRowState::Waiting {
+                                reason: reason.to_owned(),
+                                retries_next_run: self.waiting_score_can_retry(job_id, url),
+                            },
+                            crate::ScoringFailureClass::Content => {
+                                SignalCandidateRowState::Failed {
+                                    reason: reason.to_owned(),
+                                }
+                            }
                         },
                         signal_key: String::new(),
                         outcome: None,
@@ -566,6 +589,23 @@ impl AppState {
                 .then(a.url.cmp(&b.url))
         });
         rows
+    }
+
+    fn waiting_score_can_retry(&self, job_id: crate::JobId, url: &str) -> bool {
+        let job = &self.jobs[&job_id];
+        // The next load takes completed downloads and filters their corpus dates
+        // with the same window membership used by the saved-results projection.
+        job.stage == crate::Stage::Done
+            && job.outcome == Some(crate::JobResultKind::Success)
+            && self.saved_results_for_url(url).is_some_and(|entry| {
+                entry.in_window
+                    && entry.actionable
+                    && entry.signal.is_none()
+                    && entry.signal_key.is_some()
+                    && entry.triage.as_ref().is_some_and(|(_, triage)| {
+                        triage.priority > self.briefing_triage_policy().cutoff_exclusive
+                    })
+            })
     }
 
     fn build_right_pane_view(&self) -> RightPaneView {
@@ -664,8 +704,8 @@ fn signal_candidate_sort_rank(row: &SignalCandidateRow) -> u8 {
         Some(SignalCandidateOutcome::BelowThreshold) => 2,
         Some(SignalCandidateOutcome::Excluded) => 3,
         None => match row.state_label {
-            SignalCandidateRowState::Failed { .. } => 5,
-            // Scoring (and the unreachable Scored-without-outcome) sort just above Failed.
+            SignalCandidateRowState::Failed { .. } => 6,
+            SignalCandidateRowState::Waiting { .. } => 5,
             _ => 4,
         },
     }

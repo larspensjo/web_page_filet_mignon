@@ -5,7 +5,12 @@ import type {
 	ArchivePartialCoverageView,
 	ArchiveTokenEstimates,
 } from "../ipc/types";
-import { formatCompactTokens, formatLocalDateTime } from "./jobPresentation";
+import {
+	articleCountFormat,
+	formatArticleCount,
+	formatCompactTokens,
+	formatLocalDateTime,
+} from "./jobPresentation";
 import { Modal } from "./Modal";
 
 type ArchiveModalProps = {
@@ -16,9 +21,11 @@ type ArchiveModalProps = {
 };
 
 const CONFIRMED_MORNING_START = (localStart: string) =>
-	`The morning brief is not affected: its next archive starts at ${localStart} or later.`;
+	`Ticking the box does not change where the morning brief starts: its next archive starts at ${localStart} or later.`;
 const FIRST_MORNING_ARCHIVE_START =
 	"No morning archive has been made yet. The first one starts where the last processed archive ended, or at the checkpoint if there is none, so ticking the box below may move where it starts.";
+const CHECKPOINT_EXCLUSIONS =
+	'If you tick it, every "Left out of next brief" choice ends once the moved checkpoint is saved; without it they stay.';
 const CHECKPOINT_LABEL =
 	"Move the checkpoint: later desktop exports leave out everything before now.";
 
@@ -45,7 +52,7 @@ function estimateLine(
 	mode: "full" | "summary",
 ): string {
 	if (mode === "full")
-		return `~${formatCompactTokens(estimates.full_tokens)} tokens (${count} articles)`;
+		return `~${formatCompactTokens(estimates.full_tokens)} tokens (${formatArticleCount(count)})`;
 	return `~${formatCompactTokens(estimates.summary_tokens)} tokens (${estimates.summary_coverage}/${count} with summaries)`;
 }
 
@@ -57,7 +64,7 @@ function candidateNotice(request: ArchiveDialogRequest): {
 	switch (request.signal_candidate_default) {
 		case "OnAllSettled":
 			return {
-				text: `${count} candidates selected (threshold + dedup)`,
+				text: `${articleCountFormat.format(count)} ${count === 1 ? "candidate" : "candidates"} selected (threshold + dedup)`,
 				warning: false,
 			};
 		case "OffPartial":
@@ -65,17 +72,55 @@ function candidateNotice(request: ArchiveDialogRequest): {
 				text: `Scoring in progress (${request.signal_candidate_scoring_done}/${request.signal_candidate_scoring_total}). Turn on to export only settled candidates (${count} selected).`,
 				warning: true,
 			};
-		case "OffEmpty":
+		case "OffEmpty": {
+			const excluded = request.signal_candidate_excluded_count;
+			const scored = request.signal_candidate_scored_count;
+			const failed = request.signal_candidate_failed_count;
+			const fallback =
+				request.article_count > 0
+					? ` Exporting the full archive instead (${formatArticleCount(request.article_count)}).`
+					: "";
+			const reason =
+				excluded > 0
+					? `The scored selection is empty because you left out every article above the threshold (${articleCountFormat.format(excluded)}).`
+					: scored > 0
+						? `No scored article reached the threshold (${articleCountFormat.format(scored)} scored).`
+						: failed > 0
+							? `No article in this export has a score: scoring failed for ${articleCountFormat.format(failed)}.`
+							: "No article in this export has a score.";
 			return {
-				text: `No candidates above threshold (${request.signal_candidate_scoring_total} scored). Exporting the full triage set.`,
+				text: `${reason}${fallback}`,
 				warning: true,
 			};
+		}
 		case "OffDisabled":
 			return {
-				text: "No candidates settled yet - exporting the full triage set.",
+				text:
+					request.article_count > 0
+						? `No article has been scored yet. Exporting the full archive (${formatArticleCount(request.article_count)}).`
+						: "No article has been scored yet.",
 				warning: true,
 			};
 	}
+}
+
+function exclusionNotice(
+	request: ArchiveDialogRequest,
+	scoredMode: boolean,
+): string | null {
+	const count = scoredMode
+		? request.signal_candidate_excluded_count
+		: request.full_archive_excluded_count;
+	if (count === 0) return null;
+	const formatted = articleCountFormat.format(count);
+	if (scoredMode) {
+		return `The scored selection skips ${formatArticleCount(count)} above the threshold that you left out.`;
+	}
+	const population =
+		count === 1
+			? "1 exported article contains a story"
+			: `${formatted} exported articles contain stories`;
+	return `The full export ignores "Left out of next brief": ${population} you left out.`;
 }
 
 export function ArchiveModal({
@@ -99,6 +144,7 @@ export function ArchiveModal({
 	const overwrite =
 		request.default_file_exists && basename === request.default_basename;
 	const notice = candidateNotice(request);
+	const leftOutNotice = exclusionNotice(request, candidatesOn);
 	const morningStart = request.portfolio_start_utc;
 	const exportCount = candidatesOn
 		? request.signal_candidate_count
@@ -186,6 +232,7 @@ export function ArchiveModal({
 				>
 					{notice.text}
 				</p>
+				{leftOutNotice && <p className="modal-note">{leftOutNotice}</p>}
 				{partialCoverage && (
 					<p className="modal-note modal-note--warning">
 						{partialCoverage.triaged} of {partialCoverage.actionable_total}{" "}
@@ -242,12 +289,13 @@ export function ArchiveModal({
 						disabled={!candidatesAvailable}
 						onChange={(event) => setUseSignalCandidates(event.target.checked)}
 					/>
-					<span>Use signal-candidate selection</span>
+					<span>Export only the scored selection</span>
 				</label>
 				<p className="modal-note" id="archive-checkpoint-note">
 					{morningStart === null
 						? FIRST_MORNING_ARCHIVE_START
-						: CONFIRMED_MORNING_START(formatLocalDateTime(morningStart))}
+						: CONFIRMED_MORNING_START(formatLocalDateTime(morningStart))}{" "}
+					{CHECKPOINT_EXCLUSIONS}
 				</p>
 				<label className="modal-check">
 					<input
@@ -264,7 +312,9 @@ export function ArchiveModal({
 						Cancel
 					</button>
 					<button type="submit" disabled={!canExport}>
-						Export {exportCount} {exportCount === 1 ? "article" : "articles"}
+						{candidatesOn
+							? `Export ${articleCountFormat.format(exportCount)} selected ${exportCount === 1 ? "article" : "articles"}`
+							: `Export full archive (${formatArticleCount(exportCount)})`}
 					</button>
 				</div>
 			</form>

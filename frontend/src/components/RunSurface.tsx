@@ -1,5 +1,12 @@
 import { ChevronDown } from "lucide-react";
-import { type CSSProperties, useId, useLayoutEffect, useState } from "react";
+import {
+	type CSSProperties,
+	useCallback,
+	useId,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { dispatchIntent } from "../ipc/intent";
 import type {
 	ActivityEntry,
@@ -7,6 +14,8 @@ import type {
 	StageProgress,
 	StopFinishButtonState,
 } from "../ipc/types";
+
+import { articleCountFormat } from "./jobPresentation";
 
 const ETA_REFRESH_INTERVAL_MS = 5_000;
 
@@ -287,23 +296,75 @@ function StageList({
 
 export function RunSurface({
 	view,
-	initialDetailsExpanded,
+	probeMode = false,
 }: {
 	view: RunView;
-	initialDetailsExpanded?: boolean;
+	probeMode?: boolean;
 }) {
-	const [detailsExpanded, setDetailsExpanded] = useState(
-		initialDetailsExpanded ?? false,
-	);
+	const [detailsExpanded, setDetailsExpanded] = useState(probeMode);
 	const detailsId = useId();
-	const { run_progress: progress, run_completion_notice: notice } = view;
-	const now = useEtaNow(progress.run_active && detailsExpanded);
+	const {
+		run_progress: progress,
+		run_completion_notice: notice,
+		runtime_state_unavailable_message: runtimeWarning,
+		ai_unavailable_message: aiWarning,
+	} = view;
+	const showDetails = progress.run_active && detailsExpanded;
+	const hasBody = Boolean(
+		showDetails ||
+			notice ||
+			runtimeWarning ||
+			aiWarning ||
+			view.reprocess_notice,
+	);
+	const headingRef = useRef<HTMLHeadingElement>(null);
+	const bodyRef = useRef<HTMLElement | null>(null);
+	const restoreHeadingFocus = useRef(false);
+	const trackFocusOnRemoval = useCallback((element: HTMLElement | null) => {
+		// Record focus before React detaches the element or hides the region.
+		return () => {
+			if (element === document.activeElement)
+				restoreHeadingFocus.current = true;
+		};
+	}, []);
+	const trackBody = useCallback(
+		(element: HTMLElement | null) => {
+			bodyRef.current = element;
+			const recordFocus = trackFocusOnRemoval(element);
+			return () => {
+				recordFocus();
+				bodyRef.current = null;
+			};
+		},
+		[trackFocusOnRemoval],
+	);
+	useLayoutEffect(() => {
+		if (!restoreHeadingFocus.current) return;
+		restoreHeadingFocus.current = false;
+		headingRef.current?.focus({ preventScroll: true });
+	});
+
+	const previousWarnings = useRef({ runtimeWarning, aiWarning });
+	useLayoutEffect(() => {
+		const previous = previousWarnings.current;
+		previousWarnings.current = { runtimeWarning, aiWarning };
+		if (
+			!probeMode &&
+			bodyRef.current &&
+			((runtimeWarning && runtimeWarning !== previous.runtimeWarning) ||
+				(aiWarning && aiWarning !== previous.aiWarning))
+		) {
+			bodyRef.current.scrollTop = 0;
+		}
+	}, [runtimeWarning, aiWarning, probeMode]);
+
+	const now = useEtaNow(showDetails);
 	const canStop = stopEnabled(view.stop_finish_button);
 	const isStopping =
 		typeof view.run_state === "object" && "Stopping" in view.run_state;
 	const rows = presentStageRows(progress.stages, isStopping);
 	const stageEtas =
-		progress.run_active && detailsExpanded && !isStopping
+		showDetails && !isStopping
 			? estimateActiveStageEtas(progress.stages, now)
 			: [];
 	const unfinishedCount =
@@ -316,14 +377,22 @@ export function RunSurface({
 			: `Process unfinished (${unfinishedCount})`;
 
 	return (
-		<section className="run-surface" aria-labelledby="run-surface-heading">
+		<section
+			className="run-surface"
+			aria-labelledby="run-surface-heading"
+			data-layout={probeMode ? "uncapped" : undefined}
+			data-details-expanded={showDetails || undefined}
+		>
 			<div className="run-surface-header">
 				<div className="run-summary">
-					<h2 id="run-surface-heading">Run</h2>
+					<h2 id="run-surface-heading" tabIndex={-1} ref={headingRef}>
+						Run
+					</h2>
 					{progress.run_active ? (
 						<button
 							type="button"
 							className="run-glance-toggle"
+							ref={trackFocusOnRemoval}
 							aria-expanded={detailsExpanded}
 							aria-controls={detailsId}
 							aria-label={
@@ -359,8 +428,12 @@ export function RunSurface({
 						</button>
 					) : (
 						<span className="run-state">
-							Idle · {view.job_count} articles ·{" "}
-							{view.archive_meter.selected_count} ready to archive
+							Idle · {articleCountFormat.format(view.downloaded_article_count)}{" "}
+							downloaded{" "}
+							{view.downloaded_article_count === 1 ? "article" : "articles"}
+							{(view.archive_meter.status === "Scored" ||
+								view.archive_meter.status === "NotScoredYet") &&
+								` · ${articleCountFormat.format(view.archive_meter.selected_count)} picked for the next brief`}
 						</span>
 					)}
 				</div>
@@ -395,81 +468,90 @@ export function RunSurface({
 					</button>
 				</div>
 			</div>
-			{view.runtime_state_unavailable_message && (
-				<p
-					className="run-reprocess-notice run-reprocess-notice--warning"
-					role="status"
-				>
-					{view.runtime_state_unavailable_message}
-				</p>
-			)}
-			{view.ai_unavailable_message && (
-				<p
-					className={`run-reprocess-notice${view.ai_unavailable_message.startsWith("AI features unavailable: saved results could not be opened:") ? " run-reprocess-notice--warning" : ""}`}
-					role="status"
-				>
-					{view.ai_unavailable_message}
-				</p>
-			)}
-			{view.reprocess_notice && (
-				<p className="run-reprocess-notice" role="status">
-					{`This run is reprocessing ${view.reprocess_notice.articles} unfinished article${
-						view.reprocess_notice.articles === 1 ? "" : "s"
-					} (up to ${view.reprocess_notice.estimated_calls} model calls).`}
-				</p>
-			)}
+			<section
+				className="run-body"
+				aria-label="Run details"
+				hidden={!hasBody}
+				tabIndex={showDetails ? 0 : undefined}
+				ref={showDetails ? trackBody : undefined}
+			>
+				{runtimeWarning && (
+					<p
+						className="run-reprocess-notice run-reprocess-notice--warning"
+						role="status"
+					>
+						{runtimeWarning}
+					</p>
+				)}
+				{aiWarning && (
+					<p
+						className={`run-reprocess-notice${aiWarning.startsWith("AI features unavailable: saved results could not be opened:") ? " run-reprocess-notice--warning" : ""}`}
+						role="status"
+					>
+						{aiWarning}
+					</p>
+				)}
+				{view.reprocess_notice && (
+					<p className="run-reprocess-notice" role="status">
+						{`This run is reprocessing ${view.reprocess_notice.articles} unfinished article${
+							view.reprocess_notice.articles === 1 ? "" : "s"
+						} (up to ${view.reprocess_notice.estimated_calls} model calls).`}
+					</p>
+				)}
 
-			{notice && (
-				<div
-					className={`run-notice${notice.ai_stopped_message || notice.source_failure_message ? " run-notice--warning" : ""}`}
-					role="status"
-				>
-					<div className="run-notice-text">
-						<span>{`${notice.ai_stopped_message ? "Run stopped early" : "Run finished"} - ${notice.new_result_count} article${
-							notice.new_result_count === 1 ? "" : "s"
-						} scored`}</span>
-						{notice.ai_stopped_message && (
-							<span className="run-notice-detail run-notice-detail--warning">
-								{notice.ai_stopped_message}
-							</span>
-						)}
-						{notice.source_failure_message && (
-							<span className="run-notice-detail run-notice-detail--warning">
-								{notice.source_failure_message}
-							</span>
-						)}
-						{notice.deferred_message && (
-							<span className="run-notice-detail">
-								{notice.deferred_message}
-							</span>
+				{notice && (
+					<div
+						className={`run-notice${notice.ai_stopped_message || notice.source_failure_message ? " run-notice--warning" : ""}`}
+						role="status"
+					>
+						<div className="run-notice-text">
+							<span>{`${notice.ai_stopped_message ? "Run stopped early" : "Run finished"} - ${notice.new_result_count} article${
+								notice.new_result_count === 1 ? "" : "s"
+							} scored`}</span>
+							{notice.ai_stopped_message && (
+								<span className="run-notice-detail run-notice-detail--warning">
+									{notice.ai_stopped_message}
+								</span>
+							)}
+							{notice.source_failure_message && (
+								<span className="run-notice-detail run-notice-detail--warning">
+									{notice.source_failure_message}
+								</span>
+							)}
+							{notice.deferred_message && (
+								<span className="run-notice-detail">
+									{notice.deferred_message}
+								</span>
+							)}
+						</div>
+						<button
+							className="ghost-button"
+							type="button"
+							ref={trackFocusOnRemoval}
+							onClick={() =>
+								void dispatchIntent({ type: "DismissRunFinishedNotice" })
+							}
+						>
+							Dismiss
+						</button>
+					</div>
+				)}
+
+				{progress.run_active && (
+					<div className="run-details" id={detailsId} hidden={!detailsExpanded}>
+						{detailsExpanded && (
+							<>
+								<StageList
+									rows={rows}
+									stageEtas={stageEtas}
+									isStopping={isStopping}
+								/>
+								<ActivityFeed activity={progress.activity} />
+							</>
 						)}
 					</div>
-					<button
-						className="ghost-button"
-						type="button"
-						onClick={() =>
-							void dispatchIntent({ type: "DismissRunFinishedNotice" })
-						}
-					>
-						Dismiss
-					</button>
-				</div>
-			)}
-
-			{progress.run_active && (
-				<div className="run-details" id={detailsId} hidden={!detailsExpanded}>
-					{detailsExpanded && (
-						<>
-							<StageList
-								rows={rows}
-								stageEtas={stageEtas}
-								isStopping={isStopping}
-							/>
-							<ActivityFeed activity={progress.activity} />
-						</>
-					)}
-				</div>
-			)}
+				)}
+			</section>
 		</section>
 	);
 }

@@ -205,7 +205,7 @@ Checkpoint commands are `--set-checkpoint <RFC3339>`, `--set-checkpoint-now`,
 `--clear-checkpoint` and `--show-checkpoint`. The old `--set-briefing-since`,
 `--set-briefing-since-now`, `--clear-briefing-since` and `--show-briefing-since`
 spellings remain accepted as hidden aliases. The file remains
-`.briefing_checkpoint.ron`. Manual exclusions last until an export, a desktop
+`.briefing_checkpoint.ron`. Manual exclusions (shown in the desktop as “Left out of next brief”) last until an export, a desktop
 edit or a checkpoint command saves a different checkpoint.
 
 If an edit moves a damaged checkpoint aside, it reports the kept copy on

@@ -55,10 +55,17 @@ function visible(element: HTMLElement | null) {
 	);
 }
 
-function runArea() {
+function runArea(expanded: boolean) {
 	const root = document.scrollingElement;
 	const disclosure = one(".run-glance-toggle");
 	const workspace = one(".workspace");
+	const rows = all(".job-pane .job-row");
+	const firstRow = rows[0]?.getBoundingClientRect();
+	const runBody = one(".run-body:not([hidden])");
+	const bodyStyle = runBody && getComputedStyle(runBody);
+	const bodyHeight = runBody?.getBoundingClientRect().height ?? 0;
+	const bodyCap = Number.parseFloat(bodyStyle?.maxHeight ?? "");
+	const activityList = one(".activity-list");
 	const style = workspace && getComputedStyle(workspace);
 	const paneHeight =
 		style && workspace
@@ -75,16 +82,45 @@ function runArea() {
 		finding("Stop is visible", visible(one(".run-stop"))),
 		finding(
 			"Collapse control is visible while active",
-			!disclosure || visible(disclosure),
+			expanded
+				? disclosure?.getAttribute("aria-expanded") === "true" &&
+						visible(disclosure)
+				: !disclosure,
 		),
+		expanded
+			? finding(
+					"Expanded details scroll in one region below the Run controls",
+					!!runBody &&
+						runBody.tabIndex === 0 &&
+						bodyStyle?.overflowY === "auto" &&
+						!!activityList &&
+						runBody.contains(activityList) &&
+						getComputedStyle(activityList).overflowY === "visible" &&
+						!runBody.contains(one(".run-surface-header")),
+				)
+			: finding("Idle run without notices has no scroll region", !runBody),
+		...(expanded
+			? [
+					finding(
+						"Run details region is at least 96 px tall",
+						bodyHeight >= 96,
+						bodyHeight,
+					),
+					finding(
+						"Run details region fits within its cap",
+						bodyHeight <= bodyCap + 1,
+						{
+							height: bodyHeight,
+							cap: Number.isFinite(bodyCap) ? bodyCap : null,
+						},
+					),
+				]
+			: []),
 		finding(
 			"Selected headline is fully visible",
 			visible(one("#reading-title")),
 		),
-		finding(
-			"At least one list row is fully visible",
-			all(".job-row").some(visible),
-		),
+		finding("At least one list row is fully visible", rows.some(visible)),
 		finding(
 			"Document does not scroll",
 			!!root &&
@@ -95,6 +131,36 @@ function runArea() {
 			"Visible pane height without workspace padding (px)",
 			!!workspace,
 			Math.round(Math.max(0, paneHeight)),
+		),
+		finding(
+			"Workspace budget through the first complete list row (px)",
+			!!workspace && !!firstRow,
+			workspace && firstRow
+				? {
+						beforeFirstRow:
+							firstRow.top - workspace.getBoundingClientRect().top,
+						firstRowHeight: firstRow.height,
+						throughFirstRow:
+							firstRow.bottom - workspace.getBoundingClientRect().top,
+					}
+				: undefined,
+		),
+	];
+}
+
+function collapsedRunNotice() {
+	const region = one(".run-body:not([hidden])");
+	return [
+		finding(
+			"Finished-run notice is fully visible",
+			visible(one(".run-notice")),
+		),
+		finding("Dismiss is fully visible", visible(one(".run-notice button"))),
+		finding(
+			"Collapsed notice takes its natural height",
+			!!region &&
+				getComputedStyle(region).overflowY === "visible" &&
+				!region.hasAttribute("tabindex"),
 		),
 	];
 }
@@ -480,7 +546,7 @@ function resetDialogFocus() {
 function showFullArchive() {
 	const mode = all(".modal-check", dialog() ?? document)
 		.find((label) =>
-			label.textContent?.includes("Use signal-candidate selection"),
+			label.textContent?.includes("Export only the scored selection"),
 		)
 		?.querySelector<HTMLInputElement>("input");
 	if (!mode?.checked)
@@ -522,6 +588,7 @@ function dialogClosed(kind: string) {
 
 export const checks = {
 	runArea,
+	collapsedRunNotice,
 	metadata,
 	scopeControls,
 	textContrast,

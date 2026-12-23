@@ -23,7 +23,7 @@ function renderMeter(
 				run_state,
 				archive_meter: {
 					selected_count: 110,
-					target: 150,
+
 					token_estimate: 60_000,
 					unsettled_count: 0,
 					status: "Scored",
@@ -44,7 +44,7 @@ describe("StatusMeters", () => {
 		expect(corpus.view).toMatchObject({
 			archive_meter: {
 				selected_count: expect.any(Number),
-				target: 150,
+
 				token_estimate: expect.any(Number),
 				unsettled_count: expect.any(Number),
 				status: "NotScoredYet",
@@ -57,7 +57,7 @@ describe("StatusMeters", () => {
 			actionable_total: 5,
 		});
 		render(<StatusMeters view={reused.view} />);
-		expect(screen.getByText("1 / 150 articles")).toBeInTheDocument();
+		expect(screen.getByText("1 picked for the next brief")).toBeInTheDocument();
 		expect(
 			screen.getByText("~5 tokens · 4 still processing"),
 		).toBeInTheDocument();
@@ -67,8 +67,8 @@ describe("StatusMeters", () => {
 	it("renders completed empty-folder startup without a loading hint", () => {
 		const started = emptyOutputFolderStarted as unknown as SnapshotEnvelope;
 		render(<StatusMeters view={started.view} />);
-		expect(screen.getByText("0 / 150 articles")).toBeInTheDocument();
-		expect(screen.getByText("Not scored yet")).toBeInTheDocument();
+		expect(screen.getByText("0 picked for the next brief")).toBeInTheDocument();
+		expect(screen.getByText("No scored articles yet")).toBeInTheDocument();
 		expect(
 			screen.queryByText("Loading saved results…"),
 		).not.toBeInTheDocument();
@@ -76,48 +76,29 @@ describe("StatusMeters", () => {
 
 	it("renders one labelled archive meter and one quota meter from the fixture", () => {
 		render(<StatusMeters view={corpus.view} />);
-		expect(screen.getByText("0 / 150 articles")).toBeInTheDocument();
+		expect(screen.getByText("0 picked for the next brief")).toBeInTheDocument();
 		expect(
-			screen.getByText("Not scored yet · 2 unfinished"),
+			screen.getByText("No scored articles yet · 2 unfinished"),
 		).toBeInTheDocument();
 		expect(screen.getByText("LLM calls 0 / unlimited")).toBeInTheDocument();
-		expect(screen.getAllByRole("progressbar")).toHaveLength(1);
-		expect(screen.getByRole("progressbar")).toHaveAttribute(
-			"aria-valuenow",
-			"0",
-		);
+		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
 		expect(document.querySelectorAll(".meter--muted")).toHaveLength(2);
 	});
 
-	it.each([
-		[0, 0, "muted"],
-		[110, 73, "muted"],
-		[149, 99, "muted"],
-		[150, 100, "attention"],
-		[200, 100, "attention"],
-	])(
-		"renders %i selected with %i percent and %s tone, never warning",
-		(count, percent, tone) => {
-			const meter = renderMeter({ selected_count: count });
-			expect(screen.getByText(`${count} / 150 articles`)).toBeInTheDocument();
-			expect(screen.getByRole("progressbar")).toHaveAttribute(
-				"aria-valuenow",
-				`${percent}`,
-			);
-			expect(
-				screen.getByRole("progressbar").style.getPropertyValue("--meter-fill"),
-			).toBe(`${Math.min(100, (count / 150) * 100)}%`);
-			expect(meter).toHaveClass(`meter--${tone}`);
-			expect(meter).not.toHaveClass("meter--warning");
-		},
-	);
+	it("shows the grouped picked count with no archive progress bar", () => {
+		const meter = renderMeter({ selected_count: 1234 });
+		expect(
+			screen.getByText("1,234 picked for the next brief"),
+		).toBeInTheDocument();
+		expect(meter.querySelector('[role="progressbar"]')).toBeNull();
+	});
 
 	it.each([
 		["Loading", 0, "Loading saved results…"],
 		["Unavailable", 0, "Saved results unavailable"],
-		["NotScoredYet", 0, "Not scored yet"],
+		["NotScoredYet", 0, "No scored articles yet"],
 		["Scored", 110, "~60k tokens"],
-		["Scored", 0, "None selected yet"],
+		["Scored", 0, "None picked yet"],
 	] as const)(
 		"renders the exact %s detail with %i selected",
 		(status, selected_count, detail) => {
@@ -139,6 +120,8 @@ describe("StatusMeters", () => {
 			expect(meter.textContent).not.toMatch(
 				/still processing|unfinished|tokens/,
 			);
+			expect(screen.getByText("Picked for the next brief: –")).toBeVisible();
+			expect(screen.queryByText(/0 picked/)).toBeNull();
 		},
 	);
 
@@ -148,7 +131,7 @@ describe("StatusMeters", () => {
 			renderMeter({ status, selected_count: 0, unsettled_count: 40 });
 			expect(
 				screen.getByText(
-					`${status === "Scored" ? "None selected yet" : "Not scored yet"} · 40 unfinished`,
+					`${status === "Scored" ? "None picked yet" : "No scored articles yet"} · 40 unfinished`,
 				),
 			).toBeInTheDocument();
 			expect(screen.queryByText(/tokens/)).not.toBeInTheDocument();
@@ -192,14 +175,14 @@ describe("StatusMeters", () => {
 		);
 		expect(
 			document.querySelector('[data-meter="archive-articles"]'),
-		).toHaveClass("meter--attention");
+		).toHaveClass("meter--muted");
 		expect(
 			document.querySelector('[data-meter="archive-articles"]'),
 		).not.toHaveClass("meter--warning");
 		expect(document.querySelector('[data-meter="llm-quota"]')).toHaveClass(
 			"meter--warning",
 		);
-		expect(screen.getAllByRole("progressbar")).toHaveLength(2);
+		expect(screen.getAllByRole("progressbar")).toHaveLength(1);
 	});
 
 	it("maps quota severities to tones", () => {

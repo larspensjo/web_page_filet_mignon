@@ -160,10 +160,8 @@ export function App() {
 	};
 	const selected = list?.selected_job;
 	const selectedCandidate = selected
-		? (candidates.find(
-				(candidate) =>
-					candidate.job_id === selected.job_id && candidate.signal_key !== "",
-			) ?? null)
+		? (candidates.find((candidate) => candidate.job_id === selected.job_id) ??
+			null)
 		: null;
 
 	return (
@@ -236,10 +234,7 @@ export function App() {
 				</div>
 			</header>
 			{snapshot && (
-				<RunSurface
-					view={snapshot.view}
-					initialDetailsExpanded={isProbePage()}
-				/>
+				<RunSurface view={snapshot.view} probeMode={isProbePage()} />
 			)}
 			<div className="workspace">
 				<JobList

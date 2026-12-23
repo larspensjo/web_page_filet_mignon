@@ -124,6 +124,8 @@ pub fn named_snapshots() -> Vec<(&'static str, SnapshotEnvelope)> {
                 | "run_finished_with_source_failures"
                 | "run_in_progress_with_reused_results"
                 | "review_results_score_states"
+                | "review_waiting_reader"
+                | "review_failed_reader"
                 | "review_long_article"
                 | "review_active_run_pending_stages"
                 | "review_run_two_activity_entries"
@@ -1424,6 +1426,19 @@ fn review_snapshot_states() -> Vec<(&'static str, AppState)> {
             mode: JobListMode::Results,
         },
     );
+    let select_result = |slug| {
+        let url = review_url(slug);
+        let job_id = results
+            .view()
+            .signal_candidate_rows
+            .into_iter()
+            .find(|row| row.url == url)
+            .expect("review result row")
+            .job_id;
+        reduce(results.clone(), Msg::JobSelected { job_id })
+    };
+    let waiting_reader = select_result("system-scoring-failure");
+    let failed_reader = select_result("content-scoring-failure");
     let long = review_select_first(review_scoring(&[REVIEW_LONG], 0));
     let short_feed = review_download_feed(review_key_status(long.clone()), "short-run", 1);
     let (first, idle, second) = review_run_sequence(long.clone());
@@ -1431,6 +1446,8 @@ fn review_snapshot_states() -> Vec<(&'static str, AppState)> {
     let scored_corpus = review_scoring(&[REVIEW_LONG, REVIEW_EXCLUDED], 6);
     let [only_excluded, one_of_two, all_failed] = review_archive_states();
     vec![
+        ("review_waiting_reader", waiting_reader),
+        ("review_failed_reader", failed_reader),
         ("review_results_score_states", results),
         ("review_long_article", long),
         ("review_run_two_activity_entries", short_feed),
@@ -1502,18 +1519,19 @@ mod tests {
             row("scoring-in-progress").state_label,
             SignalCandidateRowState::Scoring
         );
-        for (slug, reason) in [
-            ("system-scoring-failure", REVIEW_SYSTEM_FAILURE.to_owned()),
-            (
-                "content-scoring-failure",
-                format!("validation: {REVIEW_CONTENT_FAILURE}"),
-            ),
-        ] {
-            assert_eq!(
-                row(slug).state_label,
-                SignalCandidateRowState::Failed { reason }
-            );
-        }
+        assert_eq!(
+            row("system-scoring-failure").state_label,
+            SignalCandidateRowState::Waiting {
+                reason: REVIEW_SYSTEM_FAILURE.into(),
+                retries_next_run: true
+            }
+        );
+        assert_eq!(
+            row("content-scoring-failure").state_label,
+            SignalCandidateRowState::Failed {
+                reason: format!("validation: {REVIEW_CONTENT_FAILURE}")
+            }
+        );
         let zero = row("completed-zero-score");
         assert_eq!(
             (zero.state_label.clone(), zero.score),
@@ -1666,6 +1684,20 @@ mod tests {
             let UiCommand::ShowArchiveDialog(request) = archive_command(state.clone());
             assert_eq!(request.signal_candidate_default, expected, "{name}");
             assert_eq!(request.signal_candidate_count, picked, "{name}");
+            assert_eq!(
+                request.signal_candidate_scored_count as usize, score_count,
+                "{name}"
+            );
+            assert_eq!(
+                request.signal_candidate_excluded_count, exclusions,
+                "{name}"
+            );
+            assert_eq!(request.full_archive_excluded_count, exclusions, "{name}");
+            assert_eq!(
+                request.signal_candidate_failed_count,
+                u32::from(score_count == 0),
+                "{name}"
+            );
             if score_count == 0 {
                 let progress = state.view().signal_candidate_rows;
                 assert!(!progress.is_empty());

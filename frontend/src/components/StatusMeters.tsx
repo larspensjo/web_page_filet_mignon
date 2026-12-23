@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import type { SnapshotEnvelope } from "../ipc/types";
-import { formatCompactTokens } from "./jobPresentation";
+import { articleCountFormat, formatCompactTokens } from "./jobPresentation";
 
 type MeterView = SnapshotEnvelope["view"];
 
@@ -56,10 +56,6 @@ export function quotaTone(severity: MeterView["llm_quota"]["severity"]): Tone {
 /** Core supplies the archive selection and backlog; the desktop formats their status. */
 export function StatusMeters({ view }: { view: MeterView }) {
 	const meter = view.archive_meter;
-	const percent =
-		meter.target > 0
-			? Math.min(100, (meter.selected_count / meter.target) * 100)
-			: 0;
 	let detail: string;
 	switch (meter.status) {
 		case "Loading":
@@ -69,13 +65,13 @@ export function StatusMeters({ view }: { view: MeterView }) {
 			detail = "Saved results unavailable";
 			break;
 		case "NotScoredYet":
-			detail = "Not scored yet";
+			detail = "No scored articles yet";
 			break;
 		case "Scored":
 			detail =
 				meter.selected_count > 0
 					? `~${formatCompactTokens(meter.token_estimate)} tokens`
-					: "None selected yet";
+					: "None picked yet";
 			break;
 	}
 	if (
@@ -85,7 +81,7 @@ export function StatusMeters({ view }: { view: MeterView }) {
 	) {
 		const backlog =
 			view.run_state === "Idle" ? "unfinished" : "still processing";
-		detail += ` · ${meter.unsettled_count} ${backlog}`;
+		detail += ` · ${articleCountFormat.format(meter.unsettled_count)} ${backlog}`;
 	}
 	const quota = view.llm_quota;
 
@@ -93,10 +89,14 @@ export function StatusMeters({ view }: { view: MeterView }) {
 		<div className="status-meters">
 			<Meter
 				name="archive-articles"
-				label={`${meter.selected_count} / ${meter.target} articles`}
+				label={
+					meter.status === "Loading" || meter.status === "Unavailable"
+						? "Picked for the next brief: –"
+						: `${articleCountFormat.format(meter.selected_count)} picked for the next brief`
+				}
 				detail={detail}
-				percent={percent}
-				tone={meter.selected_count >= meter.target ? "attention" : "muted"}
+				percent={null}
+				tone="muted"
 			/>
 			<Meter
 				name="llm-quota"

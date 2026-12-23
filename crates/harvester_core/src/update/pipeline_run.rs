@@ -680,7 +680,7 @@ fn activity_outcome_after(
             }),
         PipelineStage::ScoringSignals => match state.signal_candidate().state_for(url)? {
             crate::SignalCandidateState::Completed { .. } => Some(ActivityOutcome::Succeeded),
-            crate::SignalCandidateState::Failed { reason } => Some(ActivityOutcome::Failed {
+            crate::SignalCandidateState::Failed { reason, .. } => Some(ActivityOutcome::Failed {
                 reason: bounded_reason(reason),
             }),
             crate::SignalCandidateState::Pending | crate::SignalCandidateState::Scoring { .. } => {

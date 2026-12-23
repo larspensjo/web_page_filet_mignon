@@ -1,0 +1,414 @@
+{
+  "generation": 1,
+  "schema_version": 23,
+  "view": {
+    "add_urls_enabled": true,
+    "ai_unavailable_message": null,
+    "archive_disabled_reason": "Archive is available when the run has finished.",
+    "archive_enabled": false,
+    "archive_export_notice": null,
+    "archive_meter": {
+      "selected_count": 1,
+      "status": "Scored",
+      "token_estimate": 5,
+      "unsettled_count": 3
+    },
+    "archive_partial_coverage": null,
+    "checkpoint_status_message": null,
+    "desktop_job_list": {
+      "hidden_without_fetch_time": 0,
+      "mode": "Results",
+      "query": "",
+      "rows": [],
+      "scoped_count": 0,
+      "selected_job": {
+        "bytes": 1024,
+        "fetched_utc": "2023-11-14T22:13:20Z",
+        "filter_status": null,
+        "has_summary": true,
+        "job_id": 4,
+        "links": [
+          {
+            "index": 0,
+            "kind": "Hyperlink",
+            "label": "https://review.invalid/original-report",
+            "url": "https://review.invalid/original-report"
+          }
+        ],
+        "list_visibility": "Visible",
+        "origin": "Direct",
+        "outcome": "Success",
+        "stage": "Done",
+        "summary_title": "system scoring failure",
+        "summary_tokens": 5,
+        "tokens": 42,
+        "triage_annotation": {
+          "category": "news",
+          "priority": 5,
+          "tags": [
+            "energy",
+            "infrastructure",
+            "regional policy",
+            "power reserve",
+            "grid storage",
+            "transmission",
+            "utilities",
+            "demand",
+            "regulation",
+            "investment",
+            "resilience",
+            "planning"
+          ]
+        },
+        "url": "https://review.invalid/system-scoring-failure"
+      },
+      "truncated": false,
+      "visible_count": 0
+    },
+    "downloaded_article_count": 8,
+    "job_count": 8,
+    "key_status_line": null,
+    "last_paste_stats": null,
+    "llm_quota": {
+      "label": "LLM calls 0 / unlimited",
+      "limit": null,
+      "percent": null,
+      "severity": "Normal",
+      "used": 0
+    },
+    "reprocess_notice": null,
+    "resume_disabled_reason": "A run is already in progress.",
+    "resume_enabled": false,
+    "right_pane": {
+      "summary_markdown": {
+        "byte_len": 123,
+        "content_hash": "50556d3c9f532006924cf2658be08d3b8bb5ba19ca035ec1ce5e801ffa364fe0",
+        "key": "SummaryMarkdown"
+      }
+    },
+    "run_completion_notice": null,
+    "run_disabled_reason": null,
+    "run_enabled": false,
+    "run_progress": {
+      "activity": [
+        {
+          "outcome": "Succeeded",
+          "seq": 0,
+          "stage": "Triaging",
+          "title": "regional power reserve",
+          "url": "https://review.invalid/regional-power-reserve"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 1,
+          "stage": "Triaging",
+          "title": "coastal rail upgrade",
+          "url": "https://review.invalid/coastal-rail-upgrade"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 2,
+          "stage": "Triaging",
+          "title": "completed zero score",
+          "url": "https://review.invalid/completed-zero-score"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 3,
+          "stage": "Triaging",
+          "title": "system scoring failure",
+          "url": "https://review.invalid/system-scoring-failure"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 4,
+          "stage": "Summarizing",
+          "title": "regional power reserve",
+          "url": "https://review.invalid/regional-power-reserve"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 5,
+          "stage": "ScoringSignals",
+          "title": "regional power reserve",
+          "url": "https://review.invalid/regional-power-reserve"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 6,
+          "stage": "Summarizing",
+          "title": "coastal rail upgrade",
+          "url": "https://review.invalid/coastal-rail-upgrade"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 7,
+          "stage": "ScoringSignals",
+          "title": "coastal rail upgrade",
+          "url": "https://review.invalid/coastal-rail-upgrade"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 8,
+          "stage": "Summarizing",
+          "title": "completed zero score",
+          "url": "https://review.invalid/completed-zero-score"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 9,
+          "stage": "ScoringSignals",
+          "title": "completed zero score",
+          "url": "https://review.invalid/completed-zero-score"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 10,
+          "stage": "Summarizing",
+          "title": "system scoring failure",
+          "url": "https://review.invalid/system-scoring-failure"
+        },
+        {
+          "outcome": {
+            "Failed": {
+              "reason": "Connection lost during scoring"
+            }
+          },
+          "seq": 11,
+          "stage": "ScoringSignals",
+          "title": "system scoring failure",
+          "url": "https://review.invalid/system-scoring-failure"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 12,
+          "stage": "Triaging",
+          "title": "content scoring failure",
+          "url": "https://review.invalid/content-scoring-failure"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 13,
+          "stage": "Triaging",
+          "title": "scoring in progress",
+          "url": "https://review.invalid/scoring-in-progress"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 14,
+          "stage": "Summarizing",
+          "title": "content scoring failure",
+          "url": "https://review.invalid/content-scoring-failure"
+        },
+        {
+          "outcome": {
+            "Failed": {
+              "reason": "validation: Scoring response omitted the evidence"
+            }
+          },
+          "seq": 15,
+          "stage": "ScoringSignals",
+          "title": "content scoring failure",
+          "url": "https://review.invalid/content-scoring-failure"
+        },
+        {
+          "outcome": "Succeeded",
+          "seq": 16,
+          "stage": "Summarizing",
+          "title": "scoring in progress",
+          "url": "https://review.invalid/scoring-in-progress"
+        }
+      ],
+      "run_active": true,
+      "stages": [
+        {
+          "completed": 0,
+          "deferred": 0,
+          "ended_at_utc": null,
+          "failed": 0,
+          "reused": 0,
+          "stage": "ScanningSources",
+          "started_at_utc": null,
+          "status": "Pending",
+          "total": 0,
+          "total_is_final": false
+        },
+        {
+          "completed": 0,
+          "deferred": 0,
+          "ended_at_utc": null,
+          "failed": 0,
+          "reused": 0,
+          "stage": "DownloadingArticles",
+          "started_at_utc": null,
+          "status": "Pending",
+          "total": 0,
+          "total_is_final": false
+        },
+        {
+          "completed": 6,
+          "deferred": 0,
+          "ended_at_utc": "2023-11-14T22:13:24Z",
+          "failed": 0,
+          "reused": 0,
+          "stage": "LoadingArticles",
+          "started_at_utc": "2023-11-14T22:13:24Z",
+          "status": "Done",
+          "total": 6,
+          "total_is_final": true
+        },
+        {
+          "completed": 6,
+          "deferred": 0,
+          "ended_at_utc": null,
+          "failed": 0,
+          "reused": 0,
+          "stage": "Triaging",
+          "started_at_utc": "2023-11-14T22:13:24Z",
+          "status": "Active",
+          "total": 6,
+          "total_is_final": true
+        },
+        {
+          "completed": 6,
+          "deferred": 0,
+          "ended_at_utc": null,
+          "failed": 0,
+          "reused": 0,
+          "stage": "Summarizing",
+          "started_at_utc": "2023-11-14T22:13:24Z",
+          "status": "Active",
+          "total": 6,
+          "total_is_final": true
+        },
+        {
+          "completed": 3,
+          "deferred": 0,
+          "ended_at_utc": null,
+          "failed": 2,
+          "reused": 0,
+          "stage": "ScoringSignals",
+          "started_at_utc": "2023-11-14T22:13:24Z",
+          "status": "Active",
+          "total": 6,
+          "total_is_final": true
+        }
+      ]
+    },
+    "run_state": "Active",
+    "runtime_state_unavailable_message": null,
+    "signal_candidate_rows": [
+      {
+        "dupes_count": 0,
+        "gist_truncated": "A local outlet reports new details about regional power reserve.",
+        "job_id": 1,
+        "outcome": "Selected",
+        "score": 84,
+        "score_band": "High",
+        "signal_key": "regional-power-reserve",
+        "source_tier": "Tier1",
+        "state_label": "Scored",
+        "themes": [
+          "local-development"
+        ],
+        "url": "https://review.invalid/regional-power-reserve"
+      },
+      {
+        "dupes_count": 0,
+        "gist_truncated": "A local outlet reports new details about completed zero score.",
+        "job_id": 3,
+        "outcome": "BelowThreshold",
+        "score": 0,
+        "score_band": "Low",
+        "signal_key": "completed-zero-score",
+        "source_tier": "Tier1",
+        "state_label": "Scored",
+        "themes": [
+          "local-development"
+        ],
+        "url": "https://review.invalid/completed-zero-score"
+      },
+      {
+        "dupes_count": 0,
+        "gist_truncated": "A local outlet reports new details about coastal rail upgrade.",
+        "job_id": 2,
+        "outcome": "Excluded",
+        "score": 84,
+        "score_band": "High",
+        "signal_key": "coastal-rail-upgrade",
+        "source_tier": "Tier1",
+        "state_label": "Scored",
+        "themes": [
+          "local-development"
+        ],
+        "url": "https://review.invalid/coastal-rail-upgrade"
+      },
+      {
+        "dupes_count": 0,
+        "gist_truncated": "",
+        "job_id": 6,
+        "outcome": null,
+        "score": 0,
+        "score_band": "Low",
+        "signal_key": "",
+        "source_tier": "Tier3",
+        "state_label": "Scoring",
+        "themes": [],
+        "url": "https://review.invalid/scoring-in-progress"
+      },
+      {
+        "dupes_count": 0,
+        "gist_truncated": "",
+        "job_id": 4,
+        "outcome": null,
+        "score": 0,
+        "score_band": "Low",
+        "signal_key": "",
+        "source_tier": "Tier3",
+        "state_label": {
+          "Waiting": {
+            "reason": "Connection lost during scoring",
+            "retries_next_run": true
+          }
+        },
+        "themes": [],
+        "url": "https://review.invalid/system-scoring-failure"
+      },
+      {
+        "dupes_count": 0,
+        "gist_truncated": "",
+        "job_id": 5,
+        "outcome": null,
+        "score": 0,
+        "score_band": "Low",
+        "signal_key": "",
+        "source_tier": "Tier3",
+        "state_label": {
+          "Failed": {
+            "reason": "validation: Scoring response omitted the evidence"
+          }
+        },
+        "themes": [],
+        "url": "https://review.invalid/content-scoring-failure"
+      }
+    ],
+    "stop_finish_button": {
+      "Enabled": {
+        "policy": "Finish"
+      }
+    },
+    "unfinished_work": {
+      "Known": {
+        "articles_with_work": 2,
+        "complete": 3,
+        "estimated_calls": 2,
+        "in_progress": 1,
+        "needs_scoring": 2,
+        "needs_summary": 0,
+        "needs_triage": 0,
+        "not_eligible": 0
+      }
+    }
+  },
+  "fatal_message": null
+}

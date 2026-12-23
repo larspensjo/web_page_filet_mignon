@@ -1,3 +1,6 @@
+import failureOnly from "@fixtures/ui_commands/archive_every_score_failed.json";
+import oneOfTwoExcluded from "@fixtures/ui_commands/archive_one_of_two_candidates_excluded.json";
+import onlyExcluded from "@fixtures/ui_commands/archive_only_candidate_excluded.json";
 import showArchiveDialog from "@fixtures/ui_commands/show_archive_dialog.json";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +12,8 @@ import { formatLocalDateTime } from "./jobPresentation";
 vi.mock("../ipc/intent", () => ({ dispatchIntent: vi.fn() }));
 
 const fixture = (showArchiveDialog as unknown as UiCommand).ShowArchiveDialog;
+const CHECKPOINT_CHOICES =
+	'If you tick it, every "Left out of next brief" choice ends once the moved checkpoint is saved; without it they stay.';
 const CHECKPOINT_LABEL =
 	"Move the checkpoint: later desktop exports leave out everything before now.";
 const FIRST_ARCHIVE_NOTE =
@@ -52,6 +57,10 @@ describe("ArchiveModal", () => {
 			},
 			signal_candidate_default: expect.any(String),
 			signal_candidate_count: expect.any(Number),
+			signal_candidate_excluded_count: expect.any(Number),
+			full_archive_excluded_count: expect.any(Number),
+			signal_candidate_scored_count: expect.any(Number),
+			signal_candidate_failed_count: expect.any(Number),
 			signal_candidate_token_estimates: expect.any(Object),
 		});
 		expect(fixture).toHaveProperty("since_utc");
@@ -72,11 +81,13 @@ describe("ArchiveModal", () => {
 		).toBeInTheDocument();
 		expect(
 			screen.getByText(
-				"No candidates settled yet - exporting the full triage set.",
+				"No article has been scored yet. Exporting the full archive (2 articles).",
 			),
 		).toBeInTheDocument();
 		expect(
-			screen.getByRole("checkbox", { name: "Use signal-candidate selection" }),
+			screen.getByRole("checkbox", {
+				name: "Export only the scored selection",
+			}),
 		).toBeDisabled();
 	});
 
@@ -92,22 +103,158 @@ describe("ArchiveModal", () => {
 		const localStart = formatLocalDateTime("2023-11-14T22:13:20Z");
 		expect(
 			screen.getByText(
-				`The morning brief is not affected: its next archive starts at ${localStart} or later.`,
+				`Ticking the box does not change where the morning brief starts: its next archive starts at ${localStart} or later. ${CHECKPOINT_CHOICES}`,
 			),
 		).toHaveClass("modal-note");
-		expect(screen.queryByText(FIRST_ARCHIVE_NOTE)).not.toBeInTheDocument();
+		expect(
+			screen.queryByText(FIRST_ARCHIVE_NOTE, { exact: false }),
+		).not.toBeInTheDocument();
 	});
 
 	it("explains the first morning archive when there is no confirmed start", () => {
 		renderModal({ portfolio_start_utc: null });
-		const note = screen.getByText(FIRST_ARCHIVE_NOTE);
+		const note = screen.getByText(
+			`${FIRST_ARCHIVE_NOTE} ${CHECKPOINT_CHOICES}`,
+		);
 		const checkbox = screen.getByRole("checkbox", { name: CHECKPOINT_LABEL });
 		expect(note).toHaveClass("modal-note");
+		expect(checkbox).toHaveAccessibleDescription(
+			`${FIRST_ARCHIVE_NOTE} ${CHECKPOINT_CHOICES}`,
+		);
 		expect(note.nextElementSibling).toBe(checkbox.closest("label"));
 		expect(checkbox).not.toBeChecked();
 		expect(
-			screen.queryByText(/^The morning brief is not affected:/),
+			screen.queryByText(/^Ticking the box does not change/),
 		).not.toBeInTheDocument();
+	});
+
+	it("describes the exclusions for the chosen mode and names what Export writes", () => {
+		const request = (oneOfTwoExcluded as unknown as UiCommand)
+			.ShowArchiveDialog;
+		renderModal(request);
+		const mode = screen.getByRole("checkbox", {
+			name: "Export only the scored selection",
+		});
+		expect(mode).toBeChecked();
+		expect(
+			screen.getByRole("button", { name: "Export 1 selected article" }),
+		).toBeEnabled();
+		expect(
+			screen.getByText(
+				"The scored selection skips 1 article above the threshold that you left out.",
+			),
+		).toBeVisible();
+		fireEvent.click(mode);
+		expect(
+			screen.getByRole("button", { name: "Export full archive (2 articles)" }),
+		).toBeEnabled();
+		expect(
+			screen.getByText(
+				'The full export ignores "Left out of next brief": 1 exported article contains a story you left out.',
+			),
+		).toBeVisible();
+		expect(
+			screen.queryByText(/above the threshold that you left out/),
+		).toBeNull();
+	});
+
+	it("explains an empty scored selection when the eligible article was left out", () => {
+		renderModal((onlyExcluded as unknown as UiCommand).ShowArchiveDialog);
+		expect(
+			screen.getByText(
+				/The scored selection is empty because you left out every article above the threshold \(1\)\./,
+			),
+		).toBeVisible();
+		expect(screen.getByText(/The full export ignores/)).toBeVisible();
+	});
+
+	it("counts successful scores when none met the threshold", () => {
+		renderModal({
+			signal_candidate_default: "OffEmpty",
+			signal_candidate_scored_count: 2,
+			signal_candidate_scoring_total: 9,
+		});
+		expect(
+			screen.getByText(
+				"No scored article reached the threshold (2 scored). Exporting the full archive instead (2 articles).",
+			),
+		).toBeVisible();
+		expect(screen.queryByText(/The full export ignores|9 scored/)).toBeNull();
+	});
+
+	it("reports failed articles in the export without calling attempts scores", () => {
+		const request = (failureOnly as unknown as UiCommand).ShowArchiveDialog;
+		renderModal(request);
+		expect(request.signal_candidate_scoring_total).toBeGreaterThan(0);
+		expect(
+			screen.getByRole("button", { name: "Export full archive (1 article)" }),
+		).toBeVisible();
+		expect(screen.getByText(/^~.*\(1 article\)$/)).toBeVisible();
+		expect(
+			screen.getByText(
+				"No article in this export has a score: scoring failed for 1. Exporting the full archive instead (1 article).",
+			),
+		).toBeVisible();
+		expect(screen.queryByText(/\d+ scored|The full export ignores/)).toBeNull();
+	});
+
+	it("uses plural exclusion notes with each mode's own count", () => {
+		const request = (oneOfTwoExcluded as unknown as UiCommand)
+			.ShowArchiveDialog;
+		renderModal({
+			...request,
+			article_count: 7,
+			signal_candidate_excluded_count: 2,
+			full_archive_excluded_count: 3,
+		});
+		expect(
+			screen.getByText("1 candidate selected (threshold + dedup)"),
+		).toBeVisible();
+		expect(
+			screen.getByText(
+				"The scored selection skips 2 articles above the threshold that you left out.",
+			),
+		).toBeVisible();
+		fireEvent.click(
+			screen.getByRole("checkbox", {
+				name: "Export only the scored selection",
+			}),
+		);
+		expect(
+			screen.getByText(
+				'The full export ignores "Left out of next brief": 3 exported articles contain stories you left out.',
+			),
+		).toBeVisible();
+	});
+
+	it.each([
+		["OffEmpty", "No article in this export has a score."],
+		["OffDisabled", "No article has been scored yet."],
+	] as const)(
+		"omits the full-archive sentence from %s when there are no articles",
+		(mode, notice) => {
+			renderModal({
+				signal_candidate_default: mode,
+				article_count: 0,
+				signal_candidate_scoring_total: 3,
+			});
+			expect(screen.getByText(notice)).toBeVisible();
+			expect(screen.queryByText(/Exporting the full archive/)).toBeNull();
+		},
+	);
+
+	it("shows the count of failed articles from the pin rather than the attempt total", () => {
+		renderModal({
+			signal_candidate_default: "OffEmpty",
+			article_count: 12,
+			signal_candidate_failed_count: 3,
+			signal_candidate_scoring_total: 70,
+		});
+		expect(
+			screen.getByText(
+				"No article in this export has a score: scoring failed for 3. Exporting the full archive instead (12 articles).",
+			),
+		).toBeVisible();
 	});
 
 	it("formats the archive start across midnight in a fixed time zone", () => {
@@ -185,7 +332,9 @@ describe("ArchiveModal", () => {
 			},
 		});
 		expect(
-			screen.getByRole("checkbox", { name: "Use signal-candidate selection" }),
+			screen.getByRole("checkbox", {
+				name: "Export only the scored selection",
+			}),
 		).toBeChecked();
 		expect(
 			screen.getByText("3 candidates selected (threshold + dedup)"),
@@ -193,7 +342,9 @@ describe("ArchiveModal", () => {
 		expect(
 			screen.getByText("~1k tokens (3/3 with summaries)"),
 		).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Export 3 articles" }));
+		fireEvent.click(
+			screen.getByRole("button", { name: "Export 3 selected articles" }),
+		);
 		expect(dispatchIntent).toHaveBeenCalledWith({
 			type: "SubmitArchiveDialog",
 			payload: expect.objectContaining({ use_signal_candidates: true }),
