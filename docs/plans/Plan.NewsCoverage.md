@@ -51,25 +51,25 @@ meant 39 of 67 (58%).
 | Accept the keep/remove result | 8, 9 |
 | Approve the decision-log texts | 3, 5, 9 |
 
-The Orchestrator advances the `morning` branch. Agents write code and tests, make keyless trials and
+Agents write code and tests, make keyless trials and
 prepare files.
 
 ## The phases at a glance
 
 | # | Outcome | Kind | Goes live by |
 |---|---|---|---|
-| 1 | Harvester records where every link came from and what became of it | code | `morning` branch |
-| 2 | Every morning archive is kept, and a report shows what each source delivered | code, script | `morning` branch |
-| 3 | A feed can no longer pass old news off as new; searches have a monthly ceiling | code | `morning` branch |
-| 3b | Only if days are skipped: searches look back over the gap | code | `morning` branch |
-| 4 | A paid summary is no longer thrown away over a trivial flaw | code | `morning` branch |
+| 1 | Harvester records where every link came from and what became of it | code | merge to `main` |
+| 2 | Every morning archive is kept, and a report shows what each source delivered | code, script | merge to `main` |
+| 3 | A feed can no longer pass old news off as new; searches have a monthly ceiling | code | merge to `main` |
+| 3b | Only if days are skipped: searches look back over the gap | code | merge to `main` |
+| 4 | A paid summary is no longer thrown away over a trivial flaw | code | merge to `main` |
 | 5 | Silent searches are explained and repaired; theme searches are tried out | source list | Lars |
 | 6 | The feeds are chosen on evidence | keyless trial | trial entries only |
-| 6b | Only if the trial shows the need: broad feeds are narrowed by headline words | code | `morning` branch |
+| 6b | Only if the trial shows the need: broad feeds are narrowed by headline words | code | merge to `main` |
 | 7 | The chosen sources go live, then everything is frozen | source list | Lars |
 | 8 | Two weeks are measured; sources that add nothing are removed | analysis | Lars |
-| 9 | Only if Phase 8 shows a gain: Techmeme becomes a source | code, source list | `morning` branch, Lars |
-| 10 | Summaries keep more facts and stop cutting points mid-sentence | code | `morning` branch |
+| 9 | Only if Phase 8 shows a gain: Techmeme becomes a source | code, source list | merge to `main`, Lars |
+| 10 | Summaries keep more facts and stop cutting points mid-sentence | code | merge to `main` |
 | 11 | The summary change is checked and the plan is closed | analysis, docs | - |
 
 Order rules:
@@ -77,7 +77,7 @@ Order rules:
 - Before Phase 7 there must be **at least seven complete baseline days** with both Phase 1 and Phase 2
   live ("complete day" is defined in Phase 2). Trial sources do not disturb the baseline, because
   they pass nothing on.
-- **No new feed enters the live list, not even on trial, until Phase 3 is on the `morning` branch.**
+- **No new feed enters the live list, not even on trial, until Phase 3 is live.**
 - Phases 1-4, 3b and 6b go live before the measured weeks, Phases 9 and 10 after them.
 - **Techmeme comes before the summaries.** Finding missed events has priority. The summary comparison
   then has Techmeme running both before and after, so the two changes cannot be confused.
@@ -85,8 +85,8 @@ Order rules:
   Phase 1 live.
 
 **Calendar.** The measured weeks start on Monday 11 January 2027 at the earliest. That needs Phases 1
-and 2 live by about 31 December. If they are later, the start moves in whole weeks and Techmeme
-moves with it.
+and 2 live by about 31 December, which now means that the morning run builds from `main` by then.
+If they are later, the start moves in whole weeks and Techmeme moves with it.
 
 ## Facts this plan rests on
 
@@ -159,11 +159,13 @@ Facts about Techmeme were checked on its site on 22 December.
 
 **What goes live when**
 
-- The morning run takes code from the `morning` branch, but reads `output\.sources.ron`, `contexts\`
+- The morning run will soon build the latest `main` directly (Lars, 2026-12-23). **Merging code to
+  `main` therefore puts it live at the next morning run.** Until that switch, merged code is not live.
+  The commit in the morning run's `run_start` line shows which code really ran.
+- The run reads `output\.sources.ron`, `contexts\`
   and `prompts\` from the main checkout (`scripts/lib/HarvesterLaunch.psm1:445-451`). Those files
   take effect at the next run. **No phase here edits `contexts\`.**
-- The `morning` branch only moves forward. Undoing code means a new reverting commit on `main`, then
-  another advance.
+- Undoing code means a new reverting commit on `main`.
 
 ## Limits that hold in every phase
 
@@ -229,8 +231,8 @@ No phase changes the frontend or the desktop snapshot format, so no `npm` checks
 needed. If a phase does touch `crates/harvester_ui`, add
 `cargo clippy -p harvester_ui --all-targets -- -D warnings`.
 
-Commits need Lars's go and read `Plan.NewsCoverage Phase N: ...`. Before each advance the changed
-code is reviewed, and existing tests may be updated but not dropped.
+Commits need Lars's go and read `Plan.NewsCoverage Phase N: ...`. Before each merge to `main` the
+changed code is reviewed, and existing tests may be updated but not dropped.
 
 ---
 
@@ -299,9 +301,9 @@ on, held back by the limit, already known, blocked, failed or saved? Today that 
 
 The timing run is required, because download completion gains an effect.
 
-**Go-live.** Advance `morning`. After the first morning run an agent reads the new file and checks
+**Go-live.** Merge to `main`. After the first morning run an agent reads the new file and checks
 that its counts match that run's `[rss-poll]` and `[brave-poll]` log lines.
-**Rollback.** Remove trial feeds from the live list, then revert and advance. The files can stay.
+**Rollback.** Remove trial feeds from the live list, then revert on `main`. The files can stay.
 **Docs.** Architecture (source record), CorpusFormat (private files), README (output list),
 EngineeringDiary. No decision-log entry.
 
@@ -360,9 +362,9 @@ reads.
   summary of a long article, where archive size must follow the summary. Run with
   `pwsh -NoProfile -Command "Invoke-Pester scripts/tests"`.
 
-**Go-live.** With Phase 1 in one advance if both are ready. Phase 1 does not wait for this phase, but
+**Go-live.** Merge to `main`, with Phase 1 if both are ready. Phase 1 does not wait for this phase, but
 the seven baseline days count only from when both are live.
-**Rollback.** Revert and advance. The kept archives stay.
+**Rollback.** Revert on `main`. The kept archives stay.
 **Docs.** ArchiveExportFormat (kept copy, private), CorpusFormat, Architecture, README, Diary.
 
 ## Phase 3: old news never enters as new, and searches have a ceiling
@@ -420,9 +422,9 @@ same weeks as the sources. The date is in the record, so this can be decided lat
 - Planted faults: apply the number limit before the age limit; forget the starting point after the
   first poll. Each must fail a test.
 
-**Go-live.** Advance `morning`. Check in the record of the next run that the five existing feeds
+**Go-live.** Merge to `main`. Check in the record of the next run that the five existing feeds
 still pass on what they did before.
-**Rollback.** First remove every feed added since, trials included. Then revert and advance.
+**Rollback.** First remove every feed added since, trials included. Then revert on `main`.
 **Docs.** Architecture (source polling), README (source list settings), Diary, and these
 decision-log drafts for Lars's approval:
 
@@ -452,8 +454,8 @@ date looks back one day as now.
 **Tests.** 24 hours: past day; 50 hours: a range and a larger limit; 20 days: 7 days; no earlier
 search: past day; week-long searches unchanged; limit 0 stays 0.
 
-**Go-live.** Advance `morning` after the seventh baseline day and before Phase 7.
-**Rollback.** Revert and advance; no source list setting depends on it.
+**Go-live.** Merge to `main` after the seventh baseline day and before Phase 7, not earlier.
+**Rollback.** Revert on `main`; no source list setting depends on it.
 **Docs.** Architecture, README, Diary.
 
 ## Phase 4: a paid summary is not thrown away over a trivial flaw
@@ -468,8 +470,8 @@ prompt, the 256-character limit and all saved results stay as they are.
 the first eight; a list holding a number still fails; a missing summary still fails. The first two
 must fail before the change.
 
-**Go-live.** With Phase 3 in one advance if both are ready, before the measured weeks.
-**Rollback.** Revert and advance.
+**Go-live.** Merge to `main` before the measured weeks.
+**Rollback.** Revert on `main`.
 **Docs.** Diary (bug fix with lesson). Architecture if it describes this rule.
 
 ## Phase 5: repair silent searches and try theme searches
@@ -581,7 +583,7 @@ Also test the existing feeds. If VentureBeat still refuses a plain request, disa
 nothing and makes every run look like a warning. If the newest item in AI Business is weeks old,
 disable that too.
 
-**Step 2: trial mode in the live list (Lars).** Only after Phase 3 is on `morning`. The feeds that
+**Step 2: trial mode in the live list (Lars).** Only after Phase 3 is live. The feeds that
 passed step 1 run with limit 0 for at least five morning runs, together with Phase 5's trials.
 
 **Step 3: select.** From the record, count per feed the dated, relevant events that no current source
@@ -604,14 +606,14 @@ as seen. The words are general industry terms and live in the source list, not i
 number limit; absent list changes nothing; filtered items appear in the record. The trial list used
 to verify the phase must set the words, so the new path is exercised.
 
-**Go-live.** Advance `morning`, then repeat Phase 6 step 2 with the words for at least three runs.
-**Rollback.** Remove or disable every feed that uses the words. Only then revert and advance. Reverting
+**Go-live.** Merge to `main`, then repeat Phase 6 step 2 with the words for at least three runs.
+**Rollback.** Remove or disable every feed that uses the words. Only then revert on `main`. Reverting
 first would let those feeds in unfiltered.
 **Docs.** Architecture, README (source list settings), Diary.
 
 ## Phase 7: the chosen sources go live, then nothing changes
 
-**Before.** Phases 1-4 (and 3b and 6b if built) are on `morning`; there are at least seven complete
+**Before.** Phases 1-4 (and 3b and 6b if built) are live; there are at least seven complete
 baseline days; Lars has approved the search phrases; at most 28 searches are enabled.
 
 **Steps**
@@ -625,7 +627,12 @@ baseline days; Lars has approved the search phrases; at most 28 searches are ena
    articles for **every** new feed, not just a working poll; no old items; growth within the limit;
    no new site on the block list because of a feed.
 4. Corrections are allowed during those three runs. After that, the list, code that affects
-   selection, and contexts are **frozen** until Phase 8 lifts the freeze.
+   selection, and contexts are **frozen** until Phase 8 lifts the freeze. Since every merge to `main`
+   goes live, this covers **all** work in the repository, not just this plan: changes that affect
+   polling, downloads, rating, summaries or archive selection wait on their own branches. Lars or the
+   Orchestrator tells the other agents when the freeze starts and ends. Twice a week an agent lists
+   the commits the morning runs used and checks what changed between them. If a change that affects
+   selection got in, the two weeks start again.
 
 **If growth passes the limit during the freeze.** The report is read twice a week. If the seven-day
 average is over a third, Lars switches to the reserve list, three new settling runs follow, and the
@@ -734,7 +741,7 @@ late on day fourteen.
 **Decision by Lars (2026-12-22): yardstick first, then a source.** If at least one missed must-see event
 was on Techmeme with a downloadable original, this phase goes ahead. If there was none, it is dropped
 and Lars gets the figures. Roughly from February; two weeks later if a small source needs extra time.
-The code may be written during the freeze, but reaches `morning` only after it.
+The code may be written during the freeze, but stays on its own branch and is merged to `main` only after it.
 
 **Outcome.** Once a day Harvester reads Techmeme's overview and fetches the original articles behind its
 main headlines.
@@ -782,7 +789,7 @@ with, never more than 12. If there is no room, a weaker new source is lowered fi
 
 **Go-live**
 
-1. Advance `morning` after the freeze.
+1. Merge to `main` after the freeze.
 2. Lars adds Techmeme **last** in the list in trial mode for three morning runs. An agent compares the
    recorded headlines with the page.
 3. Lars sets the real limit. Three settling runs follow, with the same checks as in Phase 7. Refused
@@ -870,9 +877,9 @@ shorter points.
   a test.
 
 **Go-live.** Check the size of the current window and the number of waiting articles, so that the
-redone work fits the run's AI limits. Then advance `morning` and note the date.
+redone work fits the run's AI limits. Then merge to `main` and note the date.
 **Rollback.** Revert the prompt and limits under the next version number, 8, so that saved results
-are never confused, then advance. Do not reuse 6 or 7. The same redoing happens once more.
+are never confused, and merge that to `main`. Do not reuse 6 or 7. The same redoing happens once more.
 **Human testing:** Lars compares a few summaries in the first two briefs.
 **Docs.** ApplicationDescription if it describes summaries, Architecture (it says the reserved space
 includes saved overrides), PromptContextFiles (it wrongly says `contexts\` is ignored by git), Diary. No
@@ -905,6 +912,8 @@ run and the checks say what improved and what it cost.
 - Never-found events first, then summaries. Measured on other weeks than the audit's.
 - Theme searches with general industry terms only, exact phrases approved by him.
 - Techmeme: yardstick first, then a source if it would have added must-see events (2026-12-22).
+- The morning run will build the latest `main` directly, so the plan has no branch-advance steps
+  (2026-12-23).
 
 ## Settled by Claude (open to challenge)
 
@@ -935,6 +944,8 @@ run and the checks say what improved and what it cost.
 
 ## Risks and unknowns
 
+- **Every merge to `main` goes live.** There is no longer a step between merged and live, so work outside
+  this plan can change a baseline or measured day. The freeze rule in Phase 7 covers this.
 - **The cause of the silent searches is not proven.** If splitting does not help, Phase 5 has a second
   round, and the affected names can move to feeds or other searches.
 - **A small sample.** Three or five events are few. The report states the range and lists each event
