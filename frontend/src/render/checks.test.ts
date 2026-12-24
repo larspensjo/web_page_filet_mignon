@@ -73,7 +73,7 @@ it("reports an expected state missing even when other text was measured", () => 
 it("requires an enabled background Run button to check inertness", () => {
 	document.body.innerHTML = `
 		<main><button class="run-primary" disabled>Run</button></main>
-		<div role="dialog"><button>Close</button></div>
+		<dialog open><button>Close</button></dialog>
 	`;
 	checks.resetDialogFocus();
 	expect(checks.focusInside()).toBe(true);

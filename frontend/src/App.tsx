@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AddUrlModal } from "./components/AddUrlModal";
 import { ArchiveModal } from "./components/ArchiveModal";
-import { JobList } from "./components/JobList";
+import { focusJobList, JobList } from "./components/JobList";
 import { ReadingPane } from "./components/ReadingPane";
 import { RunSurface } from "./components/RunSurface";
 import { StatusMeters } from "./components/StatusMeters";
@@ -37,6 +37,25 @@ export function App() {
 	const [addUrlOpen, setAddUrlOpen] = useState(false);
 	const [searchFocusRequests, setSearchFocusRequests] = useState(0);
 	const searchInputRef = useRef<HTMLInputElement>(null);
+	const archiveButtonRef = useRef<HTMLButtonElement>(null);
+	const addUrlsButtonRef = useRef<HTMLButtonElement>(null);
+	const addUrlsOpenerRef = useRef<HTMLElement | null>(null);
+	const jobPaneRef = useRef<HTMLElement>(null);
+	const blockingRef = useRef<HTMLElement>(null);
+	const archiveOpener = useCallback(() => archiveButtonRef.current, []);
+	const addUrlsOpener = useCallback(() => addUrlsOpenerRef.current, []);
+	const fallbackFocus = useCallback(() => {
+		if (jobPaneRef.current) focusJobList(jobPaneRef.current);
+		else blockingRef.current?.focus({ preventScroll: true });
+	}, []);
+	const openAddUrls = useCallback(() => {
+		const active = document.activeElement;
+		addUrlsOpenerRef.current =
+			active instanceof HTMLElement && active !== document.body
+				? active
+				: addUrlsButtonRef.current;
+		setAddUrlOpen(true);
+	}, []);
 	const pendingSearchDispatch = useRef<ReturnType<typeof setTimeout> | null>(
 		null,
 	);
@@ -79,21 +98,23 @@ export function App() {
 
 	const addUrlsEnabled = snapshot?.view?.add_urls_enabled ?? false;
 	const showAddUrl = addUrlOpen && addUrlsEnabled;
+	// Once intake is unavailable the dialog is closed for good. It must not
+	// reopen and take focus when intake returns.
+	if (addUrlOpen && !addUrlsEnabled) setAddUrlOpen(false);
 	const modalOpen = archiveRequest !== null || showAddUrl;
+	const blocked =
+		!!snapshot?.fatal_message ||
+		(!!snapshot && snapshot.schema_version !== IPC_SCHEMA_VERSION);
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
+			if (blocked || modalOpen) return;
 			if (event.key === "Escape") {
-				if (archiveRequest) {
-					void dispatchIntent({ type: "CancelArchiveDialog" });
-					setArchiveRequest(null);
-				} else if (showAddUrl) setAddUrlOpen(false);
-				else if (searchText) clearSearch();
+				if (searchText) clearSearch();
 				return;
 			}
-			if (modalOpen) return;
 			if (addUrlsEnabled && isShortcut(event, "l")) {
 				event.preventDefault();
-				setAddUrlOpen(true);
+				openAddUrls();
 			} else if (isShortcut(event, "f")) {
 				event.preventDefault();
 				setSearchFocusRequests((count) => count + 1);
@@ -102,24 +123,24 @@ export function App() {
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
 	}, [
-		archiveRequest,
+		blocked,
 		addUrlsEnabled,
-		showAddUrl,
 		modalOpen,
 		searchText,
 		clearSearch,
+		openAddUrls,
 	]);
 
 	if (snapshot?.fatal_message)
 		return (
-			<main className="blocking">
+			<main className="blocking" ref={blockingRef} tabIndex={-1}>
 				<h1>Harvester stopped responding — see engine.log</h1>
 				<p>{snapshot.fatal_message}</p>
 			</main>
 		);
 	if (snapshot && snapshot.schema_version !== IPC_SCHEMA_VERSION)
 		return (
-			<main className="blocking">
+			<main className="blocking" ref={blockingRef} tabIndex={-1}>
 				frontend bundle is out of date — run <code>npm run build</code>
 			</main>
 		);
@@ -193,6 +214,7 @@ export function App() {
 					<div className="header-actions">
 						<button
 							className="ghost-button"
+							ref={addUrlsButtonRef}
 							type="button"
 							disabled={!addUrlsEnabled}
 							title={
@@ -200,12 +222,13 @@ export function App() {
 									? "Ctrl+L"
 									: (snapshot?.view.run_disabled_reason ?? undefined)
 							}
-							onClick={() => setAddUrlOpen(true)}
+							onClick={openAddUrls}
 						>
 							Add URLs
 						</button>
 						<button
 							className="archive-action"
+							ref={archiveButtonRef}
 							data-pending={openingArchive || undefined}
 							type="button"
 							disabled={
@@ -240,6 +263,7 @@ export function App() {
 			)}
 			<div className="workspace">
 				<JobList
+					paneRef={jobPaneRef}
 					list={list}
 					candidates={candidates}
 					searchText={searchText}
@@ -274,12 +298,14 @@ export function App() {
 					request={archiveRequest}
 					partialCoverage={snapshot?.view.archive_partial_coverage}
 					archiveEnabled={snapshot?.view.archive_enabled ?? false}
+					focus={{ opener: archiveOpener, fallbackFocus }}
 					onClose={() => setArchiveRequest(null)}
 				/>
 			)}
 			{showAddUrl && (
 				<AddUrlModal
 					lastPasteStats={snapshot?.view.last_paste_stats}
+					focus={{ opener: addUrlsOpener, fallbackFocus }}
 					onClose={() => setAddUrlOpen(false)}
 				/>
 			)}

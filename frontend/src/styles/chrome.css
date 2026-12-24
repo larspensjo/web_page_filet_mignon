@@ -157,29 +157,31 @@
 	background: var(--accent-warning);
 }
 
-.modal-backdrop {
-	position: fixed;
-	inset: 0;
-	display: grid;
-	place-items: center;
-	padding: var(--space-major);
+.modal::backdrop {
 	background: rgba(20, 20, 19, 0.7);
-	z-index: 10;
 }
 
 .modal {
-	width: min(100%, 36rem);
-	max-height: 100%;
+	position: fixed;
+	inset: 0;
+	margin: auto;
+	width: min(calc(100% - 2 * var(--space-major)), 36rem);
+	height: fit-content;
+	max-width: none;
+	max-height: calc(100% - 2 * var(--space-major));
 	overflow-y: auto;
 	padding: var(--space-major);
 	border: var(--border-contained);
 	border-radius: var(--radius-panel);
+	color: inherit;
 	background: var(--surface-raised);
 	box-shadow: var(--shadow-whisper);
 }
 
-.modal:focus {
-	outline: none;
+@media (forced-colors: active) {
+	.modal {
+		border-color: CanvasText;
+	}
 }
 
 .modal-title {

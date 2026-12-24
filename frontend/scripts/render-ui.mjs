@@ -50,7 +50,7 @@ const checkGroups = {
 	metadata: { name: "reader metadata wraps between items", enforced: true },
 	scopeControls: { name: "scope controls stay in reach", enforced: true },
 	textContrast: { name: "text contrast", enforced: true },
-	dialogFocus: { name: "dialog focus stays inside", enforced: false },
+	dialogFocus: { name: "dialog focus stays inside", enforced: true },
 };
 
 export function checkRecord(group, findings) {
@@ -598,6 +598,59 @@ async function dialogFocus(page, kind) {
 	return results;
 }
 
+async function archiveExportFocus(page) {
+	await page.evaluate("window.__renderScenario.openDialog()");
+	const start = await page.evaluate(`(() => {
+			const start = window.__renderIntents.length;
+			const button = document.querySelector("dialog[open] button[type=submit]:enabled");
+			if (!button) throw new Error("Archive Export is unavailable");
+			button.click();
+			return start;
+		})()`);
+	await page.evaluate(
+		"new Promise(resolve => requestAnimationFrame(() => resolve()))",
+	);
+	const intents = await page.evaluate(
+		`window.__renderIntents.slice(${start}).map(({ type }) => type)`,
+	);
+	const before = await page.evaluate(
+		"window.__renderChecks.archiveExportFocus(false)",
+	);
+	await page.evaluate("window.__renderScenario.disableArchive()");
+	const after = await page.evaluate(
+		"window.__renderChecks.archiveExportFocus(true)",
+	);
+	return [
+		{
+			name: "Export records only a submit intent",
+			passed: intents.length === 1 && intents[0] === "SubmitArchiveDialog",
+			intents,
+		},
+		before,
+		after,
+	];
+}
+
+async function archiveDisabledFocus(page) {
+	await page.evaluate("window.__renderScenario.openDialog()");
+	await page.evaluate(`(() => {
+		const button = document.querySelector("dialog[open] button[type=submit]:enabled");
+		if (!button) throw new Error("Archive Export is unavailable");
+		button.focus();
+	})()`);
+	await page.evaluate("window.__renderScenario.disableArchive()");
+	// The browser moves focus off a disabled control when it next renders.
+	await page.evaluate(
+		"new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+	);
+	const finding = await page.evaluate(
+		"window.__renderChecks.archiveExportDisabledFocus()",
+	);
+	await page.key("Escape");
+	await page.evaluate("window.__renderScenario.enableArchive()");
+	return [finding];
+}
+
 async function capture(page, output, entry, filename) {
 	const { data } = await page.send("Page.captureScreenshot", {
 		format: "png",
@@ -799,6 +852,17 @@ async function render(page, url, output, report, deadline) {
 						await page.send("Emulation.setEmulatedMedia", { features: [] });
 					}
 				}
+				if (dialog) {
+					await page.send("Emulation.setEmulatedMedia", {
+						features: [{ name: "forced-colors", value: "active" }],
+					});
+					try {
+						await reportCheck("dialogFocus", () => call("forcedColorsDialog"));
+						await capture(page, output, entry, `${stem}-forced-colors.png`);
+					} finally {
+						await page.send("Emulation.setEmulatedMedia", { features: [] });
+					}
+				}
 				if (scenario === "archive-one-of-two-excluded") {
 					await call("showFullArchive");
 					await reportCheck("textContrast", () => contrastStates(page));
@@ -821,6 +885,10 @@ async function render(page, url, output, report, deadline) {
 				}
 				if (dialog)
 					await reportCheck("dialogFocus", () => dialogFocus(page, dialog));
+				if (dialog === "archive") {
+					await reportCheck("dialogFocus", () => archiveDisabledFocus(page));
+					await reportCheck("dialogFocus", () => archiveExportFocus(page));
+				}
 				if (scenario === "add-urls") {
 					await page.navigate(`${url}?scenario=add-urls`);
 					await page.evaluate("window.__renderScenario.ready()");

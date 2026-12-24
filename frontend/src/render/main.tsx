@@ -21,6 +21,25 @@ const opener = () =>
 			(scenario.dialog === "archive" ? "Archive…" : "Add URLs"),
 	);
 
+async function openDialog() {
+	const button = opener();
+	if (!button || button.disabled)
+		throw new Error("Dialog opener is unavailable");
+	button.focus();
+	button.click();
+	if (scenario.command) {
+		await waitForDom(
+			{ selector: ".archive-action:disabled[data-pending]", text: "Opening…" },
+			"archive request",
+		);
+		// Let Edge process the disabled opener before the channel-2 reply.
+		await nextFrame();
+		await nextFrame();
+		bridge.emitCommand(scenario.command);
+	}
+	await waitForDom({ selector: "dialog[open]" }, "dialog");
+}
+
 async function waitForArticle() {
 	if (scenario.steps[index].snapshot.view.desktop_job_list.selected_job)
 		await waitForDom(
@@ -36,6 +55,22 @@ Object.assign(window, {
 		names: Object.keys(scenarios),
 		steps: scenario.steps.map((step) => step.name),
 		dialog: scenario.dialog,
+		openDialog,
+		async enableArchive() {
+			bridge.emitSnapshot(scenario.steps[index].snapshot);
+			await waitForDom({ selector: ".archive-action:enabled" }, "Archive");
+		},
+		async disableArchive() {
+			const { snapshot } = scenario.steps[index];
+			bridge.emitSnapshot({
+				...snapshot,
+				view: { ...snapshot.view, archive_enabled: false },
+			});
+			await waitForDom(
+				{ selector: ".archive-action:disabled" },
+				"disabled Archive",
+			);
+		},
 		expectedContrastTargets() {
 			const step = scenario.steps[index];
 			if (scenario.dialog === "archive")
@@ -107,9 +142,6 @@ Object.assign(window, {
 				);
 			}
 			if (scenario.dialog) {
-				const button = opener();
-				if (!button || button.disabled)
-					throw new Error("Dialog opener is unavailable");
 				// Exercise Escape with a populated search box and let App handle the input.
 				const search = document.querySelector<HTMLInputElement>(
 					".search-control input",
@@ -122,19 +154,7 @@ Object.assign(window, {
 					setValue?.call(search, "regional");
 					search.dispatchEvent(new Event("input", { bubbles: true }));
 				}
-				button.focus();
-				button.click();
-				if (scenario.command) {
-					await waitForDom(
-						{ selector: ".header-actions button:disabled", text: "Opening…" },
-						"archive request",
-					);
-					// Let Edge process the disabled opener before the channel-2 reply.
-					await nextFrame();
-					await nextFrame();
-					bridge.emitCommand(scenario.command);
-				}
-				await waitForDom({ selector: "[role=dialog], dialog[open]" }, "dialog");
+				await openDialog();
 			}
 			await document.fonts.ready;
 			await nextFrame();

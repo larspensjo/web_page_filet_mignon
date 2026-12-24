@@ -316,6 +316,22 @@ Buttons should clearly express priority and intent.
   full-archive sentence for an empty archive. Keep the full-mode exclusion note when its count
   is positive.
 
+## Dialogs
+
+- Archive and Add URLs use a labelled native modal dialog. While it is open, the background is
+  inert and Tab and Shift+Tab cycle through enabled controls inside it.
+- Archive opens on the output filename and Add URLs opens on the URL field. Cancel, Close and
+  Escape return focus to the opener when it is still available. Focus otherwise goes to the
+  selected article row, or to the Articles heading if the selected row is absent.
+- Export dismisses Archive and sends focus directly to that list fallback. Add URLs stays open
+  after a submission and returns focus to the URL field.
+- Escape closes the dialog and keeps the article search. With the dialog closed, Escape can clear
+  the search. The dim backdrop keeps pointer interaction inside the dialog.
+- The raised dialog surface stays centered and scrolls inside its available height. Its scrollbar
+  uses the native dark theme. In forced colors the dialog edge and its buttons keep a visible outline.
+- If a live update disables the focused control, focus moves to the first enabled control in the
+  dialog.
+
 ## Links
 
 Links should feel clearly interactive without introducing a second accent system or adding visual noise to dense reading surfaces.

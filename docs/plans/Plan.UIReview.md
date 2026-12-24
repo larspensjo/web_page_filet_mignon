@@ -1,6 +1,6 @@
-# Plan: act on the desktop UI review (docs/UIReview.md)
+# Plan: act on the desktop UI review
 
-**Status: revision 3 (2026-12-23). Phase 0 done. Phase 1 done (wording approved by Lars and connection check passed 2026-12-23). Phase 2 done (look approved by Lars 2026-12-23). Phase 3 done (look approved and Run button A chosen by Lars 2026-12-23). Phase 4 done (look approved by Lars 2026-12-23).**
+**Status: revision 3 (2026-12-23). Phase 0 done. Phase 1 done (wording approved by Lars and connection check passed 2026-12-23). Phase 2 done (look approved by Lars 2026-12-23). Phase 3 done (look approved and Run button A chosen by Lars 2026-12-23). Phase 4 done (look approved by Lars 2026-12-23). Phase 5 done (look approved by Lars 2026-12-24). Plan complete.**
 Revision 2 was written from `main` at `34cb7fc`. Revision 1 was written at `900d737`; three
 Plan.NewsCoverage commits came in between
 (its planning documents; a private per-source link record, with a new activity-record effect in
@@ -9,17 +9,16 @@ view model. In core they add to `effect.rs`, `lib.rs`, `update/pipeline_run.rs`,
 `update/tests/mod.rs` and `state/ingest.rs`, all of which this plan also touches or cites; every
 file:line below was re-read at `34cb7fc`, and the Rust test baseline is re-recorded (see "Tests,
 counts and tooling").
-Sources: `docs/UIReview.md` and `docs/visual_design/UIReview-960x720.png` (12 December, reviewed at
-`3b6f79b`), the design brief of 2026-12-22 with its blindspot-pass section, Lars's answers of
+The sources include the 12 December review and screenshot, reviewed at `3b6f79b`. Phase 5 deleted
+`docs/UIReview.md` and `docs/visual_design/UIReview-960x720.png`. Both files remain in git history.
+Other sources include the design brief of 2026-12-22 with its blindspot-pass section, Lars's answers of
 2026-12-22 ("plan the UI review"; "You decide" on recommendation A for the archive meter), the
 Codex review of revision 1, and Claude's settlement of revision 1's four open questions (cheap to
 change; Lars can overturn any). Where the code differs from the review or the brief, "Verified
 facts" says so and the plan follows the code.
 
 Planning only. No phase starts without its own go. Changes stay uncommitted unless committing is
-authorized; commit headlines read `Plan.UIReview Phase N: ...`. `docs/UIReview.md` and its
-screenshot are committed together with this plan (they outlive one commit) and deleted by the last
-phase.
+authorized. Commit headlines follow `Plan.UIReview Phase N: ...`.
 
 Terms:
 
@@ -729,8 +728,9 @@ placing the hints in one line. The choice is reported to Lars with the renders.
 of enabled focusables. The `close` event it causes itself on unmount is ignored. On `"cancel"`
 focus goes to the opener when it is connected and enabled, else to the fallback. On `"submit"`
 the Archive dialog sends focus straight to the fallback (its export disables Archive a snapshot
-later); Add URLs, whose submit disables nothing, treats it like a cancel for focus. `ArchiveModal` dispatches `CancelArchiveDialog` only for
-`"cancel"` and `SubmitArchiveDialog` only for Export. `App` holds refs for the Archive and Add
+later). Add URLs stays open on submit and focuses the URL field. If the browser closes the dialog
+on its own, the native `close` event resolves it as a cancellation. `ArchiveModal` dispatches
+`CancelArchiveDialog` for `"cancel"` and `SubmitArchiveDialog` for Export. `App` holds refs for the Archive and Add
 URLs buttons and the fallback, records the focused element when Add URLs opens, drops the modal
 branches of its window Escape handler, and moves its `modalOpen` guard ahead of the Escape branch,
 so the handler ignores every key while a dialog is open. `frontend/src/test/setup.ts` adds a minimal
@@ -894,7 +894,7 @@ Tests:
 Checks: Rust checks (bridge only; no view-building change), frontend checks. Claude outside the
 sandbox: the first render run into `.local\render\baseline` (Node 26.15.0 is installed, so no
 version gate is needed). Claude compares the baseline with
-`docs/visual_design/UIReview-960x720.png` and the review's visible pane measurements, excluding
+the review screenshot in git history and the review's visible pane measurements, excluding
 workspace padding (about 68 px with two entries at 960×720, 0 px with a full feed at 960×720,
 96 px with a full feed at 1280×800). The report-only groups should reproduce the review's
 failures, including archive focus return in all three archive scenarios at both sizes.
@@ -1254,6 +1254,17 @@ forced-colors set and both dialogs) and Lars's by-eye verdict. No Rust change; n
 IPC probe.
 
 Counts: Rust unchanged; frontend ≥ Phase 4 final + new.
+
+Implementation note, 2026-12-23: 275 frontend tests pass (Phase 4: 256). In Edge, all five groups are
+enforced and pass in all 57 rendered situations, at about 14 s. Planted fault 1 fails the inert,
+Escape and opener checks in all four dialog scenarios at both sizes; faults 2 and 3 fail their
+frontend tests. Rewritten in place: the `App` tests for channel-2 Escape, Export, the Archive opener,
+Add URLs paste and Escape, and the shortcut guard; the `ArchiveModal` Cancel and Escape test; the
+`AddUrlModal` Close, Escape and submit-focus tests; the render inertness test. None was removed.
+
+After the review, an open dialog keeps focus inside when a live update disables the focused control,
+Add URLs stays closed when intake returns, dialog buttons have an outline in forced colors, and the
+once-only close guards have their own tests.
 
 Docs: `VisualDesignSpec.md` (a "Dialogs" section: modal pattern, opener and fallback focus,
 Export as a dismissal to the fallback, Escape closes only the dialog, backdrop);

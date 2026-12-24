@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { dispatchIntent } from "../ipc/intent";
 import type {
 	ArchiveDialogRequest,
@@ -11,12 +11,13 @@ import {
 	formatCompactTokens,
 	formatLocalDateTime,
 } from "./jobPresentation";
-import { Modal } from "./Modal";
+import { type DialogDismiss, type DialogFocus, Modal } from "./Modal";
 
 type ArchiveModalProps = {
 	request: ArchiveDialogRequest;
 	partialCoverage: ArchivePartialCoverageView | null | undefined;
 	archiveEnabled: boolean;
+	focus: DialogFocus;
 	onClose: () => void;
 };
 
@@ -127,6 +128,7 @@ export function ArchiveModal({
 	request,
 	partialCoverage,
 	archiveEnabled,
+	focus,
 	onClose,
 }: ArchiveModalProps) {
 	const [basename, setBasename] = useState(request.default_basename);
@@ -150,174 +152,183 @@ export function ArchiveModal({
 		? request.signal_candidate_count
 		: request.article_count;
 
-	const cancel = () => {
-		void dispatchIntent({ type: "CancelArchiveDialog" });
+	const close: DialogDismiss = (reason) => {
+		if (reason === "cancel") {
+			void dispatchIntent({ type: "CancelArchiveDialog" });
+		} else {
+			void dispatchIntent({
+				type: "SubmitArchiveDialog",
+				payload: {
+					request_id: request.request_id,
+					basename,
+					set_checkpoint: setCheckpoint,
+					use_summaries: useSummaries,
+					use_signal_candidates: candidatesOn,
+				},
+			});
+		}
 		onClose();
 	};
-	const submit = (event: FormEvent) => {
-		event.preventDefault();
-		if (!canExport) return;
-		void dispatchIntent({
-			type: "SubmitArchiveDialog",
-			payload: {
-				request_id: request.request_id,
-				basename,
-				set_checkpoint: setCheckpoint,
-				use_summaries: useSummaries,
-				use_signal_candidates: candidatesOn,
-			},
-		});
-		onClose();
-	};
+
+	const form = (dismiss: DialogDismiss) => (
+		<form
+			className="modal-form"
+			onSubmit={(event) => {
+				event.preventDefault();
+				if (canExport) dismiss("submit");
+			}}
+		>
+			<dl className="modal-facts">
+				<dt>Articles</dt>
+				<dd>
+					{request.article_count}{" "}
+					{request.since_utc ? "since checkpoint" : "in total"}
+				</dd>
+				{request.since_utc && (
+					<>
+						<dt>Checkpoint</dt>
+						<dd>{formatSince(request.since_utc)}</dd>
+					</>
+				)}
+				<dt>Full archive</dt>
+				<dd>
+					{estimateLine(request.token_estimates, request.article_count, "full")}
+				</dd>
+				<dt>Summary archive</dt>
+				<dd>
+					{estimateLine(
+						request.token_estimates,
+						request.article_count,
+						"summary",
+					)}
+				</dd>
+				{candidatesAvailable && (
+					<>
+						<dt>Candidates, full</dt>
+						<dd>
+							{estimateLine(
+								request.signal_candidate_token_estimates,
+								request.signal_candidate_count,
+								"full",
+							)}
+						</dd>
+						<dt>Candidates, summary</dt>
+						<dd>
+							{estimateLine(
+								request.signal_candidate_token_estimates,
+								request.signal_candidate_count,
+								"summary",
+							)}
+						</dd>
+					</>
+				)}
+			</dl>
+
+			<p
+				className={`modal-note${notice.warning ? " modal-note--warning" : ""}`}
+			>
+				{notice.text}
+			</p>
+			{leftOutNotice && <p className="modal-note">{leftOutNotice}</p>}
+			{partialCoverage && (
+				<p className="modal-note modal-note--warning">
+					{partialCoverage.triaged} of {partialCoverage.actionable_total}{" "}
+					triaged - run triage to export the rest.
+				</p>
+			)}
+			{request.article_count === 0 && (
+				<p className="modal-note modal-note--warning">
+					No articles match the current filter.
+				</p>
+			)}
+			{request.pending_pre_triage_count > 0 && (
+				<p className="modal-note modal-note--warning">
+					{request.pending_pre_triage_count}{" "}
+					{request.pending_pre_triage_count === 1
+						? "article awaits triage and is"
+						: "articles await triage and are"}{" "}
+					not included in this export.
+				</p>
+			)}
+
+			<label className="modal-field">
+				<span>Output file</span>
+				<input
+					value={basename}
+					aria-invalid={!basenameValid}
+					onChange={(event) => setBasename(event.target.value)}
+				/>
+			</label>
+			{!basenameValid && (
+				<p className="modal-note modal-note--warning">
+					Enter a file name without path separators.
+				</p>
+			)}
+			{basenameValid && overwrite && (
+				<p className="modal-note modal-note--warning">
+					{request.export_dir}/{basename} already exists and will be
+					overwritten.
+				</p>
+			)}
+
+			<label className="modal-check">
+				<input
+					type="checkbox"
+					checked={useSummaries}
+					onChange={(event) => setUseSummaries(event.target.checked)}
+				/>
+				<span>Use summaries (recommended)</span>
+			</label>
+			<label className="modal-check">
+				<input
+					type="checkbox"
+					checked={candidatesOn}
+					disabled={!candidatesAvailable}
+					onChange={(event) => setUseSignalCandidates(event.target.checked)}
+				/>
+				<span>Export only the scored selection</span>
+			</label>
+			<p className="modal-note" id="archive-checkpoint-note">
+				{morningStart === null
+					? FIRST_MORNING_ARCHIVE_START
+					: CONFIRMED_MORNING_START(formatLocalDateTime(morningStart))}{" "}
+				{CHECKPOINT_EXCLUSIONS}
+			</p>
+			<label className="modal-check">
+				<input
+					type="checkbox"
+					checked={setCheckpoint}
+					aria-describedby="archive-checkpoint-note"
+					onChange={(event) => setSetCheckpoint(event.target.checked)}
+				/>
+				<span>{CHECKPOINT_LABEL}</span>
+			</label>
+
+			<div className="modal-actions">
+				<button
+					className="ghost-button"
+					type="button"
+					onClick={() => dismiss("cancel")}
+				>
+					Cancel
+				</button>
+				<button type="submit" disabled={!canExport}>
+					{candidatesOn
+						? `Export ${articleCountFormat.format(exportCount)} selected ${exportCount === 1 ? "article" : "articles"}`
+						: `Export full archive (${formatArticleCount(exportCount)})`}
+				</button>
+			</div>
+		</form>
+	);
 
 	return (
 		<Modal
 			title="Archive export"
 			titleId="archive-modal-title"
-			onClose={cancel}
+			onClose={close}
+			{...focus}
 		>
-			<form className="modal-form" onSubmit={submit}>
-				<dl className="modal-facts">
-					<dt>Articles</dt>
-					<dd>
-						{request.article_count}{" "}
-						{request.since_utc ? "since checkpoint" : "in total"}
-					</dd>
-					{request.since_utc && (
-						<>
-							<dt>Checkpoint</dt>
-							<dd>{formatSince(request.since_utc)}</dd>
-						</>
-					)}
-					<dt>Full archive</dt>
-					<dd>
-						{estimateLine(
-							request.token_estimates,
-							request.article_count,
-							"full",
-						)}
-					</dd>
-					<dt>Summary archive</dt>
-					<dd>
-						{estimateLine(
-							request.token_estimates,
-							request.article_count,
-							"summary",
-						)}
-					</dd>
-					{candidatesAvailable && (
-						<>
-							<dt>Candidates, full</dt>
-							<dd>
-								{estimateLine(
-									request.signal_candidate_token_estimates,
-									request.signal_candidate_count,
-									"full",
-								)}
-							</dd>
-							<dt>Candidates, summary</dt>
-							<dd>
-								{estimateLine(
-									request.signal_candidate_token_estimates,
-									request.signal_candidate_count,
-									"summary",
-								)}
-							</dd>
-						</>
-					)}
-				</dl>
-
-				<p
-					className={`modal-note${notice.warning ? " modal-note--warning" : ""}`}
-				>
-					{notice.text}
-				</p>
-				{leftOutNotice && <p className="modal-note">{leftOutNotice}</p>}
-				{partialCoverage && (
-					<p className="modal-note modal-note--warning">
-						{partialCoverage.triaged} of {partialCoverage.actionable_total}{" "}
-						triaged - run triage to export the rest.
-					</p>
-				)}
-				{request.article_count === 0 && (
-					<p className="modal-note modal-note--warning">
-						No articles match the current filter.
-					</p>
-				)}
-				{request.pending_pre_triage_count > 0 && (
-					<p className="modal-note modal-note--warning">
-						{request.pending_pre_triage_count}{" "}
-						{request.pending_pre_triage_count === 1
-							? "article awaits triage and is"
-							: "articles await triage and are"}{" "}
-						not included in this export.
-					</p>
-				)}
-
-				<label className="modal-field">
-					<span>Output file</span>
-					<input
-						value={basename}
-						aria-invalid={!basenameValid}
-						onChange={(event) => setBasename(event.target.value)}
-					/>
-				</label>
-				{!basenameValid && (
-					<p className="modal-note modal-note--warning">
-						Enter a file name without path separators.
-					</p>
-				)}
-				{basenameValid && overwrite && (
-					<p className="modal-note modal-note--warning">
-						{request.export_dir}/{basename} already exists and will be
-						overwritten.
-					</p>
-				)}
-
-				<label className="modal-check">
-					<input
-						type="checkbox"
-						checked={useSummaries}
-						onChange={(event) => setUseSummaries(event.target.checked)}
-					/>
-					<span>Use summaries (recommended)</span>
-				</label>
-				<label className="modal-check">
-					<input
-						type="checkbox"
-						checked={candidatesOn}
-						disabled={!candidatesAvailable}
-						onChange={(event) => setUseSignalCandidates(event.target.checked)}
-					/>
-					<span>Export only the scored selection</span>
-				</label>
-				<p className="modal-note" id="archive-checkpoint-note">
-					{morningStart === null
-						? FIRST_MORNING_ARCHIVE_START
-						: CONFIRMED_MORNING_START(formatLocalDateTime(morningStart))}{" "}
-					{CHECKPOINT_EXCLUSIONS}
-				</p>
-				<label className="modal-check">
-					<input
-						type="checkbox"
-						checked={setCheckpoint}
-						aria-describedby="archive-checkpoint-note"
-						onChange={(event) => setSetCheckpoint(event.target.checked)}
-					/>
-					<span>{CHECKPOINT_LABEL}</span>
-				</label>
-
-				<div className="modal-actions">
-					<button className="ghost-button" type="button" onClick={cancel}>
-						Cancel
-					</button>
-					<button type="submit" disabled={!canExport}>
-						{candidatesOn
-							? `Export ${articleCountFormat.format(exportCount)} selected ${exportCount === 1 ? "article" : "articles"}`
-							: `Export full archive (${formatArticleCount(exportCount)})`}
-					</button>
-				</div>
-			</form>
+			{form}
 		</Modal>
 	);
 }

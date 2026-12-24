@@ -12,6 +12,7 @@ import { formatLocalDateTime } from "./jobPresentation";
 vi.mock("../ipc/intent", () => ({ dispatchIntent: vi.fn() }));
 
 const fixture = (showArchiveDialog as unknown as UiCommand).ShowArchiveDialog;
+const focus = { opener: () => null, fallbackFocus: () => {} };
 const CHECKPOINT_CHOICES =
 	'If you tick it, every "Left out of next brief" choice ends once the moved checkpoint is saved; without it they stay.';
 const CHECKPOINT_LABEL =
@@ -29,6 +30,7 @@ function renderModal(
 			request={{ ...fixture, ...overrides }}
 			partialCoverage={null}
 			archiveEnabled={archiveEnabled}
+			focus={focus}
 			onClose={onClose}
 		/>,
 	);
@@ -357,6 +359,7 @@ describe("ArchiveModal", () => {
 				request={{ ...fixture, pending_pre_triage_count: 4 }}
 				partialCoverage={{ triaged: 5, actionable_total: 9 }}
 				archiveEnabled={true}
+				focus={focus}
 				onClose={vi.fn()}
 			/>,
 		);
@@ -375,9 +378,35 @@ describe("ArchiveModal", () => {
 			type: "CancelArchiveDialog",
 		});
 		expect(onClose).toHaveBeenCalledTimes(1);
-		fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-		expect(onClose).toHaveBeenCalledTimes(2);
+		cleanup();
+		const onEscape = renderModal();
+		const cancel = new Event("cancel", { cancelable: true });
+		fireEvent(screen.getByRole("dialog"), cancel);
+		expect(cancel.defaultPrevented).toBe(true);
+		expect(onEscape).toHaveBeenCalledTimes(1);
+		expect(dispatchIntent).toHaveBeenNthCalledWith(2, {
+			type: "CancelArchiveDialog",
+		});
+		expect(dispatchIntent).toHaveBeenCalledTimes(2);
 	});
+
+	it.each([true, false])(
+		"wraps Tab in Archive when Export is enabled = %s",
+		(archiveEnabled) => {
+			renderModal({}, archiveEnabled);
+			const filename = screen.getByLabelText("Output file");
+			const last = screen.getByRole("button", {
+				name: archiveEnabled ? /^Export/ : "Cancel",
+			});
+			expect(filename).toHaveFocus();
+			expect(fireEvent.keyDown(filename, { key: "Tab", shiftKey: true })).toBe(
+				false,
+			);
+			expect(last).toHaveFocus();
+			expect(fireEvent.keyDown(last, { key: "Tab" })).toBe(false);
+			expect(filename).toHaveFocus();
+		},
+	);
 
 	it("mirrors core's basename safety rule", () => {
 		expect(isSafeArchiveBasename("archive.md")).toBe(true);

@@ -1332,14 +1332,24 @@ describe("modals and chrome", () => {
 		act(() => listener({ payload }));
 	}
 
+	function escapeDialog(dialog: HTMLElement) {
+		fireEvent.keyDown(document.activeElement ?? dialog, { key: "Escape" });
+		const cancel = new Event("cancel", { cancelable: true });
+		fireEvent(dialog, cancel);
+		expect(cancel.defaultPrevented).toBe(true);
+	}
+
 	it("opens the archive modal from the channel-2 command and cancels on Escape", async () => {
 		await renderWithCommands();
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		emitUiCommand(showArchiveDialog);
 		const dialog = screen.getByRole("dialog", { name: "Archive export" });
 		expect(within(dialog).getByText("2 in total")).toBeInTheDocument();
-		fireEvent.keyDown(window, { key: "Escape" });
+		escapeDialog(dialog);
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		await waitFor(() =>
+			expect(screen.getByRole("button", { name: "Archive…" })).toHaveFocus(),
+		);
 		expect(intents()).toEqual([
 			["dispatch_intent", { payload: { type: "CancelArchiveDialog" } }],
 		]);
@@ -1354,13 +1364,31 @@ describe("modals and chrome", () => {
 	});
 
 	it("submits the archive modal with the request id from the command", async () => {
+		snapshot = {
+			...selected,
+			view: {
+				...selected.view,
+				desktop_job_list: {
+					...selected.view.desktop_job_list,
+					rows: corpus.view.desktop_job_list.rows,
+				},
+			},
+		};
 		await renderWithCommands();
 		emitUiCommand(showArchiveDialog);
+		const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+		const row = screen.getByRole("button", {
+			pressed: true,
+			name: /lower-priority/,
+		});
 		fireEvent.click(
 			screen.getByRole("button", { name: "Export full archive (2 articles)" }),
 		);
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-		expect(intents()).toEqual([
+		expect(dialog.open).toBe(false);
+		fireEvent(dialog, new Event("close"));
+		expect(screen.getByRole("button", { name: "Archive…" })).toBeEnabled();
+		expect.soft(intents()).toEqual([
 			[
 				"dispatch_intent",
 				{
@@ -1377,12 +1405,23 @@ describe("modals and chrome", () => {
 				},
 			],
 		]);
+		await waitFor(() => expect(row).toHaveFocus());
+		emitSnapshot({
+			...snapshot,
+			generation: snapshot.generation + 1,
+			view: { ...snapshot.view, archive_enabled: false },
+		});
+		expect(screen.getByRole("button", { name: "Archive…" })).toBeDisabled();
+		expect(row).toHaveFocus();
 	});
 
 	it("asks core to open the archive dialog from the header button", async () => {
 		await renderWithCommands();
-		fireEvent.click(screen.getByRole("button", { name: "Archive…" }));
+		const archive = screen.getByRole("button", { name: "Archive…" });
+		archive.focus();
+		fireEvent.click(archive);
 		expect(screen.getByRole("button", { name: "Opening…" })).toBeDisabled();
+		archive.blur();
 		expect(intents()).toEqual([
 			["dispatch_intent", { payload: { type: "OpenArchiveDialog" } }],
 		]);
@@ -1391,9 +1430,104 @@ describe("modals and chrome", () => {
 		expect(
 			screen.getByRole("dialog", { name: "Archive export" }),
 		).toBeVisible();
-		fireEvent.keyDown(window, { key: "Escape" });
-		expect(screen.getByRole("button", { name: "Archive…" })).toBeEnabled();
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(archive).toBeEnabled();
+		await waitFor(() => expect(archive).toHaveFocus());
 	});
+
+	it("focuses the list heading after exporting when the selected row is absent", async () => {
+		snapshot = selected;
+		await renderWithCommands();
+		emitUiCommand(showArchiveDialog);
+		fireEvent.click(screen.getByRole("button", { name: /^Export/ }));
+		const heading = screen.getByRole("heading", { name: "Articles" });
+		expect(heading).toHaveAttribute("tabindex", "-1");
+		await waitFor(() => expect(heading).toHaveFocus());
+	});
+
+	it("treats a native close without a cancel event as one Archive cancellation", async () => {
+		await renderWithCommands();
+		emitUiCommand(showArchiveDialog);
+		const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+		act(() => dialog.close());
+		fireEvent(dialog, new Event("close"));
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		await waitFor(() =>
+			expect(screen.getByRole("button", { name: "Archive…" })).toHaveFocus(),
+		);
+		expect(intents()).toEqual([
+			["dispatch_intent", { payload: { type: "CancelArchiveDialog" } }],
+		]);
+	});
+
+	it("keeps focus inside Archive when a live update disables the focused Export", async () => {
+		await renderWithCommands();
+		emitUiCommand(showArchiveDialog);
+		const submit = screen.getByRole("button", { name: /^Export/ });
+		submit.focus();
+		emitSnapshot({
+			...corpus,
+			generation: corpus.generation + 1,
+			view: { ...corpus.view, archive_enabled: false },
+		});
+		expect(submit).toBeDisabled();
+		expect(screen.getByLabelText("Output file")).toHaveFocus();
+	});
+
+	it("does not reopen Add URLs when intake becomes available again", async () => {
+		await renderWithCommands();
+		fireEvent.keyDown(window, { key: "l", ctrlKey: true });
+		expect(screen.getByRole("dialog", { name: "Add URLs" })).toBeVisible();
+		for (const [offset, add_urls_enabled] of [false, true].entries()) {
+			emitSnapshot({
+				...corpus,
+				generation: corpus.generation + 1 + offset,
+				view: { ...corpus.view, add_urls_enabled },
+			});
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		}
+	});
+
+	it("replaces an Archive request without canceling it or taking focus from the new dialog", async () => {
+		await renderWithCommands();
+		emitUiCommand(showArchiveDialog);
+		const previous = screen.getByRole<HTMLDialogElement>("dialog");
+		fireEvent.change(screen.getByLabelText("Output file"), {
+			target: { value: "edited.md" },
+		});
+		emitUiCommand({
+			ShowArchiveDialog: {
+				...showArchiveDialog.ShowArchiveDialog,
+				request_id: 2,
+			},
+		});
+		expect(previous.open).toBe(false);
+		const field = screen.getByLabelText("Output file");
+		expect(field).toHaveValue("archive.md");
+		await Promise.resolve();
+		expect(field).toHaveFocus();
+		expect(intents()).toEqual([]);
+	});
+
+	it.each(["fatal", "schema"] as const)(
+		"closes Archive when the %s screen replaces the app",
+		async (kind) => {
+			await renderWithCommands();
+			emitUiCommand(showArchiveDialog);
+			const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+			emitSnapshot({
+				...corpus,
+				generation: corpus.generation + 1,
+				...(kind === "fatal"
+					? { fatal_message: "Desktop driver stopped" }
+					: { schema_version: corpus.schema_version - 1 }),
+			});
+			expect(dialog.open).toBe(false);
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+			await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
+			expect(intents()).toEqual([]);
+		},
+	);
 
 	it("clears Opening when the next snapshot does not open a dialog", async () => {
 		await renderWithCommands();
@@ -1509,8 +1643,44 @@ describe("modals and chrome", () => {
 			],
 			["dispatch_intent", { payload: { type: "SubmitUrls" } }],
 		]);
-		fireEvent.keyDown(window, { key: "Escape" });
+		escapeDialog(dialog);
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+	});
+
+	it.each(["button", "search", "body"] as const)(
+		"returns Add URLs focus to its opener from %s",
+		async (from) => {
+			await renderWithCommands();
+			const button = screen.getByRole("button", { name: "Add URLs" });
+			const search = screen.getByRole("textbox", { name: "Search articles" });
+			if (from === "button") {
+				button.focus();
+				fireEvent.click(button);
+			} else {
+				if (from === "search") search.focus();
+				else expect(document.body).toHaveFocus();
+				fireEvent.keyDown(window, { key: "l", ctrlKey: true });
+			}
+			fireEvent.click(screen.getByRole("button", { name: "Close" }));
+			await waitFor(() =>
+				expect(from === "search" ? search : button).toHaveFocus(),
+			);
+		},
+	);
+
+	it("restores focus without sending an intent when intake disables Add URLs", async () => {
+		await renderWithCommands();
+		const button = screen.getByRole("button", { name: "Add URLs" });
+		button.focus();
+		fireEvent.click(button);
+		const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+		emitSnapshot(noSaveSnapshot);
+		expect(dialog.open).toBe(false);
+		expect(button).toBeDisabled();
+		await waitFor(() =>
+			expect(screen.getByRole("heading", { name: "Articles" })).toHaveFocus(),
+		);
+		expect(intents()).toEqual([]);
 	});
 
 	it("Ctrl+F focuses the search box locally without dispatching an intent", async () => {
@@ -1525,10 +1695,42 @@ describe("modals and chrome", () => {
 	it("ignores shortcuts while a modal is open", async () => {
 		await renderWithCommands();
 		fireEvent.keyDown(window, { key: "l", ctrlKey: true });
-		fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+		const box = screen.getByRole("textbox", { name: "URLs to add" });
+		expect(fireEvent.keyDown(box, { key: "l", ctrlKey: true })).toBe(true);
+		expect(fireEvent.keyDown(box, { key: "f", ctrlKey: true })).toBe(true);
+		expect(box).toHaveFocus();
 		expect(intents()).toEqual([]);
 		expect(screen.getByRole("dialog", { name: "Add URLs" })).toBeVisible();
 	});
+
+	it.each(["Archive export", "Add URLs"])(
+		"keeps the active search on Escape from %s",
+		async (title) => {
+			await renderWithCommands();
+			vi.useFakeTimers();
+			const input = screen.getByRole("textbox", { name: "Search articles" });
+			fireEvent.change(input, { target: { value: "rust" } });
+			act(() => vi.advanceTimersByTime(JOBS_SEARCH_DEBOUNCE_MS));
+			vi.useRealTimers();
+			if (title === "Archive export") emitUiCommand(showArchiveDialog);
+			else fireEvent.click(screen.getByRole("button", { name: "Add URLs" }));
+
+			escapeDialog(screen.getByRole("dialog", { name: title }));
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+			expect(input).toHaveValue("rust");
+			expect(intents().map(([, arg]) => arg)).toEqual([
+				{ payload: { type: "SetJobsSearchQuery", payload: { text: "rust" } } },
+				...(title === "Archive export"
+					? [{ payload: { type: "CancelArchiveDialog" } }]
+					: []),
+			]);
+			fireEvent.keyDown(window, { key: "Escape" });
+			expect(input).toHaveValue("");
+			expect(intents().at(-1)?.[1]).toEqual({
+				payload: { type: "ClearJobsSearch" },
+			});
+		},
+	);
 
 	it("Escape outside a modal clears an active search", async () => {
 		await renderWithCommands();

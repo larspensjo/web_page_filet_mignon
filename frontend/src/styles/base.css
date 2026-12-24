@@ -91,6 +91,19 @@ p {
 }
 
 @media (forced-colors: active) {
+	:where(.ghost-button, .run-primary, .run-stop, .modal-actions button) {
+		outline: 1px solid ButtonText;
+	}
+
+	:where(
+		.ghost-button,
+		.run-primary,
+		.run-stop,
+		.modal-actions button
+	):disabled {
+		outline-color: GrayText;
+	}
+
 	:focus-visible {
 		outline-color: Highlight;
 	}

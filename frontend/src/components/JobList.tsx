@@ -23,6 +23,7 @@ import {
 } from "./jobPresentation";
 
 type JobListProps = {
+	paneRef: RefObject<HTMLElement | null>;
 	list: DesktopJobListView | undefined;
 	candidates: SignalCandidateRow[];
 	searchText: string;
@@ -219,8 +220,12 @@ function emptyMessage(
 function revealFocusedRow({
 	currentTarget: row,
 }: FocusEvent<HTMLButtonElement>) {
+	if (row.matches(":focus-visible")) revealRow(row);
+}
+
+function revealRow(row: HTMLElement) {
 	const scroll = row.closest<HTMLElement>(".job-list-scroll");
-	if (!scroll || !row.matches(":focus-visible")) return;
+	if (!scroll) return;
 	const { top, bottom } = row.getBoundingClientRect();
 	const scrollTop = scroll.getBoundingClientRect().top + scroll.clientTop;
 	const scrollBottom = scrollTop + scroll.clientHeight;
@@ -228,7 +233,17 @@ function revealFocusedRow({
 	else if (bottom > scrollBottom) scroll.scrollTop += bottom - scrollBottom;
 }
 
+export function focusJobList(pane: HTMLElement) {
+	const selected = pane.querySelector<HTMLElement>(
+		".job-row[aria-pressed=true]",
+	);
+	const target = selected ?? pane.querySelector<HTMLElement>("#jobs-title");
+	target?.focus({ preventScroll: true });
+	if (selected) revealRow(selected);
+}
+
 export function JobList({
+	paneRef,
 	list,
 	candidates,
 	searchText,
@@ -250,10 +265,12 @@ export function JobList({
 	const onChange = (event: ChangeEvent<HTMLInputElement>) =>
 		onSearchChange(event.target.value);
 	return (
-		<section className="job-pane" aria-labelledby="jobs-title">
+		<section className="job-pane" aria-labelledby="jobs-title" ref={paneRef}>
 			<div className="job-list-heading">
 				<div className="pane-heading">
-					<h2 id="jobs-title">Articles</h2>
+					<h2 id="jobs-title" tabIndex={-1}>
+						Articles
+					</h2>
 					{list && (
 						<p className="list-hint">
 							{articleCountFormat.format(

@@ -773,7 +773,7 @@ function forcedColorsFocus() {
 	];
 }
 
-const dialog = () => one("[role=dialog], dialog[open]");
+const dialog = () => one<HTMLDialogElement>("dialog[open]");
 function resetDialogFocus() {
 	dialog()
 		?.querySelector<HTMLElement>(
@@ -811,18 +811,70 @@ function backgroundInert() {
 }
 
 function dialogClosed(kind: string) {
+	const opener =
+		kind === "archive"
+			? one(".archive-action")
+			: all(".header-actions button").find(
+					(button) => button.textContent?.trim() === "Add URLs",
+				);
 	return [
 		finding("Escape closes the dialog", !dialog()),
 		finding(
 			"Focus returns to the opener",
-			document.activeElement?.textContent?.trim() ===
-				(kind === "archive" ? "Archive…" : "Add URLs"),
+			!!opener && document.activeElement === opener,
 		),
 		finding(
 			"Escape preserves the search text",
 			one<HTMLInputElement>(".search-control input")?.value === "regional",
 		),
 	];
+}
+
+function archiveExportFocus(archiveDisabled: boolean) {
+	const archive = one<HTMLButtonElement>(".archive-action");
+	const fallback = one(".job-row[aria-pressed=true]") ?? one("#jobs-title");
+	return finding(
+		archiveDisabled
+			? "Focus stays on the fallback after the snapshot disables Archive"
+			: "Export closes the dialog and focuses the fallback while Archive is still enabled",
+		!dialog() &&
+			!!archive &&
+			archive.disabled === archiveDisabled &&
+			!!fallback &&
+			document.activeElement === fallback,
+	);
+}
+
+function forcedColorsDialog() {
+	const element = dialog();
+	const style = element && getComputedStyle(element);
+	return [
+		finding(
+			"Dialog edge is visible in forced colors",
+			!!style &&
+				style.borderTopStyle === "solid" &&
+				Number.parseFloat(style.borderTopWidth) >= 1 &&
+				style.borderTopColor !== style.backgroundColor,
+		),
+		...all(".modal-actions button", element ?? document).map((button) => {
+			const { outlineStyle, outlineWidth, outlineColor, backgroundColor } =
+				getComputedStyle(button);
+			return finding(
+				`Button outline is visible in forced colors · ${button.textContent?.trim()}`,
+				outlineStyle === "solid" &&
+					Number.parseFloat(outlineWidth) >= 1 &&
+					outlineColor !== backgroundColor,
+			);
+		}),
+	];
+}
+
+function archiveExportDisabledFocus() {
+	return finding(
+		"Focus stays inside when a live update disables the focused Export",
+		!!one("dialog[open] .modal-actions button[type=submit]:disabled") &&
+			focusInside(),
+	);
 }
 
 export const checks = {
@@ -841,6 +893,9 @@ export const checks = {
 	focusInside,
 	backgroundInert,
 	dialogClosed,
+	archiveExportFocus,
+	archiveExportDisabledFocus,
+	forcedColorsDialog,
 	resetDialogFocus,
 	showFullArchive,
 };

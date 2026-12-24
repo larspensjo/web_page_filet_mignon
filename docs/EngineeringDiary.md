@@ -3304,3 +3304,11 @@ Change: Run and dialog submit opt into the primary fill. Ghost buttons use Surfa
 Lessons Learned: Measure the computed interaction style, including rules with higher specificity. In forced colors, verify the system Highlight edge on the selected row and verify that unselected edges blend into the list. A different edge color alone can leave every row visibly edged.
 Prevention: The render check verifies each Run comparison hover and focus state before capture. Tests exercise a missing Highlight edge and missing comparison states.
 Refs: frontend/src/styles/base.css, frontend/src/render/checks.test.ts, frontend/scripts/render-ui.mjs
+
+## 2026-12-23 - Desktop dialogs keep keyboard focus
+Type: Bug Fix
+Context: The background could take focus while a dialog was open. Archive could lose focus when its opener was disabled during the async reply or after export.
+Change: Native modal dialogs make the background inert and cycle keyboard focus internally. Cancel restores the opener when available. Export focuses the article list before the next snapshot disables Archive.
+Lessons Learned: Escape reaches window key listeners before the native dialog emits cancel. jsdom 30 lacks showModal and close, so its shim models the open attribute and the close event.
+Prevention: Frontend tests cover routing and focus restoration. The render harness checks native inertness, tab cycling, Escape, archive dismissal and forced-color dialog edges.
+Refs: frontend/src/components/Modal.tsx, frontend/src/App.test.tsx, frontend/scripts/render-ui.mjs, docs/visual_design/VisualDesignSpec.md
