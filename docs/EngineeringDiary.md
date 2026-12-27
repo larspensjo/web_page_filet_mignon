@@ -3312,3 +3312,11 @@ Change: Native modal dialogs make the background inert and cycle keyboard focus 
 Lessons Learned: Escape reaches window key listeners before the native dialog emits cancel. jsdom 30 lacks showModal and close, so its shim models the open attribute and the close event.
 Prevention: Frontend tests cover routing and focus restoration. The render harness checks native inertness, tab cycling, Escape, archive dismissal and forced-color dialog edges.
 Refs: frontend/src/components/Modal.tsx, frontend/src/App.test.tsx, frontend/scripts/render-ui.mjs, docs/visual_design/VisualDesignSpec.md
+
+## 2026-12-27 - GPT-6 Luna for article triage
+Type: Implementation
+Context: OpenAI retires GPT-5.4 nano on April 1, 2027. Luna defaults to medium reasoning and bills prompt cache writes separately.
+Change: Both hosts use Luna for triage with reasoning off. Mini still summarizes and scores. The worker records cache writes and charges Luna reads, writes and ordinary input separately.
+Lessons Learned: A model switch can change both output costs and which articles reach later stages. Compare scores on overlapping saved inputs when evaluating a change in spend.
+Prevention: Keyless tests check the request body, stage models, distinct saved priorities, and billed usage through replay and run totals.
+Refs: docs/plans/Plan.LunaTriage.md, crates/harvester_engine/tests/llm_handle.rs, crates/harvester_engine/tests/llm_pricing.rs

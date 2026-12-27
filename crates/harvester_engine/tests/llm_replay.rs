@@ -110,6 +110,7 @@ fn llm_run_metadata_old_artifact_cached_input_tokens_defaults_to_zero() {
     }"#;
     let metadata: LlmRunMetadata = serde_json::from_str(json).expect("should deserialize");
     assert_eq!(metadata.cached_input_tokens, 0);
+    assert_eq!(metadata.cache_write_tokens, 0);
 }
 
 #[test]
@@ -132,6 +133,7 @@ fn replay_record_old_artifact_deserializes_with_defaults() {
     }"#;
     let record: ReplayRecord = serde_json::from_str(json).expect("should deserialize");
     assert_eq!(record.wall_ms, 0);
+    assert_eq!(record.usage.cache_write_tokens, 0);
     assert_eq!(record.cache_status, "miss");
 }
 

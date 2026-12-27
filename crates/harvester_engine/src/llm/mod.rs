@@ -21,7 +21,9 @@ pub const OPENAI_MODEL_GPT_5_4_MINI: &str = "gpt-5.4-mini";
 pub const OPENAI_MODEL_GPT_5_4_NANO: &str = "gpt-5.4-nano";
 pub const OPENAI_MODEL_GPT_5_4_PRO: &str = "gpt-5.4-pro";
 
-pub const DEFAULT_TRIAGE_MODEL: &str = OPENAI_MODEL_GPT_5_4_NANO;
+pub const OPENAI_MODEL_GPT_6_LUNA: &str = "gpt-6-luna";
+
+pub const DEFAULT_TRIAGE_MODEL: &str = OPENAI_MODEL_GPT_6_LUNA;
 pub const DEFAULT_SUMMARY_MODEL: &str = OPENAI_MODEL_GPT_5_4_MINI;
 
 /// Shared upper bound for synchronous model requests.

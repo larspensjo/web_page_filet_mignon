@@ -94,6 +94,9 @@ pub struct TokenUsage {
     /// Always <= `input_tokens`; zero when the provider does not report cache hits.
     #[serde(default)]
     pub cached_input_tokens: u32,
+    /// Prompt tokens written to cache, excluding reads.
+    #[serde(default)]
+    pub cache_write_tokens: u32,
 }
 
 impl TokenUsage {
@@ -102,6 +105,7 @@ impl TokenUsage {
             input_tokens,
             output_tokens,
             cached_input_tokens: 0,
+            cache_write_tokens: 0,
         }
     }
 
@@ -109,6 +113,12 @@ impl TokenUsage {
     /// so that the invariant `cached_input_tokens <= input_tokens` always holds.
     pub fn with_cached_input_tokens(mut self, cached: u32) -> Self {
         self.cached_input_tokens = cached.min(self.input_tokens);
+        self.with_cache_write_tokens(self.cache_write_tokens)
+    }
+
+    pub fn with_cache_write_tokens(mut self, writes: u32) -> Self {
+        self.cache_write_tokens =
+            writes.min(self.input_tokens.saturating_sub(self.cached_input_tokens));
         self
     }
 
@@ -123,6 +133,8 @@ pub struct LlmRequest {
     model: ModelId,
     messages: Vec<ChatMessage>,
     temperature: Option<f32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    disable_reasoning: bool,
     max_output_tokens: Option<u32>,
     response_format: ResponseFormat,
 }
@@ -133,6 +145,7 @@ impl LlmRequest {
             model,
             messages,
             temperature: None,
+            disable_reasoning: false,
             max_output_tokens: None,
             response_format: ResponseFormat::Text,
         }
@@ -161,6 +174,15 @@ impl LlmRequest {
     pub fn with_temperature(mut self, temperature: f32) -> Self {
         self.temperature = Some(temperature);
         self
+    }
+
+    pub fn without_reasoning(mut self) -> Self {
+        self.disable_reasoning = true;
+        self
+    }
+
+    pub fn reasoning_disabled(&self) -> bool {
+        self.disable_reasoning
     }
 
     pub fn with_max_output_tokens(mut self, tokens: u32) -> Self {

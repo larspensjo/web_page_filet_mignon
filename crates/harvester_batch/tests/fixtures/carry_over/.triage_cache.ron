@@ -24,7 +24,7 @@
             content_hash: "5bef92f190d430ac2fefa4c1f270187eb48b4691901a6b0a898eac4859391d83",
             prompt_id: "ArticleTriage",
             prompt_version: 4,
-            model_id: "gpt-5.4-nano",
+            model_id: "gpt-6-luna",
             context_hash: "ddf188d17019aa1afce8fa4d7350adcd9b776c44ffeb9b7a8acea4010de0374b",
         ), (
             result: (
@@ -44,7 +44,7 @@
             content_hash: "8e0bfb93e36bcf22356f442ffffe50e99b2835b38f76e3fc58737e87f257991c",
             prompt_id: "ArticleTriage",
             prompt_version: 4,
-            model_id: "gpt-5.4-nano",
+            model_id: "gpt-6-luna",
             context_hash: "ddf188d17019aa1afce8fa4d7350adcd9b776c44ffeb9b7a8acea4010de0374b",
         ), (
             result: (

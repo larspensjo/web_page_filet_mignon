@@ -20,6 +20,25 @@ fn default_pricing_covers_configured_default_models() {
 }
 
 #[test]
+fn luna_bills_disjoint_input_categories_and_switches_the_whole_request_to_long_rates() {
+    let registry = PricingRegistry::with_defaults();
+    let usage = |input| {
+        TokenUsage::new(input, 1_000)
+            .with_cached_input_tokens(100_000)
+            .with_cache_write_tokens(80_000)
+    };
+    // 92k ordinary, 100k reads, 80k writes and 1k output.
+    assert_eq!(
+        registry.cost_microdollars("gpt-6-luna", &usage(272_000)),
+        9_200 + 1_000 + 10_000 + 500
+    );
+    assert_eq!(
+        registry.cost_microdollars("gpt-6-luna-2026-12-01", &usage(272_001)),
+        18_401 + 2_000 + 20_000 + 750
+    );
+}
+
+#[test]
 fn unknown_model_returns_zero_cost() {
     let registry = PricingRegistry::with_defaults();
     let usage = TokenUsage::new(1_000_000, 1_000_000);

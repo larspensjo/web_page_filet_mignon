@@ -166,17 +166,13 @@ impl OpenAiProvider {
                     detail: append_finish_reason(detail, choice.finish_reason.as_deref()),
                 })?;
 
-        let cached = parsed
-            .usage
-            .prompt_tokens_details
-            .as_ref()
-            .and_then(|d| d.cached_tokens)
-            .unwrap_or(0);
+        let details = parsed.usage.prompt_tokens_details.unwrap_or_default();
         let usage = TokenUsage::new(
             parsed.usage.prompt_tokens.unwrap_or(0),
             parsed.usage.completion_tokens.unwrap_or(0),
         )
-        .with_cached_input_tokens(cached);
+        .with_cached_input_tokens(details.cached_tokens.unwrap_or(0))
+        .with_cache_write_tokens(details.cache_write_tokens.unwrap_or(0));
         let model_id = ModelId::new(ProviderKind::OpenAi, parsed.model);
 
         Ok(LlmResponse::new(content, usage, model_id, finish_reason))
@@ -418,6 +414,8 @@ struct OpenAiChatCompletionRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     max_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     max_completion_tokens: Option<u32>,
@@ -441,6 +439,7 @@ impl OpenAiChatCompletionRequest {
                 })
                 .collect(),
             temperature: request.temperature(),
+            reasoning_effort: request.reasoning_disabled().then_some("none"),
             max_tokens: if use_completion_tokens {
                 None
             } else {
@@ -459,6 +458,7 @@ impl OpenAiChatCompletionRequest {
 fn prefers_max_completion_tokens(model_name: &str) -> bool {
     let lower = model_name.to_ascii_lowercase();
     lower.starts_with("gpt-5")
+        || lower.starts_with("gpt-6")
         || lower.starts_with("o1")
         || lower.starts_with("o3")
         || lower.starts_with("o4")
@@ -590,6 +590,8 @@ pub(crate) struct OpenAiContentPart {
 pub(crate) struct OpenAiPromptTokensDetails {
     #[serde(default)]
     cached_tokens: Option<u32>,
+    #[serde(default)]
+    cache_write_tokens: Option<u32>,
 }
 
 #[derive(Deserialize, Default)]
@@ -1027,6 +1029,27 @@ mod tests {
             .unwrap_err();
         let err = OpenAiProvider::map_reqwest_error(err, "test-key");
         assert!(matches!(err, LlmError::Timeout));
+    }
+
+    #[test]
+    fn prompt_cache_writes_are_separate_from_reads_and_bounded_by_total_input() {
+        for (writes, expected) in [(150, 150), (900, 200)] {
+            let payload = serde_json::json!({
+                "model": "gpt-6-luna",
+                "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                "usage": {
+                    "prompt_tokens": 1000,
+                    "completion_tokens": 50,
+                    "prompt_tokens_details": {"cached_tokens": 800, "cache_write_tokens": writes}
+                }
+            });
+            let response =
+                OpenAiProvider::parse_response_body(&serde_json::to_vec(&payload).unwrap())
+                    .unwrap();
+            assert_eq!(response.usage().cached_input_tokens, 800);
+            assert_eq!(response.usage().cache_write_tokens, expected);
+            assert_eq!(response.usage().total(), 1050);
+        }
     }
 
     #[test]

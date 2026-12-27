@@ -11,7 +11,7 @@ use harvester_core::{
     update, AppState, IntentContext, IntentEffect, Msg, StoredKeyState, DEFAULT_WINDOW_HEIGHT,
     DEFAULT_WINDOW_WIDTH,
 };
-use harvester_engine::llm::{ModelId, ProviderKind, OPENAI_MODEL_GPT_5_4_NANO};
+use harvester_engine::llm::{ModelId, ProviderKind, DEFAULT_TRIAGE_MODEL};
 use harvester_io::{
     acquire_lock,
     credentials::{read_host_keys, KeyReadOutcome, StoredKeyAccess, StoredKeyReads},
@@ -801,7 +801,7 @@ fn prepare_state(
 ) -> Result<(AppState, EffectRunner), String> {
     let state = AppState::new();
     let defaults = HostLlmDefaults {
-        default_model: ModelId::new(ProviderKind::OpenAi, OPENAI_MODEL_GPT_5_4_NANO),
+        default_model: ModelId::new(ProviderKind::OpenAi, DEFAULT_TRIAGE_MODEL),
         session_id_prefix: "session-",
     };
     let llm_concurrency = llm_max_concurrency_requests_from_env();

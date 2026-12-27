@@ -121,6 +121,7 @@ pub(super) fn summary_metadata(
         input_tokens,
         output_tokens,
         cached_input_tokens: 0,
+        cache_write_tokens: 0,
         cost_microdollars: 0,
         wall_ms: 10,
         parse_ok: true,

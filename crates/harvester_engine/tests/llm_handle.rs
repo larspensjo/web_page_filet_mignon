@@ -251,6 +251,59 @@ fn recv_event(handle: &LlmHandle) -> LlmEvent {
 }
 
 #[test]
+fn luna_triage_disables_reasoning_without_changing_mini_requests() {
+    use harvester_engine::llm::{prepare_completion, DEFAULT_SUMMARY_MODEL};
+    use openai_provider_kit::openai_chat_completion_body;
+
+    let dir = tempdir().unwrap();
+    let mut config = make_config(
+        Arc::new(MockLlmProvider::new()),
+        prompt_registry_arc(),
+        &dir,
+    );
+    config.triage_model = Some(ModelId::new(ProviderKind::OpenAi, DEFAULT_TRIAGE_MODEL));
+    config.summary_model = Some(ModelId::new(ProviderKind::OpenAi, DEFAULT_SUMMARY_MODEL));
+    let LlmCommand::Complete(mut command) = make_triage_command(1) else {
+        unreachable!()
+    };
+    command.extra_template_vars = [
+        "url",
+        "outlet",
+        "title",
+        "published_at",
+        "triage_priority",
+        "triage_tags",
+        "summary",
+        "key_points",
+    ]
+    .map(|name| (name.to_owned(), "fixture".to_owned()))
+    .into();
+    for (stage, model) in [
+        (PromptId::ArticleTriage, "gpt-6-luna"),
+        (PromptId::ArticleSummary, "gpt-5.4-mini"),
+        (PromptId::ArticleSignalCandidate, "gpt-5.4-mini"),
+    ] {
+        command.prompt_id = stage;
+        command.prompt_version = None;
+        let request = prepare_completion(&command, &config).unwrap().request;
+        let body = openai_chat_completion_body(&request);
+        assert_eq!(body["model"], model);
+        assert_eq!(body["response_format"]["type"], "json_object");
+        for field in ["temperature", "max_tokens", "max_completion_tokens"] {
+            assert!(body.get(field).is_none());
+        }
+        if stage == PromptId::ArticleTriage {
+            assert_eq!(body["reasoning_effort"], "none");
+            let capped = openai_chat_completion_body(&request.with_max_output_tokens(512));
+            assert_eq!(capped["max_completion_tokens"], 512);
+            assert!(capped.get("max_tokens").is_none());
+        } else {
+            assert!(body.get("reasoning_effort").is_none());
+        }
+    }
+}
+
+#[test]
 fn stage_model_wins_over_default() {
     let provider = Arc::new(MockLlmProvider::new());
     let provider_trait: Arc<dyn LlmProvider> = provider.clone();
@@ -420,7 +473,9 @@ fn valid_triage_response() -> LlmResponse {
 fn paid_response() -> LlmResponse {
     LlmResponse::new(
         valid_triage_response().content(),
-        TokenUsage::new(10, 20),
+        TokenUsage::new(10, 20)
+            .with_cache_write_tokens(8)
+            .with_cached_input_tokens(2),
         ModelId::new(ProviderKind::OpenAi, DEFAULT_TRIAGE_MODEL),
         FinishReason::Stop,
     )
@@ -459,7 +514,8 @@ fn assert_paid_usage(event: LlmEvent, calls: u64, responses: u64) {
             calls,
             input_tokens: 10 * responses,
             output_tokens: 20 * responses,
-            cost_microdollars: 27 * responses,
+            // Luna rounds reads, writes and output to 1 + 1 + 10 microdollars.
+            cost_microdollars: 12 * responses,
         }
     );
     assert_eq!(budget_exceeded, Some(RunBudgetExceeded::InputTokens));
@@ -483,7 +539,8 @@ fn crossing_call_result_is_validated_stored_and_delivered() {
     };
     let result = result.unwrap();
     assert!(result.metadata.parse_ok);
-    assert_eq!(result.metadata.cost_microdollars, 27);
+    assert_eq!(result.metadata.cost_microdollars, 12);
+    assert_eq!(result.metadata.cache_write_tokens, 8);
     let path = std::fs::read_dir(dir.path().join("llm_results"))
         .unwrap()
         .next()
@@ -496,7 +553,7 @@ fn crossing_call_result_is_validated_stored_and_delivered() {
         Some(serde_json::from_str(&result.output_json).unwrap())
     );
     assert_eq!(replay.usage, paid_response().usage());
-    assert_eq!(replay.cost_microdollars, 27);
+    assert_eq!(replay.cost_microdollars, 12);
 
     handle.send(make_triage_command(2)).unwrap();
     assert!(matches!(
@@ -555,7 +612,7 @@ fn second_in_flight_completion_after_crossing_is_counted_and_kept() {
         let LlmEvent::Completed { request_id, result } = completion else {
             panic!("expected completion");
         };
-        assert_eq!(result.unwrap().metadata.cost_microdollars, 27);
+        assert_eq!(result.unwrap().metadata.cost_microdollars, 12);
         ids.push(request_id);
     }
     ids.sort_unstable();

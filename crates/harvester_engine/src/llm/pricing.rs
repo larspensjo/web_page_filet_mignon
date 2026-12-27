@@ -7,6 +7,13 @@ use crate::llm::types::TokenUsage;
 pub struct ModelPricing {
     input_per_million: u64,
     output_per_million: u64,
+    schedule: PricingSchedule,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PricingSchedule {
+    HalfPriceReads,
+    Luna,
 }
 
 impl ModelPricing {
@@ -15,6 +22,7 @@ impl ModelPricing {
         Self {
             input_per_million: (input_dollars_per_million * 1_000_000.0).round() as u64,
             output_per_million: (output_dollars_per_million * 1_000_000.0).round() as u64,
+            schedule: PricingSchedule::HalfPriceReads,
         }
     }
 
@@ -23,6 +31,23 @@ impl ModelPricing {
     }
 
     pub fn cost_microdollars(&self, usage: &TokenUsage) -> u64 {
+        if self.schedule == PricingSchedule::Luna {
+            // Standard Chat Completions. The long rate applies to the whole request.
+            let long = usage.input_tokens > 272_000;
+            let input = self.input_per_million * if long { 2 } else { 1 };
+            let output = if long {
+                self.output_per_million * 3 / 2
+            } else {
+                self.output_per_million
+            };
+            let reads = usage.cached_input_tokens.min(usage.input_tokens);
+            let writes = usage.cache_write_tokens.min(usage.input_tokens - reads);
+            let regular = usage.input_tokens - reads - writes;
+            return self.cost_component(regular, input)
+                + self.cost_component(reads, input / 10)
+                + self.cost_component(writes, input * 5 / 4)
+                + self.cost_component(usage.output_tokens, output);
+        }
         let regular_input = usage.input_tokens.saturating_sub(usage.cached_input_tokens);
         let regular_cost = self.cost_component(regular_input, self.input_per_million);
         // Exact 50% discount: ceil(cached * rate / 2_000_000), no rate truncation.
@@ -63,6 +88,13 @@ impl PricingRegistry {
 
     pub fn with_defaults() -> Self {
         let mut reg = Self::new();
+        reg.insert(
+            super::OPENAI_MODEL_GPT_6_LUNA,
+            ModelPricing {
+                schedule: PricingSchedule::Luna,
+                ..ModelPricing::new(0.10, 0.50)
+            },
+        );
         reg.insert("gpt-5.4", ModelPricing::new(2.50, 15.00));
         reg.insert("gpt-5.4-mini", ModelPricing::new(0.75, 4.50));
         reg.insert("gpt-5.4-nano", ModelPricing::new(0.20, 1.25));

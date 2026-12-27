@@ -626,6 +626,17 @@ session. Summary settlement saves per-article results and completes without anot
 
 ## Shared article-model request budget
 
+Desktop, batch and keyless startup share the same article models. GPT-6 Luna
+handles triage with reasoning off. GPT-5.4 mini summarizes and scores.
+Changing triage models leaves old results stored under their original model.
+Eligible articles in the processing window need current triage. Saved summaries
+can still match, while changed priorities or tags can require fresh scoring.
+
+The worker prices Luna using Standard Chat Completions rates. Prompt cache
+reads and writes are separate portions of total input. A missing count means
+zero. The output count already includes any reasoning tokens. See the
+[model rates](https://developers.openai.com/api/docs/models/gpt-6-luna).
+
 `update/model_dispatch.rs::dispatch_model_work` schedules admitted triage, summary
 and signal-scoring work after reducer messages. All three stages share
 `llm_max_in_flight`, clamped by `harvester_engine::llm::MAX_LLM_CONCURRENT_REQUESTS`

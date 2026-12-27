@@ -1228,6 +1228,31 @@ mod tests {
     }
 
     #[test]
+    fn both_hosts_and_keyless_startup_agree_on_article_models() {
+        let expected = HashMap::from([
+            (PromptId::ArticleTriage, "gpt-6-luna".to_owned()),
+            (PromptId::ArticleSummary, "gpt-5.4-mini".to_owned()),
+            (PromptId::ArticleSignalCandidate, "gpt-5.4-mini".to_owned()),
+        ]);
+        assert_eq!(default_effective_model_map(), expected);
+        let dir = tempfile::tempdir().unwrap();
+        let paths = RuntimePaths::with_defaults(dir.path().to_owned());
+        for (prefix, fallback) in [("session-", "gpt-6-luna"), ("batch-", "gpt-4o-mini")] {
+            let defaults = HostLlmDefaults {
+                default_model: ModelId::new(ProviderKind::OpenAi, fallback),
+                session_id_prefix: prefix,
+            };
+            let (config, _) = llm_config_with_provider(
+                &paths,
+                1,
+                &defaults,
+                Arc::new(harvester_engine::llm::MockLlmProvider::new()),
+            );
+            assert_eq!(effective_model_map(&config), expected);
+        }
+    }
+
+    #[test]
     fn desktop_default_budget_reaches_startup_state_and_llm_worker() {
         use harvester_engine::llm::{MockLlmProvider, ModelId, ProviderKind};
 

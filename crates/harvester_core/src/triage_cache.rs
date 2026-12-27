@@ -335,6 +335,30 @@ mod tests {
     }
 
     #[test]
+    fn switching_to_luna_preserves_nano_without_reusing_its_priority() {
+        let mut cache = TriageCache::new();
+        let nano = build_key("article", "gpt-5.4-nano", "context");
+        let luna = build_key("article", "gpt-6-luna", "context");
+        cache.insert(nano.clone(), sample_result());
+        assert!(cache.lookup(&luna).is_none());
+        assert_eq!(
+            cache.lookup_current_priority_parts(
+                "article",
+                PromptId::ArticleTriage,
+                1,
+                "gpt-6-luna",
+                "context"
+            ),
+            None
+        );
+        let mut result = sample_result();
+        result.priority = 4;
+        cache.insert(luna.clone(), result);
+        assert_eq!(cache.lookup(&nano).unwrap().1.priority, 1);
+        assert_eq!(cache.lookup(&luna).unwrap().1.priority, 4);
+    }
+
+    #[test]
     fn model_variant_compatibility_allows_alias_match() {
         let mut cache = TriageCache::new();
         let context = vec![("k".to_string(), "v".to_string())];

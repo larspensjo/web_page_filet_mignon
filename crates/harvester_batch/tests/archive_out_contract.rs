@@ -1274,8 +1274,8 @@ fn morning_quota_halt_cost_includes_the_crossing_call() {
     let result = fixture
         .run("cross-budget")
         .result(20, "cycle_failed", Some("quota_halted"));
-    // Triage (400), summary (1,476) and the final score (2,250,008 microdollars).
-    assert_eq!(result["cost_usd"], 2.251884);
+    // Luna triage (184), Mini summary (1,476) and final score (2,250,008 microdollars).
+    assert_eq!(result["cost_usd"], 2.251668);
     assert!(!fixture.target.exists());
     assert_eq!(fixture.checkpoint_since().as_deref(), Some(SINCE));
 }

@@ -272,7 +272,7 @@ pub fn prepare_completion(
             detail: format!("user template: {err}"),
         }
     })?;
-    let request = LlmRequest::new(
+    let mut request = LlmRequest::new(
         model.clone(),
         vec![
             ChatMessage::new(ChatRole::System, system_message.clone()),
@@ -280,6 +280,13 @@ pub fn prepare_completion(
         ],
     )
     .with_json_response();
+    // Luna defaults to medium effort. Preserve the existing triage budget.
+    if command.prompt_id == PromptId::ArticleTriage
+        && model.provider() == super::ProviderKind::OpenAi
+        && model.model_name() == super::OPENAI_MODEL_GPT_6_LUNA
+    {
+        request = request.without_reasoning();
+    }
     Ok(PreparedCompletion {
         model,
         system_message,
@@ -844,6 +851,7 @@ async fn handle_completion_concurrent(
                 input_tokens: usage.input_tokens,
                 output_tokens: usage.output_tokens,
                 cached_input_tokens: usage.cached_input_tokens,
+                cache_write_tokens: usage.cache_write_tokens,
                 cost_microdollars: cost,
                 wall_ms,
                 parse_ok: true,
@@ -855,10 +863,10 @@ async fn handle_completion_concurrent(
             metadata.rate_limit_retries = rate_limit_retries;
             let headroom = metadata.rate_limit_headroom.as_deref();
             engine_info!(
-                "[llm-run] request_id={} prompt_id={:?} version={} model={} input_bytes={} input_tokens={} output_tokens={} cached_input_tokens={} cost_microdollars={} wall_ms={} parse_ok=true cache_status=miss transient_attempts={} rate_limit_retries={} remaining_requests={} remaining_tokens={} limit_requests={} limit_tokens={} reset_requests={} reset_tokens={}",
+                "[llm-run] request_id={} prompt_id={:?} version={} model={} input_bytes={} input_tokens={} output_tokens={} cached_input_tokens={} cache_write_tokens={} cost_microdollars={} wall_ms={} parse_ok=true cache_status=miss transient_attempts={} rate_limit_retries={} remaining_requests={} remaining_tokens={} limit_requests={} limit_tokens={} reset_requests={} reset_tokens={}",
                 request_id, metadata.prompt_id, metadata.prompt_version, metadata.resolved_model,
                 metadata.input_bytes, metadata.input_tokens, metadata.output_tokens,
-                metadata.cached_input_tokens, metadata.cost_microdollars, metadata.wall_ms,
+                metadata.cached_input_tokens, metadata.cache_write_tokens, metadata.cost_microdollars, metadata.wall_ms,
                 transient_attempt, metadata.rate_limit_retries,
                 headroom_field(headroom.and_then(|h| h.remaining_requests)),
                 headroom_field(headroom.and_then(|h| h.remaining_tokens)),

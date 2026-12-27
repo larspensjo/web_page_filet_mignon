@@ -51,6 +51,9 @@ pub struct LlmRunMetadata {
     /// Zero when the provider does not support caching or the cache was not hit.
     #[serde(default)]
     pub cached_input_tokens: u32,
+    /// Prompt tokens written to cache, already included in input_tokens.
+    #[serde(default)]
+    pub cache_write_tokens: u32,
     /// Cost in microdollars (1 USD = 1,000,000 µ$).
     pub cost_microdollars: u64,
     /// Measured wall time in milliseconds covering the full request span.
@@ -60,7 +63,8 @@ pub struct LlmRunMetadata {
     pub parse_ok: bool,
     /// Validation error description when `parse_ok = false` and the failure
     /// came from the validation step (not a pre-flight check).
-    pub validation_error: Option<String>,
+    /// Keep the completed record compact since it travels inline in reducer messages.
+    pub validation_error: Option<Box<str>>,
     pub cache_status: CacheStatus,
     /// RFC 3339 timestamp.  For cache hits: the original record's timestamp.
     pub timestamp_utc: String,
@@ -74,6 +78,7 @@ pub struct LlmRunMetadataInit {
     pub input_tokens: u32,
     pub output_tokens: u32,
     pub cached_input_tokens: u32,
+    pub cache_write_tokens: u32,
     pub cost_microdollars: u64,
     pub wall_ms: u64,
     pub parse_ok: bool,
@@ -95,10 +100,11 @@ impl LlmRunMetadata {
             input_tokens: init.input_tokens,
             output_tokens: init.output_tokens,
             cached_input_tokens: init.cached_input_tokens,
+            cache_write_tokens: init.cache_write_tokens,
             cost_microdollars: init.cost_microdollars,
             wall_ms: init.wall_ms,
             parse_ok: init.parse_ok,
-            validation_error: init.validation_error,
+            validation_error: init.validation_error.map(String::into_boxed_str),
             cache_status: init.cache_status,
             timestamp_utc: init.timestamp_utc,
         }
@@ -114,6 +120,7 @@ impl LlmRunMetadata {
             input_tokens: 10,
             output_tokens: 20,
             cached_input_tokens: 0,
+            cache_write_tokens: 0,
             cost_microdollars: 300,
             wall_ms: 50,
             parse_ok: true,
@@ -131,7 +138,7 @@ impl LlmRunMetadata {
     ) -> Self {
         Self {
             parse_ok,
-            validation_error,
+            validation_error: validation_error.map(String::into_boxed_str),
             cache_status,
             ..Self::stub()
         }
@@ -178,6 +185,7 @@ impl From<LlmFailureMetadata> for LlmRunMetadata {
             input_tokens: 0,
             output_tokens: 0,
             cached_input_tokens: 0,
+            cache_write_tokens: 0,
             cost_microdollars: 0,
             wall_ms: f.wall_ms.unwrap_or(0),
             parse_ok: false,
