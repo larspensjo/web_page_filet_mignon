@@ -1,7 +1,7 @@
 # Plan: more of the important news reaches AI_portfolio
 
-**Status (2026-12-23): Phases 1-4 and 2b are built and on `main`. Phase 5 is prepared, but no trial search
-has been made.** No phase starts without its own go from Lars. Written from commit `814f609`; code references were read there.
+**Status (2026-12-27): Phases 1-4 and 2b are live. Phase 5's trial searches have run since 24 December and
+are not yet judged. The baseline is being recorded.** No phase starts without its own go from Lars. Written from commit `814f609`; code references were read there.
 
 This repository is public. The plan names public outlets and general industry terms only. Anything
 that says what is owned, watched or believed stays in the private audit folder
@@ -75,8 +75,8 @@ prepare files.
 
 Order rules:
 
-- Before Phase 7 there must be a baseline of **at least seven covered days and two complete archive
-  windows** (both defined in Phase 2b). Desktop sessions count for the days, but only morning runs
+- Before Phase 7 there must be a baseline of **at least seven covered days and two complete Luna archive
+  windows** (all defined in Phase 2b). Desktop sessions count for the days, but only morning runs
   give archives. Trial sources do not disturb the baseline, because they pass nothing on.
 - A phase is **live** when both the desktop app and the morning run are built from code that has it.
 - **No new feed enters the live list, not even on trial, until Phase 3 is live in both
@@ -88,26 +88,28 @@ Order rules:
   Phase 1 live.
 
 **Calendar.** Lars starts the desktop app about two days out of three and a morning run about every
-third day. The dates below follow from that. **S** is the first morning run built from code with
-Phases 1-4.
+third day. The dates below follow from that. **L** is the first morning run that rates articles with
+GPT-6 Luna, which came to `main` on 27 December (`fb69343`).
 
 | Step | When |
 |---|---|
 | Baseline days are recorded | since 23 December, when the first desktop session with Phases 1 and 2 ran |
-| First kept archive | S. Its window starts on 20 December, before the record, so it is not complete |
-| Two complete archive windows, which ends the baseline | about S + 6 days |
-| Trials (Phases 5 and 6) | alongside the baseline, from S |
+| Seven covered days | 29 December at the earliest; 23-27 December are covered |
+| Kept archives of 23 and 25 December | rated by GPT-5.4 nano, so they do not count for the baseline |
+| First Luna archive | L, expected 28-29 December. Its window starts on 25 December |
+| Second Luna archive, which ends the baseline | about L + 3 days, so about 1 January |
+| Trials (Phases 5 and 6) | alongside the baseline |
 | New list and three settling runs, one of them a morning run | about 4 days more |
-| Measured weeks | the next Monday |
+| Measured weeks | the next Monday, not before 11 January |
 
-| S | Measured weeks | Freeze ends |
+| Baseline ended and Phase 7's list ready | Measured weeks | Freeze ends |
 |---|---|---|
-| by 29 December | 11-24 January 2027, with little room for delay | 26-30 January |
-| 30 December - 5 January | 18-31 January | 2-6 February |
+| by 6 January | 11-24 January 2027 | 26-30 January |
+| 7-13 January | 18-31 January | 2-6 February |
 | later | one week later for each week | the same |
 
-**11 January is the earliest start; 18 January is the one to expect**, because the morning launcher is
-being changed and S has no date yet. Techmeme follows the end of the freeze.
+**11 January is the earliest start.** It also needs Phase 6 to be built and tried by then; otherwise
+18 January is the one to expect. Techmeme follows the end of the freeze.
 
 ## Facts this plan rests on
 
@@ -425,6 +427,15 @@ three weeks. Two of three days would be shown as skipped although Harvester ran.
 - An **archive window** runs from the start to the end of one kept archive. It is **complete** if the copy
   exists, no day in it is `unknown`, and every article in the archive that was fetched in the window has a
   recorded origin. A morning run on older code therefore makes its window incomplete.
+- A **Luna archive window** is a complete window that passes two checks. Every document header in its archive
+  names `gpt-6-luna` as `triage_model` (folded articles have no such line and are not checked). And no
+  document already stood in an archive rated by another model: if AI_portfolio had not processed the archive
+  before, a morning run publishes its waiting articles again without a new selection, but with the current
+  model's name. The two baseline windows must both be Luna windows, because the rating decides which
+  articles are summarised and feeds the score that selects the archive. Covered days do not depend on the
+  rating, so days before the switch still count.
+- If the rating model is changed again before the freeze, or Luna is taken back, Phase 7 waits until Lars has
+  decided what the baseline should then be.
 - An article counts once: for days and sources in the first archive that contains it, and for growth once
   over the windows that are compared.
 - An archive made again from the same starting point, because AI_portfolio had not processed the first
@@ -435,6 +446,12 @@ three weeks. Two of three days would be shown as skipped although Harvester ran.
   same windows. A single archive is never judged alone, because its size mostly shows how many days it
   spans.
 - A window that starts before a change of the source list and ends after it is left out of growth.
+
+The report does not check the model. When the baseline is read, an agent makes both checks on the two kept
+archives and runs the report twice: from 23 December for the covered days, and from the day of the first
+Luna archive for the archives. Two windows are enough to end the baseline even if together they span fewer than
+seven days. The report then gives no archive growth, but none is needed yet: no new source is live, so
+growth is zero. What the baseline gives is documents and words per window and day.
 
 **Change.** `scripts\Show-SourceReport.ps1` only. The record already holds what is needed, so days recorded
 before this phase count too.
@@ -741,7 +758,7 @@ first would let those feeds in unfiltered.
 ## Phase 7: the chosen sources go live, then nothing changes
 
 **Before.** Phases 1-4 (and 3b and 6b if built) are live; the baseline has at least seven
-covered days and two complete archive windows; Lars has approved the search phrases; at most 28 searches
+covered days and two complete Luna archive windows; Lars has approved the search phrases; at most 28 searches
 are enabled.
 
 **Steps**
@@ -853,10 +870,13 @@ somewhat favourable to Techmeme, because its pages also helped to build the even
 **Also reported**
 
 - What AI_portfolio recorded: fully, partly or not at all.
-- Losses per step (found, downloaded, rated, summarised, selected), to see whether the loss moved.
+- Losses per step (found, downloaded, rated, summarised, selected), to see whether the loss moved. The audit's
+  weeks were rated by GPT-5.4 nano, so a change in the rating and selection steps can come from Luna.
 - Which step held back events that a new source did find.
 - Articles, archive documents and archive words a day, accepted searches a month, Harvester cost and
-  AI_portfolio session cost, each against the baseline, and per covered day.
+  AI_portfolio session cost, each against the baseline, and per covered day. Archive and cost figures are
+  compared only with baseline runs made with Luna, because its prices and ratings differ from GPT-5.4
+  nano's. The first Luna run is left out of the cost, because it also rates and scores older articles again.
 - Whether headline-only notes for closed sites are worth proposing.
 
 **Tool and tests.** `Show-SourceReport.ps1` gains `-Events <file>`: a private file with the events, their
@@ -1055,7 +1075,8 @@ run and the checks say what improved and what it cost.
 - The morning run will build the latest `main` directly, so the plan has no branch-advance steps
   (2026-12-23).
 - The baseline is seven days with any finished run plus two complete morning archives. Desktop sessions
-  count for everything except the archive itself (Phase 2b, 2026-12-23).
+  count for everything except the archive itself (Phase 2b, 2026-12-23). Both archives must be rated by
+  GPT-6 Luna (2026-12-27).
 
 ## Settled by Claude (open to challenge)
 
@@ -1063,8 +1084,8 @@ run and the checks say what improved and what it cost.
 - **Overlapping sources:** the combination that keeps every gained event stays; between equals, the
   best-performing one.
 - **Small sources** (at most one saved article a day) get one extra two-week period before removal.
-- **The measured weeks** start no earlier than 11 January 2027, after the settling runs; 18 January is
-  expected.
+- **The measured weeks** start no earlier than 11 January 2027, after the settling runs; 18 January if
+  Phase 6 or the baseline is not ready in time.
 - **The headline word filter** is built only if the trial shows the need.
 - **BusinessKorea is a source; the Federal Register is a yardstick only.**
 - **Days without any run** are decided from the baseline record. If there are any, searches look further
@@ -1088,7 +1109,10 @@ None at present.
 
 ## Risks and unknowns
 
-- **The date of the first morning run with the new code is not known.** It sets the whole calendar.
+- **The date of the first Luna morning run is not known.** It sets when the baseline ends.
+- **Luna is untested on real articles.** If it rates more strictly than GPT-5.4 nano, fewer articles pass.
+  Nano's saved ratings remain, so the first Luna run is compared with them on the same articles before the
+  baseline is accepted.
 - **Few archives.** Two baseline windows and four to seven measured ones are enough to watch growth, but
   not to compare small differences in archive size.
 - **The desktop app must be closed before a morning run**, because both lock the output folder.
