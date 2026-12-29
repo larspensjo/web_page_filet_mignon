@@ -1,4 +1,5 @@
 use super::*;
+use crate::{SignalCandidateOutcome, SignalCandidateRow};
 
 #[test]
 fn signal_candidate_rows_leave_gists_empty_for_scoring_and_failed_states() {
