@@ -57,9 +57,9 @@ fn read_stream(mut file: File) -> String {
 }
 
 pub struct Run {
-    pub(super) code: Option<i32>,
+    code: Option<i32>,
     pub stdout: String,
-    pub(super) stderr: String,
+    stderr: String,
     pub(super) engine_log: String,
     pub elapsed: Duration,
 }
