@@ -350,7 +350,7 @@ fn stage_model_wins_over_default() {
 /// Verify that a retry can complete when `max_concurrent_requests - 1` other
 /// permits are occupied by long-running tasks.
 ///
-/// The retry loop in `handle.rs` holds the semaphore permit for the entire
+/// The retry loop in `handle/retry.rs` holds the semaphore permit for the entire
 /// task lifetime (including the retry sleep). This test confirms that holding
 /// a permit during the retry sleep does not cause a deadlock even when all
 /// other permits are occupied by blocked tasks.
