@@ -218,7 +218,7 @@ fn read_key(_access: &StoredKeyAccess, entry: CredentialEntry) -> KeyReadOutcome
 
 /// Replaces every occurrence of `key` in `text` with `<redacted>`, including overlapping ones,
 /// so an HTTP error body or message that echoes the key cannot leak it (K7).
-/// Keep the behavior in sync with `openai_provider_kit::openai::scrub_echo`.
+/// Keep the behavior in sync with `openai_provider_kit::openai::errors::scrub_echo`.
 pub fn scrub(text: &str, key: &ApiKey) -> String {
     let needle = key.expose().as_bytes();
     let haystack = text.as_bytes();
