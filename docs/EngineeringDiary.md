@@ -2460,7 +2460,7 @@ Final test totals: engine 458 (457 passed, existing `real_corpus_dry_run` ignore
 core 622 passed (baseline 610), IO 106 passed, batch 193 passed (baseline 191),
 UI bridge 27 passed. No required Rust checks remain outstanding.
 Refs: crates/harvester_core/src/update/model_dispatch.rs,
-crates/harvester_core/src/update/model_dispatch_tests.rs,
+crates/harvester_core/src/update/model_dispatch/tests.rs,
 crates/harvester_core/src/update/signal_candidate.rs,
 crates/harvester_batch/src/runner/bootstrap.rs,
 crates/harvester_batch/src/cli.rs, docs/Architecture.md
@@ -2646,7 +2646,7 @@ Context: Batch API removal dropped mixed tests protecting the synchronous quota 
 Change: Rewrote the mixed tests to pin the clamp and same-step release after every triage member settles. Progress paints and resumes now use the worker-reported synchronous session cost. Removed unused host runtime data, sender parameters and the single-variant wave policy; active-run admission still permits overlapping downloads. Restored released provider changelog history and recorded the breaking API removal in 0.4.0 without the unused multipart dependency feature.
 Lessons Learned: Removing an execution path requires separating its feature-specific assertions from the shared contracts in mixed tests. Session usage must reach every progress refresh, including resumes after diagnostics.
 Prevention: Regressions cover zero-budget dispatch, both clamp limits, a two-member triage barrier, dashboard and heartbeat costs, and quiet imports past the former iteration cap. The launch test keeps its executable-with-spaces assertion while expecting the fixed policy's empty argument list.
-Refs: crates/harvester_core/src/update/model_dispatch_tests.rs, crates/harvester_core/src/update/pipeline_run/wave_tests.rs, crates/harvester_batch/src/runner/live_progress.rs, crates/harvester_batch/src/import_mode.rs, scripts/tests/HarvesterLaunch.Tests.ps1
+Refs: crates/harvester_core/src/update/model_dispatch/tests.rs, crates/harvester_core/src/update/pipeline_run/wave_tests.rs, crates/harvester_batch/src/runner/live_progress.rs, crates/harvester_batch/src/import_mode.rs, scripts/tests/HarvesterLaunch.Tests.ps1
 
 ## 2026-09-30 - Retire aggregate briefing, stale-summary refresh and concatenated export
 Type: Implementation

@@ -299,5 +299,4 @@ fn dispatch_summary(state: &mut AppState, effects: &mut Vec<Effect>) -> bool {
 }
 
 #[cfg(test)]
-#[path = "model_dispatch_tests.rs"]
 mod tests;
